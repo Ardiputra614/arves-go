@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 4 (form dan keamanan)**. Belum ada auth lengkap, email dan queue. Lihat [Tahapan](#tahapan).
+> Status: **tahap 5 (auth dan layanan)**. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -259,6 +259,48 @@ Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, 
 - **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF).
 - **Tes serangan:** folder `security/` mencoba XSS, CSRF, SQL injection, open redirect, cookie palsu, mass assignment, path traversal, upload palsu, SSRF, link palsu dan brute force.
 
+## Auth dan layanan (tahap 5)
+
+### Auth
+
+`arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar) dan halaman login serta register, lalu mencetak rute yang perlu ditambahkan.
+
+```go
+auth.Login(c, user.ID)              // juga memperbarui sesi (anti session fixation)
+auth.Logout(c)
+auth.ID(c)                          // 0 jika tamu
+r.Use(auth.Required("/login"))      // tamu dialihkan ke /login, klien API dapat 401
+r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
+```
+
+- **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama.
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API.
+- **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
+- **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR, `auth.VerifyTOTP`. Simpan secret di kolom `secure.Encrypted`.
+
+### Layanan bawaan di `app`
+
+| Layanan | Pakai |
+|---|---|
+| `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)` |
+| `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
+| `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs` |
+| `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai |
+| `app.Hub` | realtime lewat Server-Sent Events: `r.Get("/realtime", app.Hub.Handler(allow))`, `app.Hub.Publish("orders", "created", order)`; cocok dengan ekstensi sse htmx |
+
+### Lainnya
+
+- **SEO:** `web.Map{"SEO": seo.Meta{Title, Description, Canonical, Image}}` dan `{{seo_tags .}}` di layout; `seo.Sitemap(...)` dan `seo.Robots(...)` (robots menolak semua crawler di luar production).
+- **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak.
+- **Notifikasi:** `notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Database(app.DB))`, daftar belum dibaca dengan `notify.Unread`.
+- **Backup:** `arves backup:run`, `backup:list`, `backup:restore <file>`. SQLite memakai `VACUUM INTO`; PostgreSQL dan MySQL memakai `pg_dump` dan `mysqldump` (password lewat environment, tidak terlihat di daftar proses). Simpan 14 file terbaru. Jadwalkan dengan `app.Schedule`.
+- **Mode maintenance:** `arves down rahasia` lalu `arves up`. Pengunjung dapat 503, kecuali yang membuka `/?secret=rahasia`. `/healthz` tetap jalan.
+- **Terjemahan:** file `lang/en.json` dan `lang/id.json` lewat `foundation.Options{Lang: ...}`, lalu `{{t "welcome" .Name}}`.
+- **Log:** teks saat coding, JSON di production. Error 5xx mencatat penyebab aslinya.
+- **Perintah sendiri:** `app.Command("laporan:kirim", fn)` lalu `go run . laporan:kirim`.
+
+Belum ada: verifikasi email otomatis di `make:auth` (bahan sudah ada: `app.Keys.SignURL` dan `app.Mailer`), WebSocket (realtime memakai SSE dulu), dan broadcast otomatis dari model (kirim manual dengan `app.Hub.Publish`).
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -268,8 +310,8 @@ Lihat [.env.example](.env.example).
 1. **Inti web** (selesai): config, router, context, view, middleware, error 3 baris.
 2. **Database** (selesai): koneksi, query builder, relasi, migrasi, seeder, soft delete, CRUD massal.
 3. **CLI `arves`** (selesai): `new`, `serve`, generator `make:*`, migrate, db:seed.
-4. **Form dan keamanan** (sedang): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
-5. Auth, SEO, cache, email, queue, scheduler, realtime.
+4. **Form dan keamanan** (selesai): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
+5. **Auth dan layanan** (sedang): auth, token API, izin, 2FA, SEO, cache, email, queue, scheduler, realtime, backup, storage, notifikasi, maintenance, terjemahan.
 6. Frontend opsional, tes, CI, deploy, `arves check`.
 7. Paket opsional dan ARVES Panel.
 8. Contoh nyata.

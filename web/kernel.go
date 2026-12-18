@@ -74,8 +74,11 @@ func (k *Kernel) HandleError(c *Context, err error) {
 		code = e.Code
 	}
 	if status >= 500 && k.Logger != nil {
-		k.Logger.Error(strings.ReplaceAll(err.Error(), "\n", " | "),
-			"request_id", c.RequestID(), "method", c.Request.Method, "path", c.Request.URL.Path)
+		attrs := []any{"request_id", c.RequestID(), "method", c.Request.Method, "path", c.Request.URL.Path}
+		if isArv && e.Err != nil {
+			attrs = append(attrs, "cause", e.Err.Error())
+		}
+		k.Logger.Error(strings.ReplaceAll(err.Error(), "\n", " | "), attrs...)
 	}
 	public := publicMessage(status, err, httpErr, e)
 	detail := ""

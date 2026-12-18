@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,6 +75,51 @@ func makeFile(kind string, args []string) error {
 		return write("app/middleware/"+d.Snake+".go", "make/middleware.go.tmpl", d)
 	}
 	return errs.New("ARV-CLI-001", "make:"+kind)
+}
+
+// makeAuth writes the users table, User model, AuthController and the login
+// and register pages.
+func makeAuth() error {
+	mod, err := projectModule()
+	if err != nil {
+		return err
+	}
+	data := map[string]any{"Module": mod, "Stamp": time.Now().Format("2006_01_02_150405")}
+	files := [][2]string{
+		{"database/migrations/" + data["Stamp"].(string) + "_create_users_table.go", "auth/migration.go.tmpl"},
+		{"app/models/user.go", "auth/user.go.tmpl"},
+		{"app/controllers/auth.go", "auth/controller.go.tmpl"},
+	}
+	if !apiProject() {
+		files = append(files,
+			[2]string{"resources/views/auth/login.html", "auth/login.html.tmpl"},
+			[2]string{"resources/views/auth/register.html", "auth/register.html.tmpl"})
+	}
+	for _, f := range files {
+		if err := writeStub(f[0], f[1], data); err != nil {
+			return err
+		}
+		fmt.Println("Created", f[0])
+	}
+	if out, err := exec.Command("go", "mod", "tidy").CombinedOutput(); err != nil {
+		fmt.Println("Run go mod tidy:", strings.TrimSpace(string(out)))
+	}
+	fmt.Print(`
+Add these routes to routes/web.go:
+
+	a := controllers.AuthController{}
+	r.Group("", func(g *router.Router) {
+		g.Use(auth.Guest("/"), middleware.RateLimit(10, time.Minute, nil))
+		g.Get("/register", a.ShowRegister).Name("register")
+		g.Post("/register", a.Register)
+		g.Get("/login", a.ShowLogin).Name("login")
+		g.Post("/login", a.Login)
+	})
+	r.Post("/logout", a.Logout).Name("logout")
+
+Then run: arves migrate
+`)
+	return nil
 }
 
 func write(path, stub string, d makeData) error {

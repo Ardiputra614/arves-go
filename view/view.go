@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/lang"
 )
 
 // Options changes how the engine works.
@@ -219,6 +220,13 @@ func (e *Engine) funcs() template.FuncMap {
 			return t.In(loc).Format("2 Jan 2006 15:04")
 		},
 		"dict": Dict,
+		"t":    func(key string, args ...any) string { return lang.T(errs.Lang(), key, args...) },
+		"seo_tags": func(data any) template.HTML {
+			if m, ok := lookup(data, "SEO").(interface{ Tags() template.HTML }); ok {
+				return m.Tags()
+			}
+			return template.HTML("<title>" + template.HTMLEscapeString(str(lookup(data, "Title"))) + "</title>")
+		},
 		"csrf_field": func(data any) template.HTML {
 			return template.HTML(`<input type="hidden" name="_token" value="` + template.HTMLEscapeString(str(lookup(data, "_csrf"))) + `">`)
 		},

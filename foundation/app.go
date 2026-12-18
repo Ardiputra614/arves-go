@@ -23,11 +23,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ardiputra614/arves-go/cache"
 	"github.com/Ardiputra614/arves-go/config"
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/lang"
+	"github.com/Ardiputra614/arves-go/mail"
 	"github.com/Ardiputra614/arves-go/middleware"
+	"github.com/Ardiputra614/arves-go/queue"
+	"github.com/Ardiputra614/arves-go/realtime"
 	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/schedule"
 	"github.com/Ardiputra614/arves-go/secure"
 	"github.com/Ardiputra614/arves-go/view"
 	"github.com/Ardiputra614/arves-go/web"
@@ -45,8 +51,11 @@ type Options struct {
 	BodyLimit int64
 	// CSP replaces the default Content-Security-Policy.
 	CSP string
-	// Logger replaces the default logger, which writes text to stderr.
+	// Logger replaces the default logger: text while coding, JSON in
+	// production (or when LOG_FORMAT=json).
 	Logger *slog.Logger
+	// Lang holds translation files such as en.json and id.json.
+	Lang fs.FS
 }
 
 // App is a running ARVES GO application.
@@ -60,7 +69,23 @@ type App struct {
 	DB *database.DB
 	// Keys encrypts and signs with APP_KEY (and APP_PREVIOUS_KEYS).
 	Keys *secure.Keyring
+	// Cache is an in-memory cache. Swap it for another cache.Store.
+	Cache cache.Store
+	// Mailer sends email (MAIL_DRIVER=smtp) or logs it (default).
+	Mailer mail.Mailer
+	// Queue takes background jobs: QUEUE_DRIVER=database (needs the jobs
+	// table, see queue.RegisterMigrations) or memory (default).
+	Queue queue.Queue
+	// Hub pushes realtime events to open pages.
+	Hub *realtime.Hub
+	// Schedule runs tasks at set times with `arves schedule:work`.
+	Schedule *schedule.Scheduler
+
+	commands map[string]Command
 }
+
+// Command is a custom command run with `go run . name args...`.
+type Command func(a *App, args []string) error
 
 // New builds the app. Routes are added to app.Router afterwards.
 func New(cfg config.App, opt Options) (*App, error) {
@@ -73,10 +98,20 @@ func New(cfg config.App, opt Options) (*App, error) {
 		if cfg.Debug {
 			level = slog.LevelDebug
 		}
-		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+		opts := &slog.HandlerOptions{Level: level}
+		if cfg.IsProduction() || os.Getenv("LOG_FORMAT") == "json" {
+			log = slog.New(slog.NewJSONHandler(os.Stderr, opts))
+		} else {
+			log = slog.New(slog.NewTextHandler(os.Stderr, opts))
+		}
 	}
 	k := &web.Kernel{Debug: cfg.Debug, API: cfg.API, Logger: log}
 	a := &App{Config: cfg, Kernel: k, Logger: log}
+	if opt.Lang != nil {
+		if err := lang.Load(opt.Lang); err != nil {
+			return nil, err
+		}
+	}
 	if opt.Views != nil && !cfg.API {
 		a.Views = view.New(opt.Views, view.Options{
 			Reload:   !cfg.IsProduction(),
@@ -96,7 +131,8 @@ func New(cfg config.App, opt Options) (*App, error) {
 		limit = 10 << 20
 	}
 	r.Use(middleware.RequestID, middleware.Logger(log),
-		middleware.SecureHeaders(cfg.IsProduction(), opt.CSP), middleware.BodyLimit(limit))
+		middleware.SecureHeaders(cfg.IsProduction(), opt.CSP), middleware.BodyLimit(limit),
+		middleware.Maintenance(MaintenanceFile))
 	key := cfg.Key
 	if key == "" {
 		key = secure.RandomToken(32)
@@ -124,6 +160,16 @@ func New(cfg config.App, opt Options) (*App, error) {
 			r.Use(database.DetectN1(log, 5))
 		}
 	}
+	a.Cache = cache.NewMemory()
+	a.Mailer = mail.FromEnv(log)
+	a.Hub = realtime.NewHub()
+	a.Schedule = schedule.New(cfg.Location(), log)
+	if os.Getenv("QUEUE_DRIVER") == "database" && a.DB != nil {
+		a.Queue = queue.NewDatabase(a.DB, queue.Options{Logger: log})
+	} else {
+		a.Queue = queue.NewMemory(context.Background(), queue.Options{Logger: log})
+	}
+
 	if opt.CORS != nil {
 		r.Use(middleware.CORS(*opt.CORS))
 	}
@@ -146,6 +192,17 @@ func (a *App) Signed(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// MaintenanceFile is written by `arves down` and removed by `arves up`.
+const MaintenanceFile = "storage/framework/down"
+
+// Command adds a custom command, run with `go run . name` or `arves name`.
+func (a *App) Command(name string, fn Command) {
+	if a.commands == nil {
+		a.commands = map[string]Command{}
+	}
+	a.commands[name] = fn
 }
 
 // Handler returns the app as an http.Handler, handy for tests.

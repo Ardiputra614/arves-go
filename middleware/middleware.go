@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -250,4 +251,43 @@ func ClientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// Maintenance answers 503 while file exists (made by `arves down`). A visitor
+// who opens /?secret=... with the secret from that file gets a cookie and
+// can use the site, so you can check it before going live again.
+func Maintenance(file string) func(http.Handler) http.Handler {
+	var mu sync.Mutex
+	var checked time.Time
+	var down bool
+	var secret string
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			if time.Since(checked) > time.Second {
+				checked = time.Now()
+				b, err := os.ReadFile(file)
+				down, secret = err == nil, strings.TrimSpace(string(b))
+			}
+			isDown, sec := down, secret
+			mu.Unlock()
+			if !isDown || r.URL.Path == "/healthz" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if sec != "" {
+				if r.URL.Query().Get("secret") == sec {
+					http.SetCookie(w, &http.Cookie{Name: "arves_bypass", Value: sec, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+					http.Redirect(w, r, "/", http.StatusSeeOther)
+					return
+				}
+				if c, err := r.Cookie("arves_bypass"); err == nil && c.Value == sec {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "503 the site is being updated, please come back in a moment", http.StatusServiceUnavailable)
+		})
+	}
 }

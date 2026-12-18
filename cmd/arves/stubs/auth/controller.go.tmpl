@@ -1,0 +1,92 @@
+package controllers
+
+import (
+	"strings"
+
+	"github.com/Ardiputra614/arves-go/auth"
+	"github.com/Ardiputra614/arves-go/database"
+	"github.com/Ardiputra614/arves-go/validate"
+	"github.com/Ardiputra614/arves-go/web"
+
+	"[[.Module]]/app/models"
+)
+
+// AuthController handles register, login and logout.
+type AuthController struct{}
+
+type registerForm struct {
+	Name                 string `form:"name" validate:"required,max=120"`
+	Email                string `form:"email" validate:"required,email,max=191"`
+	Password             string `form:"password" validate:"required,min=8,confirmed"`
+	PasswordConfirmation string `form:"password_confirmation"`
+}
+
+type loginForm struct {
+	Email    string `form:"email" validate:"required,email"`
+	Password string `form:"password" validate:"required"`
+}
+
+// ShowRegister shows the register form.
+func (AuthController) ShowRegister(c *web.Context) error {
+	return c.View("auth/register", web.Map{"Title": "Daftar"})
+}
+
+// Register makes an account and logs in.
+func (AuthController) Register(c *web.Context) error {
+	var f registerForm
+	if err := c.Validate(&f); err != nil {
+		return err
+	}
+	email := strings.ToLower(f.Email)
+	if taken, err := models.Users().Where("email", email).Exists(c.Context()); err != nil {
+		return err
+	} else if taken {
+		e := validate.Errors{}
+		e.Add("email", "is already registered")
+		return e
+	}
+	hash, err := auth.Hash(f.Password)
+	if err != nil {
+		return err
+	}
+	u := models.User{Name: f.Name, Email: email, Password: hash}
+	if err := models.Users().Create(c.Context(), &u); err != nil {
+		return err
+	}
+	auth.Login(c, u.ID)
+	return c.Redirect("/")
+}
+
+// ShowLogin shows the login form.
+func (AuthController) ShowLogin(c *web.Context) error {
+	return c.View("auth/login", web.Map{"Title": "Masuk"})
+}
+
+// Login checks the password and logs in. The same message is shown for a
+// wrong email or a wrong password, so attackers cannot find accounts.
+func (AuthController) Login(c *web.Context) error {
+	var f loginForm
+	if err := c.Validate(&f); err != nil {
+		return err
+	}
+	u, err := models.Users().Where("email", strings.ToLower(f.Email)).First(c.Context())
+	hash := auth.DummyHash
+	if err == nil {
+		hash = u.Password
+	} else if !database.IsNotFound(err) {
+		return err
+	}
+	if !auth.Check(hash, f.Password) || err != nil {
+		e := validate.Errors{}
+		e.Add("email", "email or password is wrong")
+		return e
+	}
+	auth.Login(c, u.ID)
+	return c.Redirect("/")
+}
+
+// Logout ends the session.
+func (AuthController) Logout(c *web.Context) error {
+	auth.Logout(c)
+	return c.Redirect("/")
+}

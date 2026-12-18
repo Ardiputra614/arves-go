@@ -85,7 +85,14 @@ func (r *Router) Delete(pattern string, h web.Handler) *Route { return r.add("DE
 
 // Group registers routes under a prefix, for example "/admin".
 // Middleware added inside the group only applies to the group.
+// Use "" to share middleware without a prefix.
 func (r *Router) Group(prefix string, fn func(g *Router)) {
+	if prefix == "" || prefix == "/" {
+		r.mux.Group(func(sub chi.Router) {
+			fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix, reg: r.reg})
+		})
+		return
+	}
 	r.mux.Route(prefix, func(sub chi.Router) {
 		fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix + prefix, reg: r.reg})
 	})

@@ -1,0 +1,38 @@
+package main
+
+import (
+	"embed"
+	"io/fs"
+
+	"github.com/Ardiputra614/arves-go/config"
+	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/foundation"
+[[- if .DBImport]]
+	_ "[[.DBImport]]"
+[[- end]]
+
+	_ "[[.Module]]/database/migrations"
+	_ "[[.Module]]/database/seeders"
+	"[[.Module]]/routes"
+)
+
+//go:embed resources/views
+var views embed.FS
+
+//go:embed public
+var public embed.FS
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		errs.Exit(err)
+	}
+	viewFS, _ := fs.Sub(views, "resources/views")
+	publicFS, _ := fs.Sub(public, "public")
+	app, err := foundation.New(cfg, foundation.Options{Views: viewFS, Public: publicFS})
+	if err != nil {
+		errs.Exit(err)
+	}
+	routes.Web(app.Router)
+	errs.Exit(app.Start())
+}

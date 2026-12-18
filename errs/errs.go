@@ -178,7 +178,11 @@ func As(err error) (*Error, bool) {
 }
 
 // Exit prints err in the three-line shape and stops the program.
+// It does nothing when err is nil, so errs.Exit(app.Start()) is safe.
 func Exit(err error) {
+	if err == nil {
+		return
+	}
 	if e, ok := As(err); ok {
 		fmt.Fprintln(os.Stderr, e.Error())
 	} else {

@@ -22,8 +22,11 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `database` koneksi, dialek, query builder `For[T]`, relasi, soft delete, CRUD massal, `Bulk`, detektor N+1.
 - `database/migrate` skema tabel dan runner migrasi.
 - `database/seed` seeder dan factory.
+- `cmd/arves` CLI: `new`, `serve`, `make:*`, `key:generate`; perintah database diteruskan ke app (`go run . migrate`). Template proyek ada di `cmd/arves/stubs` dengan pembatas `[[ ]]`.
+- `foundation/console.go` perintah app: serve, migrate, migrate:rollback, migrate:status, db:seed, route:list.
 - `examples/halo` contoh terkecil.
 
 ## Progres
 - Tahap 1 (inti web): selesai, PR #1.
-- Tahap 2 (database): selesai di branch `tahap-2-database`.
+- Tahap 2 (database): selesai, PR #2.
+- Tahap 3 (CLI): selesai di branch `tahap-3-cli`.

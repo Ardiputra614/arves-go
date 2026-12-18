@@ -1,0 +1,25 @@
+package controllers
+
+import "github.com/Ardiputra614/arves-go/web"
+
+// [[.Name]]Controller handles [[.Plural]].
+type [[.Name]]Controller struct{}
+
+// Index lists [[.Plural]].
+func ([[.Name]]Controller) Index(c *web.Context) error {
+[[- if .API]]
+	return c.JSON(200, web.Map{"data": []any{}})
+[[- else]]
+	return c.View("[[.Snake]]/index", web.Map{"Title": "[[.Name]]"})
+[[- end]]
+}
+
+// Show shows one [[.Snake]].
+func ([[.Name]]Controller) Show(c *web.Context) error {
+	id := c.Param("id")
+[[- if .API]]
+	return c.JSON(200, web.Map{"id": id})
+[[- else]]
+	return c.View("[[.Snake]]/show", web.Map{"Title": "[[.Name]] " + id, "ID": id})
+[[- end]]
+}

@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 2 (database)**. Belum ada CLI dan auth. Lihat [Tahapan](#tahapan).
+> Status: **tahap 3 (CLI `arves`)**. Belum ada auth dan validasi. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -181,7 +181,35 @@ products, err := seed.Factory(func(i int) Product {
 }).Count(50).Create(ctx, app.DB)
 ```
 
-Perintah `arves migrate`, `arves db:seed` dan `make:model` datang di tahap 3 (CLI).
+Perintahnya ada di CLI: `arves migrate`, `arves db:seed`, `arves make:model Product -m`.
+
+## CLI `arves` (tahap 3)
+
+```bash
+go install github.com/Ardiputra614/arves-go/cmd/arves@main
+arves new toko --db sqlite      # atau postgres, mysql, mariadb, sqlserver
+cd toko
+arves serve                     # http://localhost:8080, restart otomatis saat file berubah
+```
+
+`arves new toko --api` membuat proyek backend API saja: tanpa views, `APP_API=true`, rute di `/api/v1`, dan CORS dari `CORS_ORIGINS`.
+
+| Perintah | Fungsi |
+|---|---|
+| `arves new <nama> [--api] [--db ...] [--lang id]` | proyek baru lengkap dengan `.env`, `APP_KEY`, AGENTS.md |
+| `arves serve` | build, jalankan, dan restart saat `.go`, `.html`, `.css`, `.js` atau `.env` berubah |
+| `arves make:controller Product` | `app/controllers/product.go` |
+| `arves make:model Product -m` | `app/models/product.go` dan migrasi `create_products` |
+| `arves make:migration add_stock_to_products` | file migrasi baru dengan tanggal |
+| `arves make:seeder Product` / `make:middleware Auth` | seeder dan middleware |
+| `arves migrate`, `migrate:rollback [n]`, `migrate:status` | menjalankan migrasi milik app |
+| `arves db:seed [nama...]` | menjalankan seeder |
+| `arves route:list` | daftar rute bernama |
+| `arves key:generate` | APP_KEY baru di `.env` |
+
+Perintah database dan rute dijalankan lewat app itu sendiri (`go run . migrate`), jadi migrasi dan seeder yang dipakai selalu milik proyek. Di kode app, `errs.Exit(app.Start())` menjalankan server atau perintah tersebut. `make:*` tidak pernah menimpa file yang sudah ada.
+
+Proyek baru mengambil framework dari branch `main` (atau versi di `ARVES_VERSION`). Untuk mengembangkan framework secara lokal: `arves new toko --framework ../arves-go`.
 
 ## Pengaturan `.env`
 
@@ -190,8 +218,8 @@ Lihat [.env.example](.env.example).
 ## Tahapan
 
 1. **Inti web** (selesai): config, router, context, view, middleware, error 3 baris.
-2. **Database** (sedang): koneksi, query builder, relasi, migrasi, seeder, soft delete, CRUD massal.
-3. CLI `arves`: `new`, `serve`, generator `make:*`.
+2. **Database** (selesai): koneksi, query builder, relasi, migrasi, seeder, soft delete, CRUD massal.
+3. **CLI `arves`** (sedang): `new`, `serve`, generator `make:*`, migrate, db:seed.
 4. Keamanan dan validasi: CSRF, session, auth, validasi form.
 5. Email, queue, scheduler, realtime.
 6. Backup, banyak database, `arves check`.

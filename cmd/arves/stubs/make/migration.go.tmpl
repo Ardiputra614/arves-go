@@ -1,0 +1,25 @@
+package migrations
+
+import "github.com/Ardiputra614/arves-go/database/migrate"
+
+func init() {
+	migrate.Register("[[.Stamp]]_[[.Snake]]",
+		func(s *migrate.Schema) error {
+[[- if .Table]]
+			return s.Create("[[.Table]]", func(t *migrate.Table) {
+				t.ID()
+				t.String("name")
+				t.Timestamps()
+			})
+[[- else]]
+			return nil
+[[- end]]
+		},
+		func(s *migrate.Schema) error {
+[[- if .Table]]
+			return s.Drop("[[.Table]]")
+[[- else]]
+			return nil
+[[- end]]
+		})
+}

@@ -433,6 +433,66 @@ var catalog = map[string]entry{
 			Fix:     "cek namanya, atau panggil seed.Register di database/seeders.",
 		},
 	},
+	"ARV-CLI-001": {
+		EN: Text{
+			Message: "command %q is not known",
+			Cause:   "this command does not exist in arves or in the app.",
+			Fix:     "run arves help to see every command.",
+		},
+		ID: Text{
+			Message: "perintah %q tidak dikenal",
+			Cause:   "perintah ini tidak ada di arves atau di app.",
+			Fix:     "jalankan arves help untuk melihat semua perintah.",
+		},
+	},
+	"ARV-CLI-002": {
+		EN: Text{
+			Message: "folder %q already exists",
+			Cause:   "arves new will not write over an existing folder.",
+			Fix:     "pick another name, or remove the folder first.",
+		},
+		ID: Text{
+			Message: "folder %q sudah ada",
+			Cause:   "arves new tidak menimpa folder yang sudah ada.",
+			Fix:     "pilih nama lain, atau hapus folder itu dulu.",
+		},
+	},
+	"ARV-CLI-003": {
+		EN: Text{
+			Message: "%q is not a valid name",
+			Cause:   "names may use letters, digits, - and _ and must start with a letter.",
+			Fix:     "for example: arves new toko or arves make:model Product.",
+		},
+		ID: Text{
+			Message: "%q bukan nama yang sah",
+			Cause:   "nama boleh huruf, angka, - dan _ dan harus diawali huruf.",
+			Fix:     "contoh: arves new toko atau arves make:model Product.",
+		},
+	},
+	"ARV-CLI-004": {
+		EN: Text{
+			Message: "this folder is not an ARVES GO project",
+			Cause:   "there is no go.mod here that uses github.com/Ardiputra614/arves-go.",
+			Fix:     "run the command inside your project folder, or create one with arves new.",
+		},
+		ID: Text{
+			Message: "folder ini bukan proyek ARVES GO",
+			Cause:   "tidak ada go.mod yang memakai github.com/Ardiputra614/arves-go di sini.",
+			Fix:     "jalankan perintah di dalam folder proyek, atau buat dengan arves new.",
+		},
+	},
+	"ARV-CLI-005": {
+		EN: Text{
+			Message: "file %q already exists",
+			Cause:   "make:* will not write over your code.",
+			Fix:     "pick another name, or delete the file if you want it generated again.",
+		},
+		ID: Text{
+			Message: "file %q sudah ada",
+			Cause:   "make:* tidak menimpa kode kamu.",
+			Fix:     "pilih nama lain, atau hapus file itu jika ingin dibuat ulang.",
+		},
+	},
 	"ARV-HTTP-001": {
 		EN: Text{
 			Message: "cannot listen on %s",

@@ -1,0 +1,36 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/Ardiputra614/arves-go/config"
+	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/foundation"
+	"github.com/Ardiputra614/arves-go/middleware"
+[[- if .DBImport]]
+	_ "[[.DBImport]]"
+[[- end]]
+
+	_ "[[.Module]]/database/migrations"
+	_ "[[.Module]]/database/seeders"
+	"[[.Module]]/routes"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		errs.Exit(err)
+	}
+	var origins []string
+	if s := config.Env("CORS_ORIGINS", ""); s != "" {
+		origins = strings.Split(s, ",")
+	}
+	app, err := foundation.New(cfg, foundation.Options{
+		CORS: &middleware.CORSOptions{Origins: origins},
+	})
+	if err != nil {
+		errs.Exit(err)
+	}
+	routes.API(app.Router)
+	errs.Exit(app.Start())
+}

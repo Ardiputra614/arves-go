@@ -1,0 +1,13 @@
+// Package routes lists every URL of the app.
+package routes
+
+import (
+	"github.com/Ardiputra614/arves-go/router"
+
+	"[[.Module]]/app/controllers"
+)
+
+// Web registers the pages.
+func Web(r *router.Router) {
+	r.Get("/", controllers.Home).Name("home")
+}

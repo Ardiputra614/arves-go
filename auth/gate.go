@@ -27,6 +27,14 @@ func Define(ability string, r Rule) {
 	gateMu.Unlock()
 }
 
+// Defined reports whether a rule exists for ability.
+func Defined(ability string) bool {
+	gateMu.RLock()
+	defer gateMu.RUnlock()
+	_, ok := rules[ability]
+	return ok
+}
+
 // Can reports whether the logged-in user may do ability. Unknown abilities
 // are refused, so a typo never opens access.
 func Can(c *web.Context, ability string, subject any) bool {

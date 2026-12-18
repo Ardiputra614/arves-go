@@ -1,0 +1,42 @@
+<div class="head">
+  <div><h1>{{.Res.Label}}</h1><p class="muted">{{.Total}} data.</p></div>
+  <div class="head-a">
+    <a class="btn ghost" href="{{.ExportHref}}">{{icon "download"}}<span>Ekspor CSV</span></a>
+    {{if .CanCreate}}<a class="btn" href="{{.Base}}/create">{{icon "plus"}}<span>Tambah {{.Res.Singular}}</span></a>{{end}}
+  </div>
+</div>
+<div class="card">
+  <form class="bar-tools" method="get">
+    <label class="field-search">{{icon "search"}}<input name="q" value="{{.Q}}" placeholder="Cari"></label>
+    {{range .Filters}}<select name="f_{{.Col}}" aria-label="{{.Heading}}" data-auto><option value="">{{.Heading}}: semua</option>{{$v := .Value}}{{range .Options}}<option value="{{.Value}}" {{if eq .Value $v}}selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
+    {{if .Soft}}<select name="trashed" aria-label="Terhapus" data-auto><option value="">Tanpa yang terhapus</option><option value="with" {{if eq .Trashed "with"}}selected{{end}}>Dengan yang terhapus</option><option value="only" {{if eq .Trashed "only"}}selected{{end}}>Hanya yang terhapus</option></select>{{end}}
+    <button class="btn ghost">Terapkan</button>
+  </form>
+  <form method="post" action="{{.Base}}/bulk-delete" id="bulk">
+    <input type="hidden" name="_token" value="{{$.CSRF}}">
+    <div class="bulk-bar" id="bulkBar" hidden><span id="bulkN">0 dipilih</span>{{if .CanDelete}}<button class="btn danger sm" data-confirm="Hapus data yang dipilih?">{{icon "trash"}}<span>Hapus</span></button>{{end}}</div>
+  </form>
+  <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th class="cb"><input type="checkbox" id="checkAll" aria-label="Pilih semua"></th>
+      {{range .Heads}}<th>{{if .Sortable}}<a href="{{.Href}}" class="{{if .Active}}on{{end}}">{{.Heading}}{{icon "sort"}}</a>{{else}}{{.Heading}}{{end}}</th>{{end}}<th></th></tr></thead>
+    <tbody>
+    {{range .Rows}}<tr class="{{if .Trashed}}trashed{{end}}">
+      <td class="cb"><input type="checkbox" name="ids" value="{{.ID}}" form="bulk" class="rowcb" aria-label="Pilih"></td>
+      {{range .Cells}}<td>{{if eq .Kind "badge"}}<span class="badge b-{{.Raw}}">{{.Text}}</span>{{else if eq .Kind "money"}}<span class="num">{{.Text}}</span>{{else}}{{.Text}}{{end}}</td>{{end}}
+      <td class="act">
+        <div class="menu-wrap"><button type="button" class="iconbtn" data-menu aria-label="Aksi">{{icon "more"}}</button>
+          <div class="menu card" hidden>
+          {{if .Trashed}}
+            <form method="post" action="{{$.Base}}/{{.ID}}/restore"><input type="hidden" name="_token" value="{{$.CSRF}}"><button>{{icon "restore"}}Pulihkan</button></form>
+            <form method="post" action="{{$.Base}}/{{.ID}}/force-delete"><input type="hidden" name="_token" value="{{$.CSRF}}"><button class="red" data-confirm="Hapus permanen? Ini tidak bisa dibatalkan.">{{icon "trash"}}Hapus permanen</button></form>
+          {{else}}
+            {{if $.CanEdit}}<a href="{{$.Base}}/{{.ID}}/edit">{{icon "pencil"}}Ubah</a>{{end}}
+            {{if $.CanDelete}}<form method="post" action="{{$.Base}}/{{.ID}}/delete"><input type="hidden" name="_token" value="{{$.CSRF}}"><button class="red" data-confirm="Hapus data ini?">{{icon "trash"}}Hapus</button></form>{{end}}
+          {{end}}
+          </div></div>
+      </td></tr>
+    {{else}}<tr><td colspan="99"><div class="empty">{{icon "inbox"}}<p>Belum ada data yang cocok.</p></div></td></tr>{{end}}
+    </tbody></table></div>
+  <div class="pager"><span class="muted small">Halaman {{.Page}} dari {{.LastPage}}</span>
+    <div><a class="btn ghost sm {{if le .Page 1}}off{{end}}" href="{{.PrevHref}}">Sebelumnya</a><a class="btn ghost sm {{if ge .Page .LastPage}}off{{end}}" href="{{.NextHref}}">Berikutnya</a></div></div>
+</div>

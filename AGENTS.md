@@ -36,6 +36,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
 - `docs/deploy.md` panduan deploy.
 - Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
+- `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
+- `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
 - `examples/halo` contoh terkecil.
 
 ## Progres
@@ -44,4 +46,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 3 (CLI): selesai, PR #3.
 - Tahap 4 (form dan keamanan): selesai, PR #4.
 - Tahap 5 (auth dan layanan): selesai, PR #5.
-- Tahap 6 (alat, tes dan deploy): selesai di branch `tahap-6-alat`.
+- Tahap 6 (alat, tes dan deploy): selesai, PR #6.
+- Tahap 7 (paket dan ARVES Panel): selesai di branch `tahap-7-panel`.

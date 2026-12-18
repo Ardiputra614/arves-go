@@ -1,0 +1,333 @@
+// Package panel is ARVES Panel: a modern admin panel made from short
+// resource definitions, like Filament.
+//
+//	p := panel.New(app, panel.Config{Title: "Toko Arve"})
+//	panel.Add(p, panel.Resource[models.Product]{
+//	    Label: "Produk", Icon: "package",
+//	    Table:   []*panel.Column{panel.Text("name").Label("Nama").Searchable().Sortable(), panel.Money("price").Sortable()},
+//	    Filters: []*panel.Filter{panel.SelectFilter("status", "aktif", "draf")},
+//	    Form:    []*panel.Field{panel.TextInput("name").Required().Max(120), panel.MoneyInput("price").Required().Min(0)},
+//	})
+//	p.Mount()   // at /admin
+//
+// Access needs a logged-in user and the gate rule "panel.access":
+//
+//	auth.Define("panel.access", func(c *web.Context, uid int64, _ any) bool { return isAdmin(uid) })
+//
+// Per resource, rules named "<slug>.view", "<slug>.create", "<slug>.update"
+// and "<slug>.delete" are checked when they are defined.
+package panel
+
+import (
+	"context"
+	"embed"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Ardiputra614/arves-go/auth"
+	"github.com/Ardiputra614/arves-go/database"
+	"github.com/Ardiputra614/arves-go/database/migrate"
+	"github.com/Ardiputra614/arves-go/foundation"
+	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/view"
+	"github.com/Ardiputra614/arves-go/web"
+)
+
+//go:embed views assets
+var files embed.FS
+
+// Config changes the panel.
+type Config struct {
+	Title     string // shown in the sidebar; default APP_NAME
+	Path      string // default "/admin"
+	LoginPath string // where guests go; default "/login"
+	Accent    string // indigo (default), teal or rose
+	Activity  bool   // record create, update and delete in panel_activities (see RegisterMigrations)
+}
+
+// Stat is a number card on the dashboard.
+type Stat struct {
+	Label string
+	Icon  string
+	Value func(ctx context.Context) (string, error)
+	Note  func(ctx context.Context) (string, error) // optional small line under the value
+}
+
+// Point is one bar of a dashboard chart.
+type Point struct {
+	Label string
+	Value float64
+}
+
+// Chart is a bar chart on the dashboard.
+type Chart struct {
+	Label string
+	Data  func(ctx context.Context) ([]Point, error)
+}
+
+// Panel holds resources and dashboard widgets.
+type Panel struct {
+	App       *foundation.App
+	cfg       Config
+	resources []resource
+	stats     []Stat
+	charts    []Chart
+	views     *view.Engine
+}
+
+type resource interface {
+	info() resInfo
+	mount(g *router.Router, p *Panel)
+}
+
+type resInfo struct {
+	Slug, Label, Singular, Icon string
+}
+
+// New makes a panel for app.
+func New(app *foundation.App, cfg Config) *Panel {
+	if cfg.Title == "" {
+		cfg.Title = app.Config.Name
+	}
+	if cfg.Path == "" {
+		cfg.Path = "/admin"
+	}
+	if cfg.LoginPath == "" {
+		cfg.LoginPath = "/login"
+	}
+	if cfg.Accent == "" {
+		cfg.Accent = "indigo"
+	}
+	views, _ := fs.Sub(files, "views")
+	p := &Panel{App: app, cfg: cfg}
+	p.views = view.New(views, view.Options{
+		Location: app.Config.Location(), Dir: "panel/views",
+		Funcs: template.FuncMap{"icon": icon, "path": func() string { return cfg.Path }},
+	})
+	return p
+}
+
+// AddStat adds a number card to the dashboard.
+func (p *Panel) AddStat(s Stat) { p.stats = append(p.stats, s) }
+
+// AddChart adds a bar chart to the dashboard.
+func (p *Panel) AddChart(c Chart) { p.charts = append(p.charts, c) }
+
+// Mount registers the panel routes on the app router.
+func (p *Panel) Mount() {
+	r := p.App.Router
+	assets, _ := fs.Sub(files, "assets")
+	r.Static(p.cfg.Path+"/assets", assets)
+	r.Group(p.cfg.Path, func(g *router.Router) {
+		g.Use(auth.Required(p.cfg.LoginPath), p.gate)
+		g.Get("/", p.dashboard).Name("panel.dashboard")
+		for _, res := range p.resources {
+			res.mount(g, p)
+		}
+	})
+}
+
+// gate allows only users that pass "panel.access".
+func (p *Panel) gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := web.NewContext(p.App.Kernel, w, r)
+		if !auth.Can(c, "panel.access", nil) {
+			msg := "403 you cannot open the admin panel"
+			if !auth.Defined("panel.access") {
+				msg += ` (define the "panel.access" rule with auth.Define)`
+			}
+			http.Error(w, msg, http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func allowed(c *web.Context, ability string) bool {
+	return !auth.Defined(ability) || auth.Can(c, ability, nil)
+}
+
+type navItem struct {
+	Href, Label, Icon string
+	Active            bool
+}
+
+type paletteItem struct{ Href, Label, Icon string }
+
+func (p *Panel) page(c *web.Context, name string, data web.Map) error {
+	cur := strings.TrimPrefix(c.Request.URL.Path, p.cfg.Path)
+	nav := []navItem{{Href: p.cfg.Path, Label: "Dasbor", Icon: "dashboard", Active: cur == "" || cur == "/"}}
+	palette := []paletteItem{{p.cfg.Path, "Buka Dasbor", "dashboard"}}
+	for _, r := range p.resources {
+		i := r.info()
+		if !allowed(c, i.Slug+".view") {
+			continue
+		}
+		href := p.cfg.Path + "/" + i.Slug
+		nav = append(nav, navItem{href, i.Label, i.Icon, strings.HasPrefix(cur, "/"+i.Slug)})
+		palette = append(palette, paletteItem{href, "Buka " + i.Label, i.Icon})
+		if allowed(c, i.Slug+".create") {
+			palette = append(palette, paletteItem{href + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
+		}
+	}
+	data["Panel"] = p.cfg
+	data["Nav"] = nav
+	data["Palette"] = palette
+	data["CSRF"] = c.Session().Token
+	data["Toast"] = ""
+	if t, ok := c.Session().Flashed("panel_toast").(string); ok {
+		data["Toast"] = t
+	}
+	if _, ok := data["Title"]; !ok {
+		data["Title"] = p.cfg.Title
+	}
+	var b strings.Builder
+	if err := p.views.Render(&b, name, data); err != nil {
+		return err
+	}
+	c.SetHeader("Content-Type", "text/html; charset=utf-8")
+	c.SetHeader("Cache-Control", "no-store")
+	c.Response.WriteHeader(c.StatusCode())
+	_, err := c.Response.Write([]byte(b.String()))
+	return err
+}
+
+type statView struct{ Label, Icon, Value, Note string }
+
+type bar struct {
+	Label, Value      string
+	X, Y, W, H, TextY float64
+}
+
+type chartView struct {
+	Label string
+	Bars  []bar
+}
+
+func (p *Panel) dashboard(c *web.Context) error {
+	ctx := c.Context()
+	var stats []statView
+	for _, s := range p.stats {
+		v, err := s.Value(ctx)
+		if err != nil {
+			return err
+		}
+		sv := statView{Label: s.Label, Icon: s.Icon, Value: v}
+		if s.Note != nil {
+			sv.Note, _ = s.Note(ctx)
+		}
+		stats = append(stats, sv)
+	}
+	var charts []chartView
+	for _, ch := range p.charts {
+		pts, err := ch.Data(ctx)
+		if err != nil {
+			return err
+		}
+		charts = append(charts, chartView{Label: ch.Label, Bars: bars(pts)})
+	}
+	var acts []Activity
+	if p.cfg.Activity && p.App.DB != nil {
+		acts, _ = database.For[Activity](p.App.DB).OrderBy("-id").Limit(8).Get(ctx)
+	}
+	return p.page(c, "dashboard", web.Map{"Title": "Dasbor", "Stats": stats, "Charts": charts, "Activity": acts})
+}
+
+// bars lays a chart out in a 600x220 SVG box.
+func bars(pts []Point) []bar {
+	if len(pts) == 0 {
+		return nil
+	}
+	maxV := 0.0
+	for _, pt := range pts {
+		maxV = max(maxV, pt.Value)
+	}
+	if maxV == 0 {
+		maxV = 1
+	}
+	slot := 600.0 / float64(len(pts))
+	out := make([]bar, len(pts))
+	for i, pt := range pts {
+		h := pt.Value / maxV * 170
+		out[i] = bar{
+			Label: pt.Label, Value: trimFloat(pt.Value),
+			X: float64(i)*slot + slot*0.18, W: slot * 0.64, H: h, Y: 190 - h, TextY: 186 - h,
+		}
+	}
+	return out
+}
+
+func trimFloat(f float64) string {
+	s := strings.TrimRight(strings.TrimRight(strconvF(f), "0"), ".")
+	return s
+}
+
+// ---- activity log ----
+
+// Activity is one recorded change made in the panel.
+type Activity struct {
+	ID        int64     `db:"id"`
+	UserID    int64     `db:"user_id"`
+	Action    string    `db:"action"`
+	Resource  string    `db:"resource"`
+	RecordID  int64     `db:"record_id"`
+	CreatedAt time.Time `db:"created_at"`
+}
+
+// TableName is "panel_activities".
+func (Activity) TableName() string { return "panel_activities" }
+
+// When returns a short time for the list.
+func (a Activity) When() string { return a.CreatedAt.Local().Format("02 Jan 15:04") }
+
+// RegisterMigrations adds the panel_activities table.
+func RegisterMigrations() {
+	migrate.Register("0000_00_00_000040_create_panel_activities_table",
+		func(s *migrate.Schema) error {
+			return s.Create("panel_activities", func(t *migrate.Table) {
+				t.ID()
+				t.ForeignID("user_id").Index()
+				t.String("action", 20)
+				t.String("resource", 60)
+				t.BigInteger("record_id")
+				t.DateTime("created_at")
+			})
+		},
+		func(s *migrate.Schema) error { return s.Drop("panel_activities") })
+}
+
+func (p *Panel) record(c *web.Context, action, slug string, id int64) {
+	if !p.cfg.Activity || p.App.DB == nil {
+		return
+	}
+	a := Activity{UserID: auth.ID(c), Action: action, Resource: slug, RecordID: id, CreatedAt: time.Now().UTC()}
+	_ = database.For[Activity](p.App.DB).Create(c.Context(), &a)
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func strconvF(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) }
+
+// AllowIDs is a panel.access rule for a fixed list of user ids, such as
+// PANEL_ADMIN_IDS=1,7 from .env. An empty list lets nobody in.
+func AllowIDs(list string) auth.Rule {
+	ids := map[int64]bool{}
+	for _, s := range strings.Split(list, ",") {
+		if n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil {
+			ids[n] = true
+		}
+	}
+	return func(_ *web.Context, uid int64, _ any) bool { return ids[uid] }
+}

@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 6 (alat, tes dan deploy)**. Lihat [Tahapan](#tahapan).
+> Status: **tahap 7 (paket dan ARVES Panel)**. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -340,6 +340,48 @@ ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:54
 
 Lihat [docs/deploy.md](docs/deploy.md): build, pengaturan server, ARVEDEPLOY, Docker, dan reverse proxy.
 
+## Paket dan ARVES Panel (tahap 7)
+
+### ARVES Panel
+
+Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, tiga warna aksen, ikon garis, tabel lega dengan aksi di menu, command palette (Ctrl+K), notifikasi toast, dan tampilan penuh di HP. CSS dan JS-nya ikut di dalam binary, jadi tidak ada request ke luar (cocok dengan CSP bawaan).
+
+```bash
+arves make:auth            # panel butuh login
+arves install panel        # membuat app/panel/panel.go dan PANEL_ADMIN_IDS=1 di .env
+arves make:resource Product
+arves migrate
+```
+
+`make:resource` membaca field model dan menebak kolom serta form (teks, email, angka, rupiah, tanggal, toggle). Hasilnya bisa diubah:
+
+```go
+panel.Add(p, panel.Resource[models.Product]{
+    Label: "Produk", Icon: "package",
+    Table:   []*panel.Column{panel.Text("name").Label("Nama").Searchable().Sortable(), panel.Money("price").Sortable(), panel.Badge("status")},
+    Filters: []*panel.Filter{panel.SelectFilter("status", "aktif", "draf")},
+    Form:    []*panel.Field{panel.TextInput("name").Required().Max(120), panel.MoneyInput("price").Required().Min(0), panel.Select("status", "aktif", "draf")},
+})
+p.AddStat(panel.Stat{Label: "Produk", Icon: "package", Value: countProducts})
+p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
+```
+
+- **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
+- **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.
+- **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource seperti `products.delete` dipakai jika didefinisikan.
+- **Log aktivitas:** tambah, ubah, hapus dan pulihkan tercatat di `panel_activities` dan tampil di dasbor.
+
+### Paket
+
+| Perintah | Fungsi |
+|---|---|
+| `arves install panel` | paket resmi ARVES Panel |
+| `arves install github.com/kamu/paket [--yes]` | paket pihak ketiga; sumber yang belum dikenal harus dikonfirmasi dengan `--yes` setelah membaca kodenya |
+| `arves remove <paket>` | melepas paket dari app |
+| `arves make:package github.com/kamu/arves-hello` | kerangka paket baru (`go.mod`, `register.go`, `arves-package.json`) |
+
+Paket dipasang lewat `app/providers/providers.go`: setiap paket punya fungsi `Register(app)` yang bisa menambah rute, middleware, perintah atau jadwal. `arves-package.json` berisi nama, deskripsi, variabel `.env` yang dibutuhkan, dan catatan setelah dipasang.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -351,8 +393,8 @@ Lihat [.env.example](.env.example).
 3. **CLI `arves`** (selesai): `new`, `serve`, generator `make:*`, migrate, db:seed.
 4. **Form dan keamanan** (selesai): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
 5. **Auth dan layanan** (selesai): auth, token API, izin, 2FA, SEO, cache, email, queue, scheduler, realtime, backup, storage, notifikasi, maintenance, terjemahan.
-6. **Alat, tes dan deploy** (sedang): frontend opsional, `arvestest`, fuzzing, benchmark, CI 4 database, `arves check`, Docker, ARVEDEPLOY.
-7. Paket opsional dan ARVES Panel.
+6. **Alat, tes dan deploy** (selesai): frontend opsional, `arvestest`, fuzzing, benchmark, CI 4 database, `arves check`, Docker, ARVEDEPLOY.
+7. **Paket dan ARVES Panel** (sedang): `arves install`, `remove`, `make:package`, panel admin modern dengan `make:resource`.
 8. Contoh nyata.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).

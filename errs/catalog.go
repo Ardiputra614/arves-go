@@ -188,6 +188,251 @@ var catalog = map[string]entry{
 			Fix:     "cek ejaannya; helper: asset, route, rupiah, date, datetime, dict, upper, lower.",
 		},
 	},
+	"ARV-DB-001": {
+		EN: Text{
+			Message: "database %q is not known",
+			Cause:   "DB_CONNECTION can be sqlite, postgres, mysql, mariadb or sqlserver.",
+			Fix:     "fix DB_CONNECTION in .env, or register a dialect for your database.",
+		},
+		ID: Text{
+			Message: "database %q tidak dikenal",
+			Cause:   "DB_CONNECTION bisa sqlite, postgres, mysql, mariadb atau sqlserver.",
+			Fix:     "perbaiki DB_CONNECTION di .env, atau daftarkan dialek untuk database itu.",
+		},
+	},
+	"ARV-DB-002": {
+		EN: Text{
+			Message: "no driver for %s is loaded",
+			Cause:   "the core does not include database drivers, to stay small.",
+			Fix:     "add import _ \"%[2]s\" in main.go.",
+		},
+		ID: Text{
+			Message: "driver %s belum dimuat",
+			Cause:   "inti tidak membawa driver database supaya tetap kecil.",
+			Fix:     "tambah import _ \"%[2]s\" di main.go.",
+		},
+	},
+	"ARV-DB-003": {
+		EN: Text{
+			Message: "cannot connect to database %q",
+			Cause:   "the server is down, or DB_DSN has a wrong host, port, user or password.",
+			Fix:     "check DB_DSN in .env and that the database server is running.",
+		},
+		ID: Text{
+			Message: "tidak bisa terhubung ke database %q",
+			Cause:   "server mati, atau DB_DSN salah host, port, user atau password.",
+			Fix:     "cek DB_DSN di .env dan pastikan server database berjalan.",
+		},
+	},
+	"ARV-DB-004": {
+		EN: Text{
+			Message: "query failed: %s",
+			Cause:   "the database refused the query; the reason is in the wrapped error.",
+			Fix:     "check table and column names, and that migrations have run.",
+		},
+		ID: Text{
+			Message: "query gagal: %s",
+			Cause:   "database menolak query; alasannya ada di error di dalamnya.",
+			Fix:     "cek nama tabel dan kolom, dan pastikan migrasi sudah dijalankan.",
+		},
+	},
+	"ARV-DB-005": {
+		EN: Text{
+			Message: "database connection %q was not added",
+			Cause:   "no connection was registered under this name.",
+			Fix:     "call database.Add(%q, db) at start, or use the default connection.",
+		},
+		ID: Text{
+			Message: "koneksi database %q belum ditambahkan",
+			Cause:   "belum ada koneksi yang didaftarkan dengan nama ini.",
+			Fix:     "panggil database.Add(%q, db) saat start, atau pakai koneksi bawaan.",
+		},
+	},
+	"ARV-DB-006": {
+		EN: Text{
+			Message: "%q is not a valid column name",
+			Cause:   "only letters, digits and _ are allowed, to keep SQL injection out.",
+			Fix:     "use the real column name; never pass user input as a column name.",
+		},
+		ID: Text{
+			Message: "%q bukan nama kolom yang sah",
+			Cause:   "hanya huruf, angka dan _ yang boleh, supaya aman dari SQL injection.",
+			Fix:     "pakai nama kolom asli; jangan kirim input pengguna sebagai nama kolom.",
+		},
+	},
+	"ARV-DB-007": {
+		EN: Text{
+			Message: "Where(%q) needs a value",
+			Cause:   "Where takes (column, value) or (column, operator, value).",
+			Fix:     "write Where(\"price\", 100) or Where(\"price\", \">\", 100).",
+		},
+		ID: Text{
+			Message: "Where(%q) butuh nilai",
+			Cause:   "Where menerima (kolom, nilai) atau (kolom, operator, nilai).",
+			Fix:     "tulis Where(\"price\", 100) atau Where(\"price\", \">\", 100).",
+		},
+	},
+	"ARV-DB-008": {
+		EN: Text{
+			Message: "operator %q is not allowed",
+			Cause:   "only =, !=, <>, <, <=, >, >=, like and not like can be used.",
+			Fix:     "use one of these, or WhereIn, WhereNull or WhereRaw.",
+		},
+		ID: Text{
+			Message: "operator %q tidak diizinkan",
+			Cause:   "hanya =, !=, <>, <, <=, >, >=, like dan not like yang boleh.",
+			Fix:     "pakai salah satunya, atau WhereIn, WhereNull atau WhereRaw.",
+		},
+	},
+	"ARV-DB-009": {
+		EN: Text{
+			Message: "relation %q does not exist on %s",
+			Cause:   "With can only load fields that have a rel:\"...\" tag.",
+			Fix:     "check the field name, or add rel:\"belongs_to\" (or has_many...) to it.",
+		},
+		ID: Text{
+			Message: "relasi %q tidak ada di %s",
+			Cause:   "With hanya bisa memuat field yang punya tag rel:\"...\".",
+			Fix:     "cek nama field, atau tambah rel:\"belongs_to\" (atau has_many...) di field itu.",
+		},
+	},
+	"ARV-DB-010": {
+		EN: Text{
+			Message: "Upsert needs unique columns",
+			Cause:   "the database must know which columns identify an existing row.",
+			Fix:     "pass the unique columns, for example []string{\"sku\"}.",
+		},
+		ID: Text{
+			Message: "Upsert butuh kolom unik",
+			Cause:   "database harus tahu kolom mana yang menandai baris yang sudah ada.",
+			Fix:     "isi kolom unik, misalnya []string{\"sku\"}.",
+		},
+	},
+	"ARV-DB-011": {
+		EN: Text{
+			Message: "%s is not supported on %s yet",
+			Cause:   "this database needs a different statement that is not built in yet.",
+			Fix:     "use a transaction with Update and Create, or db.Exec with your own SQL.",
+		},
+		ID: Text{
+			Message: "%s belum didukung di %s",
+			Cause:   "database ini butuh perintah lain yang belum ada bawaannya.",
+			Fix:     "pakai transaksi dengan Update dan Create, atau db.Exec dengan SQL sendiri.",
+		},
+	},
+	"ARV-DB-012": {
+		EN: Text{
+			Message: "%s has no id column",
+			Cause:   "Save matches the row by id.",
+			Fix:     "embed database.Model, or add an ID int64 `db:\"id\"` field.",
+		},
+		ID: Text{
+			Message: "%s tidak punya kolom id",
+			Cause:   "Save mencari baris lewat id.",
+			Fix:     "embed database.Model, atau tambah field ID int64 `db:\"id\"`.",
+		},
+	},
+	"ARV-DB-013": {
+		EN: Text{
+			Message: "%s does not use soft delete",
+			Cause:   "Restore only works on models that embed database.SoftDeletes.",
+			Fix:     "embed database.SoftDeletes and add t.SoftDeletes() in its migration.",
+		},
+		ID: Text{
+			Message: "%s tidak memakai soft delete",
+			Cause:   "Restore hanya untuk model yang embed database.SoftDeletes.",
+			Fix:     "embed database.SoftDeletes dan tambah t.SoftDeletes() di migrasinya.",
+		},
+	},
+	"ARV-DB-014": {
+		EN: Text{
+			Message: "cannot read a row into %s",
+			Cause:   "a column type does not fit the Go field type.",
+			Fix:     "make the field type match the column, for example int64 for BIGINT.",
+		},
+		ID: Text{
+			Message: "tidak bisa membaca baris ke %s",
+			Cause:   "tipe kolom tidak cocok dengan tipe field Go.",
+			Fix:     "samakan tipe field dengan kolom, misalnya int64 untuk BIGINT.",
+		},
+	},
+	"ARV-DB-015": {
+		EN: Text{
+			Message: "column %q is missing on %s",
+			Cause:   "the relation needs this foreign key column.",
+			Fix:     "add the column in a migration, or set fk=... in the rel tag.",
+		},
+		ID: Text{
+			Message: "kolom %q tidak ada di %s",
+			Cause:   "relasi ini butuh kolom foreign key tersebut.",
+			Fix:     "tambah kolom lewat migrasi, atau isi fk=... di tag rel.",
+		},
+	},
+	"ARV-DB-016": {
+		EN: Text{
+			Message: "relation kind %q on %s is not known",
+			Cause:   "rel can be belongs_to, has_one, has_many or many_to_many.",
+			Fix:     "fix the rel:\"...\" tag on the field.",
+		},
+		ID: Text{
+			Message: "jenis relasi %q di %s tidak dikenal",
+			Cause:   "rel bisa belongs_to, has_one, has_many atau many_to_many.",
+			Fix:     "perbaiki tag rel:\"...\" di field itu.",
+		},
+	},
+	"ARV-DB-404": {
+		Status: 404,
+		EN:     Text{Message: "%s not found"},
+		ID:     Text{Message: "%s tidak ditemukan"},
+	},
+	"ARV-MIG-001": {
+		EN: Text{
+			Message: "migration %q is registered twice",
+			Cause:   "two files call migrate.Register with the same name.",
+			Fix:     "rename one migration; names must be unique.",
+		},
+		ID: Text{
+			Message: "migrasi %q didaftarkan dua kali",
+			Cause:   "dua file memanggil migrate.Register dengan nama yang sama.",
+			Fix:     "ganti nama salah satu migrasi; nama harus unik.",
+		},
+	},
+	"ARV-MIG-002": {
+		EN: Text{
+			Message: "migration %q failed",
+			Cause:   "the SQL in this migration was refused; it was rolled back where possible.",
+			Fix:     "read the error inside, fix the migration and run it again.",
+		},
+		ID: Text{
+			Message: "migrasi %q gagal",
+			Cause:   "SQL di migrasi ini ditolak; perubahan dibatalkan jika database mendukung.",
+			Fix:     "baca error di dalamnya, perbaiki migrasi lalu jalankan lagi.",
+		},
+	},
+	"ARV-MIG-003": {
+		EN: Text{
+			Message: "migration %q cannot be undone",
+			Cause:   "it was registered without a Down function.",
+			Fix:     "add a Down function that reverses Up.",
+		},
+		ID: Text{
+			Message: "migrasi %q tidak bisa dibatalkan",
+			Cause:   "migrasi ini didaftarkan tanpa fungsi Down.",
+			Fix:     "tambah fungsi Down yang membalik Up.",
+		},
+	},
+	"ARV-SEED-001": {
+		EN: Text{
+			Message: "seeder %q does not exist",
+			Cause:   "no seeder was registered with this name.",
+			Fix:     "check the name, or call seed.Register in database/seeders.",
+		},
+		ID: Text{
+			Message: "seeder %q tidak ada",
+			Cause:   "belum ada seeder yang didaftarkan dengan nama ini.",
+			Fix:     "cek namanya, atau panggil seed.Register di database/seeders.",
+		},
+	},
 	"ARV-HTTP-001": {
 		EN: Text{
 			Message: "cannot listen on %s",

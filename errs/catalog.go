@@ -188,6 +188,18 @@ var catalog = map[string]entry{
 			Fix:     "cek ejaannya; helper: asset, route, rupiah, date, datetime, dict, upper, lower.",
 		},
 	},
+	"ARV-HTTP-001": {
+		EN: Text{
+			Message: "cannot listen on %s",
+			Cause:   "another program already uses this port, or the port needs more rights.",
+			Fix:     "stop the other program, or set another APP_PORT in .env.",
+		},
+		ID: Text{
+			Message: "tidak bisa membuka port %s",
+			Cause:   "port ini sudah dipakai program lain, atau butuh hak akses lebih.",
+			Fix:     "hentikan program lain itu, atau isi APP_PORT lain di .env.",
+		},
+	},
 	"ARV-HTTP-500": {
 		Status: 500,
 		EN: Text{

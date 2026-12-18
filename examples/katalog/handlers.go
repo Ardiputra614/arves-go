@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -98,9 +99,23 @@ func (h *handlers) home(c *web.Context) error {
 	}
 	return c.View("home", web.Map{
 		"Title": "Katalog", "Products": list.Items, "Page": list.Page, "LastPage": list.LastPage,
+		"PrevURL": pageURL(cat, search, list.Page-1), "NextURL": pageURL(cat, search, list.Page+1),
 		"Categories": categories, "Active": cat, "Q": search, "Stats": stats,
 		"SEO": seo.Meta{Title: "Katalog produk", Description: "Kopi, teh, roti dan camilan pilihan, dibuat segar setiap hari.", Canonical: h.app.Config.URL + "/"},
 	})
+}
+
+// pageURL keeps the search and category when moving between pages.
+func pageURL(cat, q string, page int) string {
+	v := url.Values{}
+	if cat != "" {
+		v.Set("kategori", cat)
+	}
+	if q != "" {
+		v.Set("q", q)
+	}
+	v.Set("page", strconv.Itoa(page))
+	return "/?" + v.Encode()
 }
 
 func (h *handlers) show(c *web.Context) error {

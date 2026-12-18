@@ -36,6 +36,8 @@ func TestPublicPages(t *testing.T) {
 	c.Get("/").AssertOK().AssertSee("Kopi Susu Gula Aren", "<title>", `rel="canonical"`)
 	c.Get("/?q=teh").AssertOK().AssertSee("Teh").AssertDontSee("Croissant")
 	c.Get("/?kategori=roti").AssertOK().AssertSee("Croissant")
+	c.Get("/").AssertSee("Berikutnya", "page=2").AssertDontSee("Sebelumnya")
+	c.Get("/?page=2").AssertOK().AssertSee("Sebelumnya", "Halaman 2 dari 2")
 	c.Get("/produk/kopi-susu-gula-aren").AssertOK().AssertSee("Rp", "KAT-001")
 	c.Get("/assets/app.css").AssertOK()
 	c.Get("/produk/tidak-ada").AssertStatus(404)

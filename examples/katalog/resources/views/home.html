@@ -10,6 +10,7 @@
 <div class="grid">{{range .Products}}{{template "components/product-card" .}}{{end}}</div>
 {{else}}<p class="empty">Tidak ada produk yang cocok{{if .Q}} dengan "{{.Q}}"{{end}}.</p>{{end}}
 {{if gt .LastPage 1}}<div class="pager">
-  {{if gt .Page 1}}<a class="btn ghost" href="?page={{.Page}}&prev=1">Sebelumnya</a>{{end}}
+  {{if gt .Page 1}}<a class="btn ghost" href="{{.PrevURL}}" rel="prev">Sebelumnya</a>{{end}}
   <span class="muted">Halaman {{.Page}} dari {{.LastPage}}</span>
+  {{if lt .Page .LastPage}}<a class="btn ghost" href="{{.NextURL}}" rel="next">Berikutnya</a>{{end}}
 </div>{{end}}

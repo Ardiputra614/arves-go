@@ -332,7 +332,7 @@ func TestProduk(t *testing.T) {
 
 ### CI framework
 
-Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL dan MariaDB, `govulncheck`, `gosec`, fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
+Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL dan MariaDB, `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
 
 ```bash
 ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable' go test ./database

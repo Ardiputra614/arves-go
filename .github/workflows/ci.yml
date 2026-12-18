@@ -69,8 +69,13 @@ jobs:
           go-version: "1.26.x"
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      - name: gosec (high severity)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@latest -severity high -confidence high -exclude-dir examples ./...
+      - name: gosec framework (high severity, all rules)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd ./...
+      # The arves CLI writes files and runs go/npm from the developer's own
+      # arguments in their own project, so the taint rules for paths (G703) and
+      # commands (G702) always fire there. Every other rule still applies.
+      - name: gosec CLI (high severity)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude G702,G703 ./cmd/...
       - name: fuzz (short)
         run: |
           go test -fuzz FuzzFormat -fuzztime 20s ./errs

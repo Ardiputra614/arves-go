@@ -1,0 +1,10 @@
+<div class="narrow">
+  <h1>Masuk admin</h1>
+  <form method="post" action="{{route "login"}}" class="card form">
+    {{csrf_field .}}
+    <label>Email <input type="email" name="email" value="{{old . "email"}}" required autocomplete="email"></label>
+    {{with error . "email"}}<small class="err">{{.}}</small>{{end}}
+    <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn">Masuk</button>
+  </form>
+</div>

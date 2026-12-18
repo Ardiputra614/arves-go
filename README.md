@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 7 (paket dan ARVES Panel)**. Lihat [Tahapan](#tahapan).
+> Status: **tahap 8 (contoh nyata)**, semua tahap rencana sudah dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -44,7 +44,7 @@ errs.Exit(app.Run())
 | `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT, APP_KEY wajib di production). |
 | `router` | Route per method, route bernama, `URL(name, params...)`, group, static file, 404 dan 405 rapi. Nama rute ganda ketahuan saat start, lengkap dengan file dan baris. |
 | `web` | `Context`: `Param`, `Query`, `Form`, `View`, `JSON`, `Text`, `Redirect` (hanya ke path lokal, aman dari open redirect), dukungan htmx (`IsHTMX`, `HX-Redirect`). |
-| `view` | Layout, komponen, halaman dari `resources/views`. Data otomatis di-escape. Helper `asset`, `route`, `rupiah`, `date`, `datetime`, `dict`, `upper`, `lower`. Reload otomatis saat local. |
+| `view` | Layout, komponen, halaman dari `resources/views`. Data otomatis di-escape. Helper `asset`, `route`, `rupiah`, `date`, `datetime`, `dict`, `upper`, `lower`; tambah sendiri lewat `foundation.Options{Funcs: template.FuncMap{...}}`. Reload otomatis saat local. |
 | `middleware` | Request ID, log per request, header keamanan (CSP, nosniff, HSTS di production), batas ukuran body, CORS. |
 | `foundation` | Merakit semuanya, `/healthz`, timeout server, berhenti dengan rapi saat Ctrl+C. |
 | `errs` | Format error 3 baris dengan kode, file dan baris. |
@@ -131,6 +131,8 @@ n, err = q.Where("stock", 0).Delete(ctx)                                    // h
 n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY
 report, err := database.Bulk(ctx, app.DB, rows, validate, database.BulkOptions{}) // untuk POST /api/v1/products/bulk
 ```
+
+Untuk model dengan soft delete, `Upsert` di PostgreSQL dan SQLite memakai target `ON CONFLICT (...) WHERE deleted_at IS NULL`, jadi cocok dengan index `UniqueActive` maupun `Unique` biasa.
 
 `database.Bulk` memvalidasi tiap baris, menyimpan yang valid dalam satu transaksi, dan mengembalikan laporan JSON `{received, saved, failed: [{index, error}]}`. Pakai `AllOrNothing: true` supaya tidak ada yang disimpan jika satu baris gagal.
 
@@ -247,7 +249,7 @@ Di view:
 
 ### Sesi, CSRF dan flash
 
-Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, SameSite=Lax, Secure di production). `c.Session().Put/Get/Forget/Flash`, dan `Regenerate()` saat login atau logout. POST, PUT, PATCH dan DELETE wajib membawa token CSRF lewat `{{csrf_field .}}` atau header `X-CSRF-Token` (untuk htmx, ambil dari `<meta name="csrf-token">`). Tanpa token, jawabannya 419.
+Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, SameSite=Lax, Secure di production). `c.Session().Put/Get/Forget/Flash`, dan `Regenerate()` saat login atau logout. POST, PUT, PATCH dan DELETE wajib membawa token CSRF lewat `{{csrf_field .}}` atau header `X-CSRF-Token` (untuk htmx, ambil dari `<meta name="csrf-token">`). Tanpa token, jawabannya 419. Klien API yang memakai header `Authorization: Bearer ...` tanpa cookie sesi tidak butuh token CSRF, karena browser tidak pernah menambah header itu sendiri. Browser yang punya cookie sesi tetap wajib membawa token walau ada header Bearer.
 
 ### Lainnya
 
@@ -366,6 +368,7 @@ p.AddStat(panel.Stat{Label: "Produk", Icon: "package", Value: countProducts})
 p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 ```
 
+- **Pilihan dari tabel:** `panel.Select("category_id").OptionsFrom(loadCategories)` memuat pilihan setiap form dibuka, jadi kategori baru langsung muncul.
 - **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
 - **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.
 - **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource seperti `products.delete` dipakai jika didefinisikan.
@@ -382,6 +385,16 @@ p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 
 Paket dipasang lewat `app/providers/providers.go`: setiap paket punya fungsi `Register(app)` yang bisa menambah rute, middleware, perintah atau jadwal. `arves-package.json` berisi nama, deskripsi, variabel `.env` yang dibutuhkan, dan catatan setelah dipasang.
 
+## Contoh nyata (tahap 8)
+
+[examples/katalog](examples/katalog) adalah app katalog produk lengkap yang memakai hampir semua fitur: halaman publik dengan pencarian, filter kategori, halaman produk, sitemap dan robots untuk SEO, login admin dengan rate limit, ARVES Panel (dasbor, statistik, grafik, produk dengan soft delete, kategori), API JSON dengan cursor dan simpan massal lewat token, update realtime (SSE), cache, backup harian dan tugas terjadwal.
+
+```bash
+cd examples/katalog
+go run . migrate && go run . db:seed
+go run .   # http://localhost:8080, admin di /admin
+```
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -394,8 +407,8 @@ Lihat [.env.example](.env.example).
 4. **Form dan keamanan** (selesai): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
 5. **Auth dan layanan** (selesai): auth, token API, izin, 2FA, SEO, cache, email, queue, scheduler, realtime, backup, storage, notifikasi, maintenance, terjemahan.
 6. **Alat, tes dan deploy** (selesai): frontend opsional, `arvestest`, fuzzing, benchmark, CI 4 database, `arves check`, Docker, ARVEDEPLOY.
-7. **Paket dan ARVES Panel** (sedang): `arves install`, `remove`, `make:package`, panel admin modern dengan `make:resource`.
-8. Contoh nyata.
+7. **Paket dan ARVES Panel** (selesai): `arves install`, `remove`, `make:package`, panel admin modern dengan `make:resource`.
+8. **Contoh nyata** (selesai): app katalog di `examples/katalog`.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

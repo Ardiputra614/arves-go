@@ -19,7 +19,9 @@ type Dialect interface {
 	// Returning reports whether INSERT ... RETURNING id works.
 	Returning() bool
 	// Upsert builds the tail that turns an INSERT into an upsert.
-	Upsert(unique, update []string) string
+	// Upsert gives the ON CONFLICT part. active is true for soft delete
+	// models, whose unique indexes skip deleted rows (UniqueActive).
+	Upsert(unique, update []string, active bool) string
 	// ColumnType maps a portable type to this database's type.
 	ColumnType(c ColumnSpec) string
 	// Limit builds LIMIT/OFFSET (or the equivalent). orderBy tells whether the
@@ -82,32 +84,36 @@ func limitOffset(limit, offset int) string {
 	return s
 }
 
-func onConflict(q func(string) string, unique, update []string) string {
+func onConflict(q func(string) string, unique, update []string, active bool) string {
 	cols := make([]string, len(unique))
 	for i, c := range unique {
 		cols[i] = q(c)
 	}
+	target := " ON CONFLICT (" + strings.Join(cols, ", ") + ")"
+	if active {
+		target += " WHERE " + q("deleted_at") + " IS NULL"
+	}
 	if len(update) == 0 {
-		return " ON CONFLICT (" + strings.Join(cols, ", ") + ") DO NOTHING"
+		return target + " DO NOTHING"
 	}
 	sets := make([]string, len(update))
 	for i, c := range update {
 		sets[i] = q(c) + " = excluded." + q(c)
 	}
-	return " ON CONFLICT (" + strings.Join(cols, ", ") + ") DO UPDATE SET " + strings.Join(sets, ", ")
+	return target + " DO UPDATE SET " + strings.Join(sets, ", ")
 }
 
 // ---- SQLite ----
 
 type sqlite struct{}
 
-func (sqlite) Name() string                   { return "sqlite" }
-func (sqlite) Placeholder(int) string         { return "?" }
-func (sqlite) Quote(s string) string          { return quoteWith(`"`, `"`, s) }
-func (sqlite) MaxParams() int                 { return 999 }
-func (sqlite) Returning() bool                { return true }
-func (sqlite) Limit(l, o int, _ bool) string  { return limitOffset(l, o) }
-func (d sqlite) Upsert(u, up []string) string { return onConflict(d.Quote, u, up) }
+func (sqlite) Name() string                                { return "sqlite" }
+func (sqlite) Placeholder(int) string                      { return "?" }
+func (sqlite) Quote(s string) string                       { return quoteWith(`"`, `"`, s) }
+func (sqlite) MaxParams() int                              { return 999 }
+func (sqlite) Returning() bool                             { return true }
+func (sqlite) Limit(l, o int, _ bool) string               { return limitOffset(l, o) }
+func (d sqlite) Upsert(u, up []string, active bool) string { return onConflict(d.Quote, u, up, active) }
 func (sqlite) ColumnType(c ColumnSpec) string {
 	switch c.Kind {
 	case "id":
@@ -130,13 +136,15 @@ func (sqlite) ColumnType(c ColumnSpec) string {
 
 type postgres struct{}
 
-func (postgres) Name() string                   { return "postgres" }
-func (postgres) Placeholder(n int) string       { return fmt.Sprintf("$%d", n) }
-func (postgres) Quote(s string) string          { return quoteWith(`"`, `"`, s) }
-func (postgres) MaxParams() int                 { return 65535 }
-func (postgres) Returning() bool                { return true }
-func (postgres) Limit(l, o int, _ bool) string  { return limitOffset(l, o) }
-func (d postgres) Upsert(u, up []string) string { return onConflict(d.Quote, u, up) }
+func (postgres) Name() string                  { return "postgres" }
+func (postgres) Placeholder(n int) string      { return fmt.Sprintf("$%d", n) }
+func (postgres) Quote(s string) string         { return quoteWith(`"`, `"`, s) }
+func (postgres) MaxParams() int                { return 65535 }
+func (postgres) Returning() bool               { return true }
+func (postgres) Limit(l, o int, _ bool) string { return limitOffset(l, o) }
+func (d postgres) Upsert(u, up []string, active bool) string {
+	return onConflict(d.Quote, u, up, active)
+}
 func (postgres) ColumnType(c ColumnSpec) string {
 	switch c.Kind {
 	case "id":
@@ -182,7 +190,7 @@ func (mysql) Limit(l, o int, _ bool) string {
 	}
 	return limitOffset(l, o)
 }
-func (d mysql) Upsert(u, up []string) string {
+func (d mysql) Upsert(u, up []string, _ bool) string {
 	if len(up) == 0 {
 		up = u[:1] // no-op update keeps the row
 	}
@@ -249,7 +257,7 @@ func (sqlserver) Limit(l, o int, ordered bool) string {
 }
 
 // Upsert is not one clause in SQL Server; the query builder uses MERGE instead.
-func (sqlserver) Upsert(u, up []string) string { return "" }
+func (sqlserver) Upsert(u, up []string, _ bool) string { return "" }
 func (sqlserver) ColumnType(c ColumnSpec) string {
 	switch c.Kind {
 	case "id":

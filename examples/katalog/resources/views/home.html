@@ -1,0 +1,15 @@
+<section class="hero">
+  <h1>Kopi, teh, roti dan camilan pilihan</h1>
+  <p class="muted">{{.Stats.Products}} produk dalam {{.Stats.Categories}} kategori, dibuat segar setiap hari.</p>
+</section>
+<nav class="chips" aria-label="Kategori">
+  <a href="{{route "home"}}" class="chip {{if not .Active}}on{{end}}">Semua</a>
+  {{range .Categories}}<a href="{{route "home"}}?kategori={{.Slug}}" class="chip {{if eq .Slug $.Active}}on{{end}}">{{.Name}}</a>{{end}}
+</nav>
+{{if .Products}}
+<div class="grid">{{range .Products}}{{template "components/product-card" .}}{{end}}</div>
+{{else}}<p class="empty">Tidak ada produk yang cocok{{if .Q}} dengan "{{.Q}}"{{end}}.</p>{{end}}
+{{if gt .LastPage 1}}<div class="pager">
+  {{if gt .Page 1}}<a class="btn ghost" href="?page={{.Page}}&prev=1">Sebelumnya</a>{{end}}
+  <span class="muted">Halaman {{.Page}} dari {{.LastPage}}</span>
+</div>{{end}}

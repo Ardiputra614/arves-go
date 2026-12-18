@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{seo_tags .}}
+  <meta name="csrf-token" content="{{csrf_token .}}">
+  <link rel="stylesheet" href="{{asset "app.css"}}">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap row">
+      <a class="brand" href="{{route "home"}}"><span class="logo">K</span>Katalog</a>
+      <form class="search" action="{{route "home"}}" method="get" role="search">
+        <input name="q" placeholder="Cari produk" aria-label="Cari produk" value="{{with index . "Q"}}{{.}}{{end}}">
+      </form>
+      <a class="link" href="/admin">Admin</a>
+    </div>
+  </header>
+  <main class="wrap">{{template "content" .}}</main>
+  <footer class="wrap foot">Dibuat dengan ARVES GO. Data contoh.</footer>
+</body>
+</html>

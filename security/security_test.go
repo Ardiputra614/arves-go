@@ -120,6 +120,24 @@ func TestCSRFIsRequired(t *testing.T) {
 	}
 }
 
+// A Bearer header skips CSRF only for cookie-less API calls; a browser that
+// has a session cookie still needs the token, even if a script adds the header.
+func TestBearerDoesNotSkipCSRFForBrowsers(t *testing.T) {
+	b := &browser{t: t, h: app(t).Handler(), cookies: map[string]*http.Cookie{}}
+	b.token()
+	r := post("/form", url.Values{"name": {"x"}})
+	r.Header.Set("Authorization", "Bearer anything")
+	if w := b.do(r); w.Code != 419 {
+		t.Fatalf("browser post with a Bearer header skipped CSRF: %d", w.Code)
+	}
+	api := &browser{t: t, h: b.h, cookies: map[string]*http.Cookie{}}
+	r = post("/form", url.Values{"name": {"x"}})
+	r.Header.Set("Authorization", "Bearer anything")
+	if w := api.do(r); w.Code == 419 {
+		t.Fatalf("cookie-less API call was stopped by CSRF")
+	}
+}
+
 func TestValidationFlashAndMassAssignment(t *testing.T) {
 	b := &browser{t: t, h: app(t).Handler(), cookies: map[string]*http.Cookie{}}
 	tok := b.token()

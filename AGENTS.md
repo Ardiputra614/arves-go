@@ -38,7 +38,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
 - `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
 - `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
-- `examples/halo` contoh terkecil.
+- `examples/halo` contoh terkecil; `examples/katalog` contoh nyata lengkap (web, panel, API bulk, realtime, jadwal) dengan tes di `katalog_test.go`. Ubah framework? Pastikan tes katalog tetap lulus.
 
 ## Progres
 - Tahap 1 (inti web): selesai, PR #1.
@@ -47,4 +47,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 4 (form dan keamanan): selesai, PR #4.
 - Tahap 5 (auth dan layanan): selesai, PR #5.
 - Tahap 6 (alat, tes dan deploy): selesai, PR #6.
-- Tahap 7 (paket dan ARVES Panel): selesai di branch `tahap-7-panel`.
+- Tahap 7 (paket dan ARVES Panel): selesai, PR #7.
+- Tahap 8 (contoh nyata): selesai di branch `tahap-8-contoh`.

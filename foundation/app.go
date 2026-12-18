@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -44,6 +45,8 @@ import (
 type Options struct {
 	// Views holds resources/views. Leave it nil for an API-only app.
 	Views fs.FS
+	// Funcs adds your own template helpers, such as a money formatter.
+	Funcs template.FuncMap
 	// Public holds files served at /assets, such as CSS, JS and images.
 	Public fs.FS
 	// CORS lets other sites call the app from a browser. Used mostly in API mode.
@@ -118,6 +121,7 @@ func New(cfg config.App, opt Options) (*App, error) {
 			Reload:   !cfg.IsProduction(),
 			Location: cfg.Location(),
 			Assets:   opt.Public,
+			Funcs:    opt.Funcs,
 		})
 		k.Views = a.Views
 	}

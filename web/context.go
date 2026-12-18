@@ -4,6 +4,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/validate"
 )
 
 // Handler is the shape of every controller action.
@@ -94,6 +96,12 @@ func (c *Context) View(name string, data Map) error {
 	if _, ok := data["Request"]; !ok {
 		data["Request"] = c.Request
 	}
+	if sess := SessionFrom(c.Request.Context()); sess != nil {
+		data["_csrf"] = sess.Token
+		data["_old"], _ = sess.Flashed("_old").(map[string]any)
+		data["_errors"] = flashedErrors(sess.Flashed("_errors"))
+		data["_flash"] = sess.old
+	}
 	var buf strings.Builder
 	if err := c.kernel.Views.Render(&buf, name, data); err != nil {
 		return err
@@ -143,6 +151,16 @@ func (c *Context) Redirect(path string) error {
 	return nil
 }
 
+// Back redirects to the page the request came from, when it is on this site,
+// or to "/".
+func (c *Context) Back() error {
+	ref, err := url.Parse(c.Request.Header.Get("Referer"))
+	if err != nil || ref.Host != c.Request.Host || ref.Path == "" {
+		return c.Redirect("/")
+	}
+	return c.Redirect(ref.RequestURI())
+}
+
 // RedirectAway sends the browser to a full URL that your code chose.
 func (c *Context) RedirectAway(u string) error {
 	http.Redirect(c.Response, c.Request, u, http.StatusSeeOther)
@@ -171,6 +189,25 @@ func (c *Context) code(def int) int {
 		return c.status
 	}
 	return def
+}
+
+// flashedErrors turns flashed validation errors (which went through JSON in
+// the cookie) back into a map of field to messages.
+func flashedErrors(v any) map[string][]string {
+	out := map[string][]string{}
+	switch e := v.(type) {
+	case validate.Errors:
+		return e
+	case map[string]any:
+		for k, list := range e {
+			if items, ok := list.([]any); ok {
+				for _, it := range items {
+					out[k] = append(out[k], fmt.Sprint(it))
+				}
+			}
+		}
+	}
+	return out
 }
 
 func isLocalPath(p string) bool {

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/validate"
 )
 
 // Renderer draws a named view. The view package provides one.
@@ -54,6 +55,11 @@ func (k *Kernel) Serve(h Handler) http.HandlerFunc {
 // HandleError answers the request with err, as JSON or as a page.
 func (k *Kernel) HandleError(c *Context, err error) {
 	if errors.Is(err, context.Canceled) {
+		return
+	}
+	var verrs validate.Errors
+	if errors.As(err, &verrs) {
+		k.validationFailed(c, verrs)
 		return
 	}
 	status := http.StatusInternalServerError
@@ -110,6 +116,35 @@ func (k *Kernel) HandleError(c *Context, err error) {
 	}
 	fmt.Fprintf(c.Response, errorPage, status, html.EscapeString(http.StatusText(status)),
 		html.EscapeString(body), html.EscapeString(c.RequestID()))
+}
+
+// validationFailed sends JSON clients a 422 with the errors, and sends
+// browsers back to the form with the errors and their input flashed.
+func (k *Kernel) validationFailed(c *Context, e validate.Errors) {
+	if c.WantsJSON() {
+		c.Response.Header().Set("Content-Type", "application/problem+json")
+		c.Response.WriteHeader(http.StatusUnprocessableEntity)
+		_ = encodeJSON(c.Response, Map{
+			"type": "about:blank", "title": "Unprocessable Entity", "status": 422,
+			"detail": "the given data was invalid", "errors": e, "request_id": c.RequestID(),
+		})
+		return
+	}
+	if s := SessionFrom(c.Request.Context()); s != nil {
+		old := map[string]any{}
+		for key, v := range c.Request.PostForm {
+			if len(v) > 0 && !strings.Contains(strings.ToLower(key), "password") && key != "_token" {
+				old[key] = v[0]
+			}
+		}
+		s.Flash("_errors", e)
+		s.Flash("_old", old)
+		_ = c.Back()
+		return
+	}
+	c.Response.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	c.Response.WriteHeader(http.StatusUnprocessableEntity)
+	fmt.Fprintln(c.Response, e.Error())
 }
 
 func publicMessage(status int, err error, httpErr *HTTPError, e *errs.Error) string {

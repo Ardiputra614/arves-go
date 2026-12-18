@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 3 (CLI `arves`)**. Belum ada auth dan validasi. Lihat [Tahapan](#tahapan).
+> Status: **tahap 4 (form dan keamanan)**. Belum ada auth lengkap, email dan queue. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -211,6 +211,54 @@ Perintah database dan rute dijalankan lewat app itu sendiri (`go run . migrate`)
 
 Proyek baru mengambil framework dari branch `main` (atau versi di `ARVES_VERSION`). Untuk mengembangkan framework secara lokal: `arves new toko --framework ../arves-go`.
 
+## Form dan keamanan (tahap 4)
+
+### Validasi
+
+```go
+type ProductForm struct {
+    Name  string `form:"name"  validate:"required,max=120"`
+    Price int64  `form:"price" validate:"min=0"`
+    Email string `form:"email" validate:"omitempty,email"`
+}
+
+func (ProductController) Store(c *web.Context) error {
+    var f ProductForm
+    if err := c.Validate(&f); err != nil {
+        return err // browser: kembali ke form dengan error dan isian lama; JSON: 422 dengan daftar error
+    }
+    c.Session().Flash("status", "Produk disimpan")
+    return c.RedirectRoute("products.index")
+}
+```
+
+Aturan: `required`, `omitempty`, `min`, `max`, `len`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
+
+Di view:
+
+```html
+<form method="post" action="{{route "products.store"}}">
+  {{csrf_field .}}
+  <input name="name" value="{{old . "name"}}">
+  <small>{{error . "name"}}</small>
+</form>
+{{with flash . "status"}}<p>{{.}}</p>{{end}}
+```
+
+### Sesi, CSRF dan flash
+
+Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, SameSite=Lax, Secure di production). `c.Session().Put/Get/Forget/Flash`, dan `Regenerate()` saat login atau logout. POST, PUT, PATCH dan DELETE wajib membawa token CSRF lewat `{{csrf_field .}}` atau header `X-CSRF-Token` (untuk htmx, ambil dari `<meta name="csrf-token">`). Tanpa token, jawabannya 419.
+
+### Lainnya
+
+- **Rate limit:** `r.Use(middleware.RateLimit(5, time.Minute, nil))`, jawab 429 dengan `Retry-After`.
+- **Upload aman:** `name, err := c.SaveUpload("photo", "storage/uploads", web.UploadRules{Types: []string{"image/png", "image/jpeg"}})` mengecek isi file asli, ukuran, dan memberi nama acak.
+- **Enkripsi kolom:** `Phone secure.Encrypted \`db:"phone"\`` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
+- **Link bertanda tangan:** `app.Keys.SignURL("/invoices/7/download", 24*time.Hour)` dan middleware `app.Signed`.
+- **Rotasi kunci:** pindahkan kunci lama ke `APP_PREVIOUS_KEYS`; data dan link lama tetap terbaca.
+- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF).
+- **Tes serangan:** folder `security/` mencoba XSS, CSRF, SQL injection, open redirect, cookie palsu, mass assignment, path traversal, upload palsu, SSRF, link palsu dan brute force.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -219,10 +267,10 @@ Lihat [.env.example](.env.example).
 
 1. **Inti web** (selesai): config, router, context, view, middleware, error 3 baris.
 2. **Database** (selesai): koneksi, query builder, relasi, migrasi, seeder, soft delete, CRUD massal.
-3. **CLI `arves`** (sedang): `new`, `serve`, generator `make:*`, migrate, db:seed.
-4. Keamanan dan validasi: CSRF, session, auth, validasi form.
-5. Email, queue, scheduler, realtime.
-6. Backup, banyak database, `arves check`.
+3. **CLI `arves`** (selesai): `new`, `serve`, generator `make:*`, migrate, db:seed.
+4. **Form dan keamanan** (sedang): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
+5. Auth, SEO, cache, email, queue, scheduler, realtime.
+6. Frontend opsional, tes, CI, deploy, `arves check`.
 7. Paket opsional dan ARVES Panel.
 8. Contoh nyata.
 

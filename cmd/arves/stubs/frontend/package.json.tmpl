@@ -1,0 +1,20 @@
+{
+  "name": "[[.Module]]-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+[[- if eq .Kind "react"]]
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+[[- else]]
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vue": "^3.5.13",
+[[- end]]
+    "vite": "^6.0.7"
+  }
+}

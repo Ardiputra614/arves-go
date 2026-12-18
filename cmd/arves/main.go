@@ -38,6 +38,12 @@ Usage:
   arves backup:run | backup:list | backup:restore <file>
   arves down [secret] | up         maintenance mode
   arves key:generate               write a new APP_KEY to .env
+  arves check [--install-hook]     find mistakes and risky settings before production
+  arves doctor                     check your machine and project setup
+  arves build [out]                build a small production binary (and the frontend)
+  arves context                    write docs/ai/context.md for AI agents
+  arves make:doc prd|design        optional docs/PRD.md or docs/DESIGN.md
+  arves install react|vue          optional frontend islands with Vite
   arves version
 `
 
@@ -66,6 +72,18 @@ func run(args []string) error {
 		return serve()
 	case "key:generate":
 		return keyGenerate(".env")
+	case "check":
+		return check(rest)
+	case "doctor":
+		return doctor()
+	case "build":
+		return build(rest)
+	case "context":
+		return writeContext()
+	case "make:doc":
+		return makeDoc(rest)
+	case "install":
+		return install(rest)
 	case "make:auth":
 		return makeAuth()
 	case "down":

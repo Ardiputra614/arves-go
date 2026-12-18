@@ -32,6 +32,10 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
 - `cache`, `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE), `storage`, `notify`, `backup`, `lang`.
 - `tests/` tes gabungan layanan.
+- `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
+- `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
+- `docs/deploy.md` panduan deploy.
+- Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
 - `examples/halo` contoh terkecil.
 
 ## Progres
@@ -39,4 +43,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 2 (database): selesai, PR #2.
 - Tahap 3 (CLI): selesai, PR #3.
 - Tahap 4 (form dan keamanan): selesai, PR #4.
-- Tahap 5 (auth dan layanan): selesai di branch `tahap-5-layanan`.
+- Tahap 5 (auth dan layanan): selesai, PR #5.
+- Tahap 6 (alat, tes dan deploy): selesai di branch `tahap-6-alat`.

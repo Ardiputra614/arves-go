@@ -15,11 +15,13 @@ package view
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -44,6 +46,9 @@ type Options struct {
 	Dir string
 	// Funcs adds your own template helpers.
 	Funcs template.FuncMap
+	// Assets is the public folder, used by the vite helper to read
+	// build/.vite/manifest.json.
+	Assets fs.FS
 }
 
 // Engine renders views. It is safe for use by many requests at once.
@@ -220,6 +225,7 @@ func (e *Engine) funcs() template.FuncMap {
 			return t.In(loc).Format("2 Jan 2006 15:04")
 		},
 		"dict": Dict,
+		"vite": e.vite,
 		"t":    func(key string, args ...any) string { return lang.T(errs.Lang(), key, args...) },
 		"seo_tags": func(data any) template.HTML {
 			if m, ok := lookup(data, "SEO").(interface{ Tags() template.HTML }); ok {
@@ -265,6 +271,40 @@ func (e *Engine) funcs() template.FuncMap {
 		fm[k] = v
 	}
 	return fm
+}
+
+// vite prints the script and style tags for a Vite entry such as
+// "frontend/main.js". With VITE_DEV_URL set it points at the dev server.
+func (e *Engine) vite(entry string) (template.HTML, error) {
+	if dev := strings.TrimSuffix(os.Getenv("VITE_DEV_URL"), "/"); dev != "" {
+		return template.HTML(`<script type="module" src="` + dev + `/@vite/client"></script>` +
+			`<script type="module" src="` + dev + "/" + template.HTMLEscapeString(entry) + `"></script>`), nil
+	}
+	if e.opt.Assets == nil {
+		return "", fmt.Errorf("vite: no public folder given to the view engine")
+	}
+	raw, err := fs.ReadFile(e.opt.Assets, "build/.vite/manifest.json")
+	if err != nil {
+		return "", fmt.Errorf("vite: run npm run build first (public/build/.vite/manifest.json is missing)")
+	}
+	var manifest map[string]struct {
+		File string   `json:"file"`
+		CSS  []string `json:"css"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return "", err
+	}
+	m, ok := manifest[entry]
+	if !ok {
+		return "", fmt.Errorf("vite: %q is not in the manifest", entry)
+	}
+	base := e.opt.AssetPrefix + "/build/"
+	var b strings.Builder
+	for _, c := range m.CSS {
+		b.WriteString(`<link rel="stylesheet" href="` + template.HTMLEscapeString(base+c) + `">`)
+	}
+	b.WriteString(`<script type="module" src="` + template.HTMLEscapeString(base+m.File) + `"></script>`)
+	return template.HTML(b.String()), nil
 }
 
 func lookup(data any, key string) any {

@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -116,6 +117,7 @@ func New(cfg config.App, opt Options) (*App, error) {
 		a.Views = view.New(opt.Views, view.Options{
 			Reload:   !cfg.IsProduction(),
 			Location: cfg.Location(),
+			Assets:   opt.Public,
 		})
 		k.Views = a.Views
 	}
@@ -130,8 +132,13 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if limit <= 0 {
 		limit = 10 << 20
 	}
+	csp := opt.CSP
+	if dev := os.Getenv("VITE_DEV_URL"); dev != "" && !cfg.IsProduction() && csp == "" {
+		ws := "ws" + strings.TrimPrefix(dev, "http")
+		csp = middleware.DefaultCSP + "; script-src 'self' " + dev + "; style-src 'self' 'unsafe-inline' " + dev + "; connect-src 'self' " + dev + " " + ws
+	}
 	r.Use(middleware.RequestID, middleware.Logger(log),
-		middleware.SecureHeaders(cfg.IsProduction(), opt.CSP), middleware.BodyLimit(limit),
+		middleware.SecureHeaders(cfg.IsProduction(), csp), middleware.BodyLimit(limit),
 		middleware.Maintenance(MaintenanceFile))
 	key := cfg.Key
 	if key == "" {

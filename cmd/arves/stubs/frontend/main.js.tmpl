@@ -1,0 +1,26 @@
+// Island mode: the page stays server-rendered HTML, and only elements with
+// data-island="Name" become [[.Kind]] components. Props come from
+// data-props as JSON. Example in a view:
+//   <div data-island="Counter" data-props='{"start": 3}'></div>
+[[- if eq .Kind "react"]]
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import Counter from "./islands/Counter.jsx";
+
+const islands = { Counter };
+
+document.querySelectorAll("[data-island]").forEach((el) => {
+  const C = islands[el.dataset.island];
+  if (C) createRoot(el).render(createElement(C, JSON.parse(el.dataset.props || "{}")));
+});
+[[- else]]
+import { createApp } from "vue";
+import Counter from "./islands/Counter.vue";
+
+const islands = { Counter };
+
+document.querySelectorAll("[data-island]").forEach((el) => {
+  const C = islands[el.dataset.island];
+  if (C) createApp(C, JSON.parse(el.dataset.props || "{}")).mount(el);
+});
+[[- end]]

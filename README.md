@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 5 (auth dan layanan)**. Lihat [Tahapan](#tahapan).
+> Status: **tahap 6 (alat, tes dan deploy)**. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -12,7 +12,7 @@ cd arves-go/examples/halo
 go run .
 ```
 
-Buka http://localhost:8080. Butuh Go 1.24 atau lebih baru.
+Buka http://localhost:8080. Butuh Go 1.26 atau lebih baru.
 
 ## Contoh kode
 
@@ -301,6 +301,45 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 
 Belum ada: verifikasi email otomatis di `make:auth` (bahan sudah ada: `app.Keys.SignURL` dan `app.Mailer`), WebSocket (realtime memakai SSE dulu), dan broadcast otomatis dari model (kirim manual dengan `app.Hub.Publish`).
 
+## Alat, tes dan deploy (tahap 6)
+
+| Perintah | Fungsi |
+|---|---|
+| `arves check` | sebelum production: `.env` (APP_DEBUG, APP_KEY, `.env` ikut git), `go vet`, `gofmt`, `govulncheck`, `gosec` jika terpasang, dan pola kode berisiko (SQL digabung dari teks, `template.HTML`, open redirect, TLS dimatikan, rahasia di kode). Keluar dengan error jika ada baris ERROR. Tambah `// arves:ignore` di baris yang memang aman. |
+| `arves check --install-hook` | menjalankan `arves check` sebelum setiap `git push` |
+| `arves doctor` | cek versi Go, `.env`, APP_KEY, govulncheck dan npm |
+| `arves build` | binary production kecil di `bin/app` (dan `npm run build` jika ada frontend) |
+| `arves context` | menulis `docs/ai/context.md`: rute, model dan kolomnya, migrasi dan view, supaya agen AI hemat token |
+| `arves make:doc prd` / `design` | template opsional `docs/PRD.md` dan `docs/DESIGN.md` |
+| `arves install react` / `vue` | frontend opsional dengan Vite dalam mode island; pakai `{{vite "frontend/main.js"}}` di layout dan `<div data-island="Counter">` di view |
+
+Proyek baru juga mendapat `CLAUDE.md`, `docs/ai/`, `Dockerfile`, `.dockerignore` dan workflow GitHub Actions.
+
+### Menguji app
+
+```go
+func TestProduk(t *testing.T) {
+    c := arvestest.New(t, app.Handler())
+    c.Get("/produk/baru").AssertOK().AssertSee("Tambah produk")
+    c.Post("/produk", arvestest.Form{"name": "Kopi"}).AssertRedirect("/produk") // token CSRF otomatis
+    c.Get("/produk").AssertSee("Kopi")
+}
+```
+
+`arvestest.RefreshDatabase(t, db)` menjalankan semua migrasi sebelum tes dan membatalkannya sesudahnya.
+
+### CI framework
+
+Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL dan MariaDB, `govulncheck`, `gosec`, fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
+
+```bash
+ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable' go test ./database
+```
+
+### Deploy
+
+Lihat [docs/deploy.md](docs/deploy.md): build, pengaturan server, ARVEDEPLOY, Docker, dan reverse proxy.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -311,8 +350,8 @@ Lihat [.env.example](.env.example).
 2. **Database** (selesai): koneksi, query builder, relasi, migrasi, seeder, soft delete, CRUD massal.
 3. **CLI `arves`** (selesai): `new`, `serve`, generator `make:*`, migrate, db:seed.
 4. **Form dan keamanan** (selesai): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
-5. **Auth dan layanan** (sedang): auth, token API, izin, 2FA, SEO, cache, email, queue, scheduler, realtime, backup, storage, notifikasi, maintenance, terjemahan.
-6. Frontend opsional, tes, CI, deploy, `arves check`.
+5. **Auth dan layanan** (selesai): auth, token API, izin, 2FA, SEO, cache, email, queue, scheduler, realtime, backup, storage, notifikasi, maintenance, terjemahan.
+6. **Alat, tes dan deploy** (sedang): frontend opsional, `arvestest`, fuzzing, benchmark, CI 4 database, `arves check`, Docker, ARVEDEPLOY.
 7. Paket opsional dan ARVES Panel.
 8. Contoh nyata.
 

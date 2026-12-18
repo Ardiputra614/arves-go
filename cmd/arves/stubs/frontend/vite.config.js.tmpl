@@ -1,0 +1,20 @@
+import { defineConfig } from "vite";
+[[- if eq .Kind "react"]]
+import react from "@vitejs/plugin-react";
+[[- else]]
+import vue from "@vitejs/plugin-vue";
+[[- end]]
+
+// Builds into public/build. ARVES GO reads public/build/.vite/manifest.json
+// through the {{vite "frontend/main.js"}} view helper.
+export default defineConfig({
+  plugins: [[if eq .Kind "react"]][react()][[else]][vue()][[end]],
+  base: "/assets/build/",
+  build: {
+    outDir: "public/build",
+    emptyOutDir: true,
+    manifest: true,
+    rollupOptions: { input: "frontend/main.js" },
+  },
+  server: { port: 5173, strictPort: true, cors: true },
+});

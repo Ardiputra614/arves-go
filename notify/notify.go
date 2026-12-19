@@ -1,5 +1,6 @@
 // Package notify sends one notification through several channels: email,
-// the in-app list (database), Telegram, WhatsApp and a signed webhook.
+// the in-app list (database) and a signed webhook. Packages add more
+// (arves install telegram, arves install whatsapp) through Extend and Via.
 //
 //	notify.Send(ctx, notify.Message{
 //	    UserID: u.ID, Email: u.Email,

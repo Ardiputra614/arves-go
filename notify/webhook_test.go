@@ -34,60 +34,6 @@ func fake(t *testing.T, status int) (*httptest.Server, chan seen) {
 
 var msg = Message{Phone: "+62 812 3456", TelegramChat: "99", Title: "Pesanan dikirim", Body: "Pesanan #12 diantar.", URL: "/orders/12"}
 
-func TestTelegram(t *testing.T) {
-	srv, got := fake(t, 200)
-	TelegramAPI = srv.URL
-	if err := Telegram("TOKEN")(context.Background(), msg); err != nil {
-		t.Fatal(err)
-	}
-	s := <-got
-	if s.path != "/botTOKEN/sendMessage" || s.body["chat_id"] != "99" || s.body["text"] != "Pesanan dikirim\nPesanan #12 diantar." {
-		t.Fatalf("%+v", s)
-	}
-	if err := Telegram("TOKEN")(context.Background(), Message{Body: "x"}); err != nil {
-		t.Fatal("no chat id must be skipped:", err)
-	}
-}
-
-func TestWhatsApp(t *testing.T) {
-	srv, got := fake(t, 200)
-	WhatsAppAPI = srv.URL
-	m := msg
-	m.URL = "https://toko.test/orders/12"
-	if err := WhatsApp("T", "123")(context.Background(), m); err != nil {
-		t.Fatal(err)
-	}
-	s := <-got
-	text := s.body["text"].(map[string]any)["body"]
-	if s.path != "/123/messages" || s.auth != "Bearer T" || s.body["to"] != "628123456" || s.body["messaging_product"] != "whatsapp" ||
-		text != "Pesanan dikirim\nPesanan #12 diantar.\nhttps://toko.test/orders/12" {
-		t.Fatalf("%+v", s)
-	}
-	if err := WhatsAppTemplate("T", "123", "pesanan", "id")(context.Background(), m); err != nil {
-		t.Fatal(err)
-	}
-	if s := <-got; s.body["type"] != "template" {
-		t.Fatalf("%+v", s.body)
-	}
-}
-
-func TestChatError(t *testing.T) {
-	srv, got := fake(t, 400)
-	TelegramAPI = srv.URL
-	err := Telegram("TOKEN")(context.Background(), msg)
-	<-got
-	if err == nil || !strings.Contains(err.Error(), "400") || !strings.Contains(err.Error(), "chat not found") {
-		t.Fatal(err)
-	}
-	if strings.Contains(err.Error(), "TOKEN") {
-		t.Fatal("the error must not show the bot token")
-	}
-	TelegramAPI = "http://127.0.0.1:1" // nothing listens: a network error
-	if err := Telegram("TOKEN")(context.Background(), msg); err == nil || strings.Contains(err.Error(), "TOKEN") {
-		t.Fatal("network errors must not show the bot token either:", err)
-	}
-}
-
 func TestWebhook(t *testing.T) {
 	srv, got := fake(t, 204)
 	if err := Webhook(srv.URL, "rahasia")(context.Background(), msg); err != nil {
@@ -116,5 +62,36 @@ func TestWebhook(t *testing.T) {
 	r.Header = old
 	if _, err := VerifyWebhook(r, "rahasia", time.Minute); err != ErrBadSignature {
 		t.Fatal("old request must fail")
+	}
+}
+
+func TestTextAndPostJSON(t *testing.T) {
+	m := msg
+	if Text(m) != "Pesanan dikirim\nPesanan #12 diantar." {
+		t.Fatal(Text(m))
+	}
+	m.URL = "https://toko.test/o/12"
+	if !strings.HasSuffix(Text(m), "\nhttps://toko.test/o/12") {
+		t.Fatal(Text(m))
+	}
+	srv, got := fake(t, 400)
+	err := PostJSON(context.Background(), srv.URL+"/botSECRET/send", map[string]string{"a": "b"}, nil)
+	<-got
+	if err == nil || !strings.Contains(err.Error(), "400") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatal(err)
+	}
+	if err := PostJSON(context.Background(), "http://127.0.0.1:1/botSECRET", nil, nil); err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatal("network errors must not show the path either:", err)
+	}
+}
+
+func TestVia(t *testing.T) {
+	if err := Via("pigeon")(context.Background(), msg); err == nil || !strings.Contains(err.Error(), "ARV-NTF-001") {
+		t.Fatal(err)
+	}
+	var got string
+	Extend("pigeon", func(_ context.Context, m Message) error { got = m.Title; return nil })
+	if err := Via("pigeon")(context.Background(), msg); err != nil || got != "Pesanan dikirim" {
+		t.Fatal(err, got)
 	}
 }

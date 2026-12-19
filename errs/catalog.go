@@ -573,6 +573,10 @@ var catalog = map[string]entry{
 		EN: Text{Message: "API projects have no pages to style", Cause: "Tailwind CSS is for views, and APP_API=true projects have none.", Fix: "style your separate frontend there, or start a web project with arves new."},
 		ID: Text{Message: "proyek API tidak punya halaman untuk diberi gaya", Cause: "Tailwind CSS untuk view, dan proyek APP_API=true tidak punya view.", Fix: "atur gaya di frontend terpisahmu, atau buat proyek web dengan arves new."},
 	},
+	"ARV-NTF-001": {
+		EN: Text{Message: "notification channel %q is not installed", Cause: "a package adds it with notify.Extend when the app starts; none did.", Fix: "run arves install %[1]s, then restart the app."},
+		ID: Text{Message: "saluran notifikasi %q belum terpasang", Cause: "paket menambahkannya dengan notify.Extend saat app mulai; belum ada.", Fix: "jalankan arves install %[1]s, lalu jalankan ulang app."},
+	},
 	"ARV-PKG-001": {
 		EN: Text{
 			Message: "%s is not an official package",

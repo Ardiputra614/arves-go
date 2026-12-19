@@ -14,22 +14,17 @@ import (
 	neturl "net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-)
 
-// These are the services' addresses. Tests and self-hosted proxies change them.
-var (
-	TelegramAPI = "https://api.telegram.org"
-	// WhatsAppAPI is Meta's Graph API with its version. Meta retires a
-	// version about two years after release; raise it when that happens.
-	WhatsAppAPI = "https://graph.facebook.com/v26.0"
+	"github.com/Ardiputra614/arves-go/errs"
 )
 
 var client = &http.Client{Timeout: 15 * time.Second}
 
-// text is the plain message for chat apps. A link that is not a full
-// address would not open in a chat, so it is left out.
-func text(m Message) string {
+// Text is the plain message for chat apps: title, body and link. A link
+// that is not a full address would not open in a chat, so it is left out.
+func Text(m Message) string {
 	var b strings.Builder
 	if m.Title != "" {
 		b.WriteString(m.Title)
@@ -43,7 +38,11 @@ func text(m Message) string {
 	return strings.TrimSpace(b.String())
 }
 
-func post(ctx context.Context, url string, body any, header http.Header) error {
+// PostJSON sends body as JSON and fails on any answer that is not 2xx. The
+// error names only the host, never the full address, because some services
+// (Telegram) put the secret token in the path. Packages for other chat
+// services use it.
+func PostJSON(ctx context.Context, url string, body any, header http.Header) error {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -73,67 +72,6 @@ func post(ctx context.Context, url string, body any, header http.Header) error {
 	return nil
 }
 
-// Telegram sends the message from your bot to Message.TelegramChat. Make a
-// bot with @BotFather; the user must press Start in your bot first, and you
-// save the chat id it reports.
-//
-//	notify.Telegram(config.Env("TELEGRAM_BOT_TOKEN", ""))
-func Telegram(botToken string) Channel {
-	return func(ctx context.Context, m Message) error {
-		if m.TelegramChat == "" {
-			return nil
-		}
-		if botToken == "" {
-			return errors.New("notify: TELEGRAM_BOT_TOKEN is empty")
-		}
-		return post(ctx, TelegramAPI+"/bot"+botToken+"/sendMessage", map[string]any{
-			"chat_id": m.TelegramChat, "text": text(m), "disable_web_page_preview": true,
-		}, nil)
-	}
-}
-
-// WhatsApp sends a text through Meta's WhatsApp Cloud API to Message.Phone.
-// Meta only delivers free text within 24 hours after the user last wrote to
-// you; outside that window use WhatsAppTemplate.
-//
-//	notify.WhatsApp(config.Env("WHATSAPP_TOKEN", ""), config.Env("WHATSAPP_PHONE_ID", ""))
-func WhatsApp(token, phoneNumberID string) Channel {
-	return whatsApp(token, phoneNumberID, func(m Message) map[string]any {
-		return map[string]any{"type": "text", "text": map[string]any{"body": text(m), "preview_url": false}}
-	})
-}
-
-// WhatsAppTemplate sends a template you made and Meta approved, with two
-// body variables: {{1}} is the title and {{2}} the body.
-func WhatsAppTemplate(token, phoneNumberID, template, lang string) Channel {
-	return whatsApp(token, phoneNumberID, func(m Message) map[string]any {
-		return map[string]any{"type": "template", "template": map[string]any{
-			"name": template, "language": map[string]string{"code": lang},
-			"components": []any{map[string]any{"type": "body", "parameters": []any{
-				map[string]string{"type": "text", "text": m.Title},
-				map[string]string{"type": "text", "text": m.Body},
-			}}},
-		}}
-	})
-}
-
-func whatsApp(token, phoneNumberID string, content func(Message) map[string]any) Channel {
-	return func(ctx context.Context, m Message) error {
-		phone := strings.TrimPrefix(strings.ReplaceAll(m.Phone, " ", ""), "+")
-		if phone == "" {
-			return nil
-		}
-		if token == "" || phoneNumberID == "" {
-			return errors.New("notify: WHATSAPP_TOKEN or WHATSAPP_PHONE_ID is empty")
-		}
-		body := content(m)
-		body["messaging_product"] = "whatsapp"
-		body["to"] = phone
-		return post(ctx, WhatsAppAPI+"/"+phoneNumberID+"/messages", body,
-			http.Header{"Authorization": {"Bearer " + token}})
-	}
-}
-
 // Webhook POSTs the message as JSON to url, for your own WhatsApp gateway,
 // Slack, n8n or anything else. With a secret, each request carries
 // X-Arves-Timestamp and X-Arves-Signature (sha256=HMAC of "timestamp.body"),
@@ -142,7 +80,7 @@ func Webhook(url, secret string) Channel {
 	return func(ctx context.Context, m Message) error {
 		payload := map[string]any{
 			"user_id": m.UserID, "email": m.Email, "phone": m.Phone, "telegram_chat": m.TelegramChat,
-			"title": m.Title, "body": m.Body, "url": m.URL, "text": text(m),
+			"title": m.Title, "body": m.Body, "url": m.URL, "text": Text(m),
 			"sent_at": time.Now().UTC().Format(time.RFC3339),
 		}
 		b, _ := json.Marshal(payload)
@@ -152,7 +90,7 @@ func Webhook(url, secret string) Channel {
 			h.Set("X-Arves-Timestamp", ts)
 			h.Set("X-Arves-Signature", sign(secret, ts, b))
 		}
-		return post(ctx, url, json.RawMessage(b), h)
+		return PostJSON(ctx, url, json.RawMessage(b), h)
 	}
 }
 
@@ -189,4 +127,36 @@ func VerifyWebhook(r *http.Request, secret string, maxAge time.Duration) ([]byte
 		return nil, ErrBadSignature
 	}
 	return body, nil
+}
+
+var (
+	extMu    sync.RWMutex
+	channels = map[string]Channel{}
+)
+
+// Extend adds a named channel. Packages call it when the app starts, so
+// app code can use a channel without importing the package:
+//
+//	// arves install telegram does this for you:
+//	notify.Extend("telegram", telegram.New(token))
+//	// anywhere in the app:
+//	notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Via("telegram"))
+func Extend(name string, ch Channel) {
+	extMu.Lock()
+	defer extMu.Unlock()
+	channels[name] = ch
+}
+
+// Via returns the channel added under name. If no package added it, sending
+// through it fails with ARV-NTF-001 and says which package to install.
+func Via(name string) Channel {
+	return func(ctx context.Context, m Message) error {
+		extMu.RLock()
+		ch := channels[name]
+		extMu.RUnlock()
+		if ch == nil {
+			return errs.New("ARV-NTF-001", name)
+		}
+		return ch(ctx, m)
+	}
 }

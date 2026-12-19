@@ -67,3 +67,17 @@ func TestArvesJSInSync(t *testing.T) {
 		t.Fatal("copy cmd/arves/stubs/web/arves.js.tmpl to examples/katalog/public/js/arves.js")
 	}
 }
+
+func TestExpandOfficial(t *testing.T) {
+	cases := map[string]string{
+		"telegram":          "github.com/Ardiputra614/arves-go/packages/telegram",
+		"whatsapp@v0.1.0":   "github.com/Ardiputra614/arves-go/packages/whatsapp@v0.1.0",
+		"github.com/a/b@v1": "github.com/a/b@v1",
+		"panel":             "panel",
+	}
+	for in, want := range cases {
+		if got := expand(in); got != want {
+			t.Errorf("%s: got %s", in, got)
+		}
+	}
+}

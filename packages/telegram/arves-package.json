@@ -1,0 +1,7 @@
+{
+  "name": "telegram",
+  "description": "notifikasi lewat bot Telegram, saluran notify.Via(\"telegram\")",
+  "register": "Register",
+  "env": {"TELEGRAM_BOT_TOKEN": ""},
+  "notes": "Isi TELEGRAM_BOT_TOKEN di .env (dari @BotFather), simpan chat id tiap pengguna, lalu kirim dengan notify.Via(\"telegram\")."
+}

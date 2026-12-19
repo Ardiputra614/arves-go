@@ -517,6 +517,66 @@ var catalog = map[string]entry{
 			Fix:     "pilih nama lain, atau hapus file itu jika ingin dibuat ulang.",
 		},
 	},
+	"ARV-PKG-001": {
+		EN: Text{
+			Message: "%s is not an official package",
+			Cause:   "unknown packages run code in your app with full access.",
+			Fix:     "read its source, then run arves install again with --yes.",
+		},
+		ID: Text{
+			Message: "%s bukan paket resmi",
+			Cause:   "paket tak dikenal menjalankan kode di app kamu dengan akses penuh.",
+			Fix:     "baca kodenya dulu, lalu jalankan arves install lagi dengan --yes.",
+		},
+	},
+	"ARV-PKG-002": {
+		EN: Text{
+			Message: "%s is not an ARVES GO package",
+			Cause:   "it has no readable arves-package.json at its root.",
+			Fix:     "ask its author, or wire it by hand in app/providers/providers.go.",
+		},
+		ID: Text{
+			Message: "%s bukan paket ARVES GO",
+			Cause:   "paket ini tidak punya arves-package.json yang bisa dibaca.",
+			Fix:     "tanya pembuatnya, atau pasang manual di app/providers/providers.go.",
+		},
+	},
+	"ARV-PKG-003": {
+		EN: Text{
+			Message: "package %q is not installed",
+			Cause:   "it is not listed in app/providers/providers.go.",
+			Fix:     "check the name with: cat app/providers/providers.go.",
+		},
+		ID: Text{
+			Message: "paket %q belum terpasang",
+			Cause:   "paket ini tidak ada di app/providers/providers.go.",
+			Fix:     "cek namanya di app/providers/providers.go.",
+		},
+	},
+	"ARV-PKG-004": {
+		EN: Text{
+			Message: "ARVES Panel is not installed",
+			Cause:   "make:resource adds pages to app/panel/panel.go, which does not exist.",
+			Fix:     "run arves install panel first.",
+		},
+		ID: Text{
+			Message: "ARVES Panel belum terpasang",
+			Cause:   "make:resource menambah halaman ke app/panel/panel.go, yang belum ada.",
+			Fix:     "jalankan arves install panel dulu.",
+		},
+	},
+	"ARV-PKG-005": {
+		EN: Text{
+			Message: "model %s was not found or has no columns",
+			Cause:   "make:resource reads db:\"...\" fields from app/models.",
+			Fix:     "make the model first: arves make:model Name -m.",
+		},
+		ID: Text{
+			Message: "model %s tidak ditemukan atau tanpa kolom",
+			Cause:   "make:resource membaca field db:\"...\" di app/models.",
+			Fix:     "buat modelnya dulu: arves make:model Nama -m.",
+		},
+	},
 	"ARV-HTTP-001": {
 		EN: Text{
 			Message: "cannot listen on %s",

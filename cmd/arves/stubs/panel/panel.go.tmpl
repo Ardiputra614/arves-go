@@ -1,0 +1,21 @@
+// Package adminpanel sets up ARVES Panel at /admin.
+// Add a resource with: arves make:resource Product
+package adminpanel
+
+import (
+	"os"
+
+	"github.com/Ardiputra614/arves-go/auth"
+	"github.com/Ardiputra614/arves-go/foundation"
+	"github.com/Ardiputra614/arves-go/panel"
+)
+
+func init() { panel.RegisterMigrations() }
+
+// Register mounts the panel. Only users listed in PANEL_ADMIN_IDS may open it.
+func Register(app *foundation.App) {
+	auth.Define("panel.access", panel.AllowIDs(os.Getenv("PANEL_ADMIN_IDS")))
+	p := panel.New(app, panel.Config{Activity: true})
+	// arves:resources
+	p.Mount()
+}

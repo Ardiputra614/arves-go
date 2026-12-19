@@ -108,6 +108,7 @@ func newProject(args []string) error {
 		"database/migrations/doc.go": "common/migrations.go.tmpl",
 		"database/seeders/doc.go":    "common/seeders.go.tmpl",
 		"CLAUDE.md":                  "common/CLAUDE.md.tmpl",
+		"app/providers/providers.go": "common/providers.go.tmpl",
 		"docs/ai/README.md":          "common/ai-readme.md.tmpl",
 		"Dockerfile":                 "deploy/Dockerfile.tmpl",
 		".dockerignore":              "deploy/dockerignore.tmpl",

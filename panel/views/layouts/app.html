@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="id" data-accent="{{.Panel.Accent}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="csrf-token" content="{{.CSRF}}">
+<title>{{.Title}} · {{.Panel.Title}}</title>
+<link rel="stylesheet" href="{{path}}/assets/panel.css">
+<script src="{{path}}/assets/panel.js" defer></script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <div class="brand"><span class="logo">{{slice .Panel.Title 0 1}}</span><span class="lbl brand-t">{{.Panel.Title}}</span></div>
+    <nav class="nav">
+      {{range .Nav}}<a href="{{.Href}}" class="{{if .Active}}on{{end}}" title="{{.Label}}">{{icon .Icon}}<span class="lbl">{{.Label}}</span></a>{{end}}
+    </nav>
+    <div class="side-foot">
+      <form method="post" action="/logout">{{/* app's logout route */}}<input type="hidden" name="_token" value="{{.CSRF}}"><button class="nav-btn" title="Keluar">{{icon "logout"}}<span class="lbl">Keluar</span></button></form>
+      <button class="nav-btn hide-m" id="mini" type="button" title="Ciutkan menu">{{icon "sidebar"}}<span class="lbl">Ciutkan menu</span></button>
+    </div>
+  </aside>
+  <div class="shade" id="shade"></div>
+  <div class="main">
+    <header class="top">
+      <button class="iconbtn show-m" id="menu" type="button" aria-label="Buka menu">{{icon "menu"}}</button>
+      <button class="search" id="cmdBtn" type="button">{{icon "search"}}<span>Cari apa saja…</span><kbd>Ctrl K</kbd></button>
+      <div class="top-r">
+        <div class="accents" aria-label="Warna aksen">
+          <button type="button" data-acc="indigo" class="dot indigo" aria-label="Aksen indigo"></button>
+          <button type="button" data-acc="teal" class="dot teal" aria-label="Aksen teal"></button>
+          <button type="button" data-acc="rose" class="dot rose" aria-label="Aksen rose"></button>
+        </div>
+        <button class="iconbtn" id="theme" type="button" aria-label="Mode gelap atau terang"><span class="i-moon">{{icon "moon"}}</span><span class="i-sun">{{icon "sun"}}</span></button>
+      </div>
+    </header>
+    <main class="content">{{template "content" .}}</main>
+  </div>
+</div>
+
+<div class="cmd" id="cmd" hidden>
+  <div class="cmd-bg" data-close></div>
+  <div class="cmd-box card">
+    <div class="cmd-in">{{icon "search"}}<input id="cmdIn" placeholder="Ketik perintah atau halaman" autocomplete="off"><kbd>Esc</kbd></div>
+    <ul id="cmdList">{{range .Palette}}<li><a href="{{.Href}}">{{icon .Icon}}<span>{{.Label}}</span></a></li>{{end}}</ul>
+  </div>
+</div>
+<div class="toasts" id="toasts" data-toast="{{.Toast}}"></div>
+</body>
+</html>

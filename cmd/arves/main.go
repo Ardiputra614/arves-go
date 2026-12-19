@@ -44,6 +44,11 @@ Usage:
   arves context                    write docs/ai/context.md for AI agents
   arves make:doc prd|design        optional docs/PRD.md or docs/DESIGN.md
   arves install react|vue          optional frontend islands with Vite
+  arves install panel              ARVES Panel admin at /admin
+  arves install <module> [--yes]   a third-party package (asks first for unknown sources)
+  arves remove <package>
+  arves make:resource <Model>      a panel page for a model
+  arves make:package <module>      start a package others can install
   arves version
 `
 
@@ -84,6 +89,12 @@ func run(args []string) error {
 		return makeDoc(rest)
 	case "install":
 		return install(rest)
+	case "remove":
+		return remove(rest)
+	case "make:resource":
+		return makeResource(rest)
+	case "make:package":
+		return makePackage(rest)
 	case "make:auth":
 		return makeAuth()
 	case "down":

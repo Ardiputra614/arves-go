@@ -13,6 +13,7 @@ import (
 
 	_ "[[.Module]]/database/migrations"
 	_ "[[.Module]]/database/seeders"
+	"[[.Module]]/app/providers"
 	"[[.Module]]/routes"
 )
 
@@ -34,5 +35,6 @@ func main() {
 		errs.Exit(err)
 	}
 	routes.Web(app.Router)
+	providers.Register(app)
 	errs.Exit(app.Start())
 }

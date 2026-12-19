@@ -184,6 +184,9 @@ func (c *Context) Route(name string, params ...any) (string, error) {
 	return c.kernel.URL(name, params...)
 }
 
+// StatusCode returns the status set with Status, or 200.
+func (c *Context) StatusCode() int { return c.code(http.StatusOK) }
+
 func (c *Context) code(def int) int {
 	if c.status != 0 {
 		return c.status

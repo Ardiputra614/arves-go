@@ -1,0 +1,17 @@
+// Package [[.Pkg]] is an ARVES GO package.
+//
+// Install it in an app with: arves install [[.Module]]
+package [[.Pkg]]
+
+import (
+	"github.com/Ardiputra614/arves-go/foundation"
+	"github.com/Ardiputra614/arves-go/web"
+)
+
+// Register is called once at start by the app's providers.Register.
+// Add routes, middleware, commands or scheduled tasks here.
+func Register(app *foundation.App) {
+	app.Router.Get("/[[.Pkg]]/ping", func(c *web.Context) error {
+		return c.JSON(200, web.Map{"package": "[[.Pkg]]"})
+	})
+}

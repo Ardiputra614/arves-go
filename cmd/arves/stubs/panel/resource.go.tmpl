@@ -1,0 +1,24 @@
+package adminpanel
+
+import (
+	"github.com/Ardiputra614/arves-go/panel"
+
+	"[[.Module]]/app/models"
+)
+
+func [[.Lower]]Resource(p *panel.Panel) {
+	panel.Add(p, panel.Resource[models.[[.Name]]]{
+		Label: "[[.Label]]",
+		Icon:  "folder",
+		Table: []*panel.Column{
+[[- range .Cols]]
+			panel.[[.Col]]("[[.Name]]").Sortable()[[if .Search]].Searchable()[[end]],
+[[- end]]
+		},
+		Form: []*panel.Field{
+[[- range .Fields]]
+			panel.[[.Kind]]("[[.Name]]")[[if .Required]].Required()[[end]],
+[[- end]]
+		},
+	})
+}

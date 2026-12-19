@@ -18,6 +18,9 @@ Aturan untuk agen AI dan developer di proyek [[.Title]] (ARVES GO).
 [[- if not .API]]
 - `resources/views/` halaman, `layouts/`, `components/`.
 - `public/` CSS, JS dan gambar di `/assets`.
+[[- if .Tailwind]]
+- `resources/css/app.css` sumber Tailwind CSS (warna dan font merek di blok `@theme`); `arves serve` dan `arves build` menulis `public/app.css` darinya, jadi jangan ubah `public/app.css` langsung. Pakai kelas utilitas Tailwind di view.
+[[- end]]
 [[- end]]
 - `database/migrations/` dan `database/seeders/`.
 

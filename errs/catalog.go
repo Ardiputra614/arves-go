@@ -557,6 +557,22 @@ var catalog = map[string]entry{
 		EN: Text{Message: "model %s not found in app/models", Cause: "make:api-resource reads the model's fields.", Fix: "make the model first with arves make:model NAME, or check the spelling."},
 		ID: Text{Message: "model %s tidak ada di app/models", Cause: "make:api-resource membaca field model itu.", Fix: "buat modelnya dulu dengan arves make:model NAMA, atau cek ejaannya."},
 	},
+	"ARV-CSS-001": {
+		EN: Text{Message: "no Tailwind CSS program for %s", Cause: "arves knows the checked download only for Linux, macOS and Windows on x64 and arm64.", Fix: "install Tailwind yourself and set ARVES_TAILWIND=/path/to/tailwindcss."},
+		ID: Text{Message: "tidak ada program Tailwind CSS untuk %s", Cause: "arves hanya punya unduhan yang dicek untuk Linux, macOS dan Windows x64 dan arm64.", Fix: "pasang Tailwind sendiri lalu isi ARVES_TAILWIND=/lokasi/tailwindcss."},
+	},
+	"ARV-CSS-002": {
+		EN: Text{Message: "cannot download Tailwind CSS", Cause: "the download from %s failed; the network may be offline or blocked.", Fix: "try again online, or download it yourself and set ARVES_TAILWIND=/path/to/tailwindcss."},
+		ID: Text{Message: "Tailwind CSS tidak bisa diunduh", Cause: "unduhan dari %s gagal; internet mungkin mati atau diblokir.", Fix: "coba lagi saat online, atau unduh sendiri lalu isi ARVES_TAILWIND=/lokasi/tailwindcss."},
+	},
+	"ARV-CSS-003": {
+		EN: Text{Message: "Tailwind CSS download %s does not match its checksum", Cause: "the file is damaged or not the official one (got %s); it was deleted and not run.", Fix: "try again; if it keeps failing, download it yourself from the Tailwind CSS releases page."},
+		ID: Text{Message: "unduhan Tailwind CSS %s tidak cocok dengan checksum", Cause: "file rusak atau bukan yang resmi (dapat %s); file dihapus dan tidak dijalankan.", Fix: "coba lagi; jika tetap gagal, unduh sendiri dari halaman rilis Tailwind CSS."},
+	},
+	"ARV-CSS-004": {
+		EN: Text{Message: "API projects have no pages to style", Cause: "Tailwind CSS is for views, and APP_API=true projects have none.", Fix: "style your separate frontend there, or start a web project with arves new."},
+		ID: Text{Message: "proyek API tidak punya halaman untuk diberi gaya", Cause: "Tailwind CSS untuk view, dan proyek APP_API=true tidak punya view.", Fix: "atur gaya di frontend terpisahmu, atau buat proyek web dengan arves new."},
+	},
 	"ARV-PKG-001": {
 		EN: Text{
 			Message: "%s is not an official package",

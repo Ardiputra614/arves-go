@@ -55,6 +55,20 @@ func serve() error {
 		}
 	}
 
+	var css *exec.Cmd
+	if usesTailwind() {
+		if c, err := tailwindWatch(); err != nil {
+			fmt.Println("arves: Tailwind is not running:", err)
+		} else {
+			css = c
+			fmt.Println("arves: Tailwind CSS watching", tailwindSource)
+		}
+	}
+	defer func() {
+		if css != nil && css.Process != nil {
+			css.Process.Kill()
+		}
+	}()
 	last := snapshot()
 	start()
 	tick := time.NewTicker(500 * time.Millisecond)

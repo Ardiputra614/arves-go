@@ -20,7 +20,7 @@ var Version = "v0.4.0"
 const help = `ARVES GO %s
 
 Usage:
-  arves new <name> [--api] [--db sqlite|postgres|mysql|mariadb|sqlserver] [--lang en|id]
+  arves new <name> [--api] [--no-tailwind] [--db sqlite|postgres|mysql|mariadb|sqlserver] [--lang en|id]
   arves serve                      run the app and restart it when files change
   arves make:controller <Name> [--api]
   arves make:model <Name> [-m]     -m also makes a migration
@@ -58,6 +58,7 @@ Usage:
   arves context                    write docs/ai/context.md for AI agents
   arves make:doc prd|design        optional docs/PRD.md or docs/DESIGN.md
   arves install react|vue          optional frontend islands with Vite
+  arves install tailwind           Tailwind CSS without Node (on by default in new projects)
   arves install panel              ARVES Panel admin at /admin
   arves install <module> [--yes]   a third-party package (asks first for unknown sources)
   arves remove <package>

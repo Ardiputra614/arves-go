@@ -1,0 +1,47 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestTailwindAsset(t *testing.T) {
+	cases := map[[2]string]string{
+		{"linux", "amd64"}:   "tailwindcss-linux-x64",
+		{"darwin", "arm64"}:  "tailwindcss-macos-arm64",
+		{"windows", "amd64"}: "tailwindcss-windows-x64.exe",
+		{"freebsd", "amd64"}: "",
+	}
+	for in, want := range cases {
+		if got := tailwindAsset(in[0], in[1]); got != want {
+			t.Errorf("%v: got %q want %q", in, got, want)
+		}
+		if want != "" {
+			if _, ok := tailwindSums[want]; !ok {
+				t.Errorf("no checksum entry for %s", want)
+			}
+		}
+	}
+}
+
+// TestTailwindPins downloads every pinned Tailwind program and checks its
+// SHA-256. It needs the internet, so it runs only with ARVES_TAILWIND_NET=1
+// (the CI "tailwind" job). A mismatch prints the real sum.
+func TestTailwindPins(t *testing.T) {
+	if os.Getenv("ARVES_TAILWIND_NET") != "1" {
+		t.Skip("set ARVES_TAILWIND_NET=1 to download and check the Tailwind programs")
+	}
+	dir := t.TempDir()
+	for asset, want := range tailwindSums {
+		p := filepath.Join(dir, asset)
+		url := "https://github.com/tailwindlabs/tailwindcss/releases/download/" + tailwindVersion + "/" + asset
+		if err := download(url, p); err != nil {
+			t.Errorf("%s: %v", asset, err)
+			continue
+		}
+		if ok, got := fileSum(p, want); !ok {
+			t.Errorf("PIN %q: %q,", asset, got)
+		}
+	}
+}

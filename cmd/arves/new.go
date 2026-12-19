@@ -27,6 +27,7 @@ type project struct {
 	API                          bool
 	DB, DSN, DBImport, Key, Lang string
 	Docs                         []string // docs/ files listed in AGENTS.md
+	Tailwind                     bool
 }
 
 var dbDefaults = map[string][2]string{
@@ -39,7 +40,7 @@ var dbDefaults = map[string][2]string{
 
 // newProject makes a ready-to-run project folder.
 func newProject(args []string) error {
-	p := project{Lang: "en"}
+	p := project{Lang: "en", Tailwind: true}
 	var name string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -53,6 +54,8 @@ func newProject(args []string) error {
 		switch {
 		case a == "--api":
 			p.API = true
+		case a == "--no-tailwind":
+			p.Tailwind = false
 		case a == "--db":
 			p.DB = next()
 		case strings.HasPrefix(a, "--db="):
@@ -126,7 +129,10 @@ func newProject(args []string) error {
 		files["resources/views/layouts/app.html"] = "web/layout.html.tmpl"
 		files["resources/views/home.html"] = "web/page.html.tmpl"
 		files["resources/views/components/card.html"] = "web/card.html.tmpl"
-		files["public/app.css"] = "web/app.css.tmpl"
+		files["public/app.css"] = "web/app.css.tmpl" // works before Tailwind first runs
+		if p.Tailwind {
+			files["resources/css/app.css"] = "web/tailwind.css.tmpl"
+		}
 	}
 	for out, stub := range files {
 		data := any(p)

@@ -48,4 +48,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 5 (auth dan layanan): selesai, PR #5.
 - Tahap 6 (alat, tes dan deploy): selesai, PR #6.
 - Tahap 7 (paket dan ARVES Panel): selesai, PR #7.
-- Tahap 8 (contoh nyata): selesai di branch `tahap-8-contoh`.
+- Tahap 8 (contoh nyata): selesai, PR #8.
+- Tahap 9 (pelengkap: verifikasi email, WebSocket, OnChange/BroadcastChanges, upsert SQL Server, cek panel di Chrome): selesai di branch `tahap-9-pelengkap`.

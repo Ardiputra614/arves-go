@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 8 (contoh nyata)**, semua tahap rencana sudah dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 9 (pelengkap)**, semua tahap rencana sudah dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -128,11 +128,15 @@ err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
 n, err := q.CreateMany(ctx, rows)  // dipecah per batch sesuai batas parameter tiap database, dalam satu transaksi
 n, err = q.Where("category_id", 2).Update(ctx, map[string]any{"price": 0}) // update massal
 n, err = q.Where("stock", 0).Delete(ctx)                                    // hapus massal (soft jika model SoftDeletes)
-n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY
+n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY / MERGE (SQL Server)
 report, err := database.Bulk(ctx, app.DB, rows, validate, database.BulkOptions{}) // untuk POST /api/v1/products/bulk
 ```
 
-Untuk model dengan soft delete, `Upsert` di PostgreSQL dan SQLite memakai target `ON CONFLICT (...) WHERE deleted_at IS NULL`, jadi cocok dengan index `UniqueActive` maupun `Unique` biasa.
+Untuk model dengan soft delete, `Upsert` di PostgreSQL dan SQLite memakai target `ON CONFLICT (...) WHERE deleted_at IS NULL`, jadi cocok dengan index `UniqueActive` maupun `Unique` biasa. Di SQL Server, `Upsert` memakai `MERGE ... WITH (HOLDLOCK)` dengan syarat yang sama.
+
+### Tahu saat data berubah
+
+`app.DB.OnChange(func(ctx context.Context, c database.Change) { ... })` dipanggil setelah setiap `Create`, `CreateMany`, `Upsert`, `Save`, `Update`, `Delete`, `Restore` dan `ForceDelete`. Di dalam transaksi, ia baru dipanggil setelah commit, dan tidak dipanggil saat rollback. `Change` berisi tabel, aksi (`created`, `saved`, `updated`, `deleted`, `restored`), jumlah baris, dan ID untuk `Create`/`Save`.
 
 `database.Bulk` memvalidasi tiap baris, menyimpan yang valid dalam satu transaksi, dan mengembalikan laporan JSON `{received, saved, failed: [{index, error}]}`. Pakai `AllOrNothing: true` supaya tidak ada yang disimpan jika satu baris gagal.
 
@@ -265,7 +269,9 @@ Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, 
 
 ### Auth
 
-`arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar) dan halaman login serta register, lalu mencetak rute yang perlu ditambahkan.
+`arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
+
+Setelah daftar, pengguna menerima email berisi link bertanda tangan yang berlaku 1 jam (`auth.VerifyURL`). Link berhenti berlaku jika email diganti. Halaman yang butuh email terverifikasi dijaga dengan `auth.Verified("/email/verify", a.IsVerified)`. Saat bukan production dan `MAIL_DRIVER=log`, isi email (termasuk link) tampil di log supaya bisa dicoba.
 
 ```go
 auth.Login(c, user.ID)              // juga memperbarui sesi (anti session fixation)
@@ -288,7 +294,7 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 | `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
 | `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs` |
 | `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai |
-| `app.Hub` | realtime lewat Server-Sent Events: `r.Get("/realtime", app.Hub.Handler(allow))`, `app.Hub.Publish("orders", "created", order)`; cocok dengan ekstensi sse htmx |
+| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
 
 ### Lainnya
 
@@ -301,7 +307,6 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 - **Log:** teks saat coding, JSON di production. Error 5xx mencatat penyebab aslinya.
 - **Perintah sendiri:** `app.Command("laporan:kirim", fn)` lalu `go run . laporan:kirim`.
 
-Belum ada: verifikasi email otomatis di `make:auth` (bahan sudah ada: `app.Keys.SignURL` dan `app.Mailer`), WebSocket (realtime memakai SSE dulu), dan broadcast otomatis dari model (kirim manual dengan `app.Hub.Publish`).
 
 ## Alat, tes dan deploy (tahap 6)
 
@@ -332,7 +337,7 @@ func TestProduk(t *testing.T) {
 
 ### CI framework
 
-Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL dan MariaDB, `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
+Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL, MariaDB dan SQL Server 2022, pengecekan ARVES Panel di Chrome sungguhan (desktop dan HP, terang dan gelap, dengan screenshot sebagai artifact), `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
 
 ```bash
 ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable' go test ./database
@@ -387,7 +392,7 @@ Paket dipasang lewat `app/providers/providers.go`: setiap paket punya fungsi `Re
 
 ## Contoh nyata (tahap 8)
 
-[examples/katalog](examples/katalog) adalah app katalog produk lengkap yang memakai hampir semua fitur: halaman publik dengan pencarian, filter kategori, halaman produk, sitemap dan robots untuk SEO, login admin dengan rate limit, ARVES Panel (dasbor, statistik, grafik, produk dengan soft delete, kategori), API JSON dengan cursor dan simpan massal lewat token, update realtime (SSE), cache, backup harian dan tugas terjadwal.
+[examples/katalog](examples/katalog) adalah app katalog produk lengkap yang memakai hampir semua fitur: halaman publik dengan pencarian, filter kategori, halaman produk, sitemap dan robots untuk SEO, login admin dengan rate limit, ARVES Panel (dasbor, statistik, grafik, produk dengan soft delete, kategori), API JSON dengan cursor dan simpan massal lewat token, update realtime otomatis (SSE dan WebSocket), cache, backup harian dan tugas terjadwal.
 
 ```bash
 cd examples/katalog
@@ -409,6 +414,7 @@ Lihat [.env.example](.env.example).
 6. **Alat, tes dan deploy** (selesai): frontend opsional, `arvestest`, fuzzing, benchmark, CI 4 database, `arves check`, Docker, ARVEDEPLOY.
 7. **Paket dan ARVES Panel** (selesai): `arves install`, `remove`, `make:package`, panel admin modern dengan `make:resource`.
 8. **Contoh nyata** (selesai): app katalog di `examples/katalog`.
+9. **Pelengkap** (selesai): verifikasi email di `make:auth`, WebSocket, update otomatis saat data berubah, upsert SQL Server, cek panel di Chrome.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

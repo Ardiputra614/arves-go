@@ -9,7 +9,7 @@ Aturan untuk agen AI dan developer di proyek [[.Title]] (ARVES GO).
 - `go test ./...` sebelum commit.
 
 ## Struktur
-- `routes/` daftar rute. Beri nama dengan `.Name("products.show")` dan buat link dengan `route` di view.
+- `routes/` daftar rute; `Web(app)` atau `API(app)` menerima app supaya controller bisa memakai `app.DB`, `app.Mailer`, `app.Hub`. Beri nama dengan `.Name("products.show")` dan buat link dengan `route` di view.
 - `app/controllers/` handler `func(c *web.Context) error`.
 - `app/models/` model database (`database.Model`, tag `db` dan `rel`).
 [[- if not .API]]

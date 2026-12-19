@@ -22,6 +22,7 @@ Semua isi dokumentasi dalam satu file: https://raw.githubusercontent.com/Ardiput
 - [Contoh nyata (tahap 8)](https://github.com/Ardiputra614/arves-go#contoh-nyata-tahap-8): [examples/katalog](examples/katalog) adalah app katalog produk lengkap yang memakai hampir semua fitur: halaman publik dengan pencarian, filter kategori, hal...
 - [Tailwind CSS tanpa Node (tahap 13)](https://github.com/Ardiputra614/arves-go#tailwind-css-tanpa-node-tahap-13): Proyek web baru memakai Tailwind CSS v4 secara bawaan, tanpa Node dan npm.
 - [Realtime, notifikasi chat dan S3 (tahap 14)](https://github.com/Ardiputra614/arves-go#realtime-notifikasi-chat-dan-s3-tahap-14): Channel privat dan presence.
+- [Situs dokumentasi dan uji layanan asli (tahap 16)](https://github.com/Ardiputra614/arves-go#situs-dokumentasi-dan-uji-layanan-asli-tahap-16): Situs dokumentasi.
 - [Pengaturan .env](https://github.com/Ardiputra614/arves-go#pengaturan-env): Lihat [.env.example](.env.example).
 - [Tahapan](https://github.com/Ardiputra614/arves-go#tahapan): Inti web (selesai): config, router, context, view, middleware, error 3 baris.
 - [Lisensi](https://github.com/Ardiputra614/arves-go#lisensi): MIT.
@@ -33,3 +34,4 @@ Semua isi dokumentasi dalam satu file: https://raw.githubusercontent.com/Ardiput
 ## Panduan
 
 - [Deploy ARVES GO](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/deploy.md): An ARVES GO app is one binary with its views and assets inside (go:embed),
+- [Menguji ke layanan asli](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/uji-layanan.md): Tes biasa (go test ./...) tidak menyentuh layanan luar, jadi aman dijalankan kapan saja.

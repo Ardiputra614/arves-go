@@ -2,7 +2,8 @@
 // AGENTS.md and docs/*.md, so AI tools can read the documentation in one go.
 // Run it from the repository root after changing the docs:
 //
-//	go run ./internal/docsgen
+//	go run ./internal/docsgen              # llms.txt and llms-full.txt
+//	go run ./internal/docsgen -site _site  # the HTML docs site
 package main
 
 import (
@@ -18,6 +19,13 @@ const repo = "https://github.com/Ardiputra614/arves-go"
 const raw = "https://raw.githubusercontent.com/Ardiputra614/arves-go/main/"
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "-site" {
+		if _, err := buildSite(".", os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "docsgen:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	short, full, err := build(".")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "docsgen:", err)

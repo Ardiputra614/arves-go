@@ -5,6 +5,36 @@ on:
   pull_request:
 
 jobs:
+  s3:
+    name: s3 (minio)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=arvesminio -e MINIO_ROOT_PASSWORD=arves-minio-secret minio/minio:latest server /data
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
+      - name: storage.S3 against a real S3 server
+        env:
+          S3_TEST_ENDPOINT: http://127.0.0.1:9000
+          S3_TEST_BUCKET: arves-ci
+          S3_TEST_KEY: arvesminio
+          S3_TEST_SECRET: arves-minio-secret
+          S3_TEST_PATH_STYLE: "1"
+          S3_TEST_CREATE_BUCKET: "1"
+        run: go test -count=1 -run TestS3Live -v ./storage | tee /tmp/s3.log && grep -q -- "--- PASS: TestS3Live" /tmp/s3.log
+  docs-site:
+    name: docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - run: go run ./internal/docsgen -site _site && ls _site
   packages:
     name: official packages
     runs-on: ubuntu-latest
@@ -67,6 +97,12 @@ jobs:
         env:
           KATALOG_ADMIN_PASSWORD: browser-check-123
         run: npm install --no-audit --no-fund && node check.mjs
+      - name: check the docs site
+        run: |
+          go run ./internal/docsgen -site /tmp/site
+          (cd /tmp/site && python3 -m http.server 8098 > /dev/null 2>&1 &)
+          sleep 1
+          cd .github/browser-check && node docs.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with:

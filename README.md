@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 15 (paket notifikasi)**. Fitur di README sudah jalan. Situs dokumentasi terpisah belum ada; dokumentasi ada di README, AGENTS.md, docs/ dan llms.txt. Lihat [Tahapan](#tahapan).
+> Status: **tahap 16 (situs dokumentasi, uji layanan asli)**. Fitur di README sudah jalan. Situs dokumentasi: https://ardiputra614.github.io/arves-go/ (aktif setelah GitHub Pages dinyalakan, lihat [Situs dokumentasi](#situs-dokumentasi-dan-uji-layanan-asli-tahap-16)). Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -529,6 +529,14 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 **Dokumentasi untuk AI.** [llms.txt](llms.txt) berisi daftar isi dokumentasi dan [llms-full.txt](llms-full.txt) berisi semuanya dalam satu file. Keduanya dibuat dari README, AGENTS.md dan docs/ dengan `go run ./internal/docsgen`; tes gagal kalau lupa dijalankan.
 
+## Situs dokumentasi dan uji layanan asli (tahap 16)
+
+**Situs dokumentasi.** README, AGENTS.md, docs/ dan packages/ dijadikan situs HTML statis (mode terang dan gelap, menu samping, nyaman di HP) oleh `go run ./internal/docsgen -site _site`. Workflow `docs` membangunnya setiap ada perubahan di main dan menerbitkannya di GitHub Pages: https://ardiputra614.github.io/arves-go/. Situs baru terbit setelah GitHub Pages dinyalakan sekali di **Settings > Pages > Source: GitHub Actions**; sebelum itu workflow tetap hijau dan hanya memberi catatan. Situs juga menyertakan llms.txt.
+
+**Uji ke layanan asli.** [docs/uji-layanan.md](docs/uji-layanan.md) menjelaskan langkah demi langkah cara mendapatkan token dan menjalankan tes yang benar-benar mengirim pesan Telegram, WhatsApp, webhook ke gateway milikmu, dan menyimpan file di Amazon S3, Cloudflare R2 atau MinIO. Tes ini hanya jalan kalau variabelnya diisi. CI sendiri sudah menguji `storage.S3` ke server MinIO sungguhan dan Redis sungguhan setiap ada perubahan.
+
+`storage.S3` juga punya `CreateBucket()` untuk MinIO baru atau persiapan tes.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -550,6 +558,7 @@ Lihat [.env.example](.env.example).
 13. **Tailwind** (selesai): Tailwind CSS v4 bawaan tanpa Node, unduhan dengan checksum terkunci, watch saat `serve`, minify saat `build`, `--no-tailwind`.
 14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
 15. **Paket notifikasi** (selesai): Telegram dan WhatsApp Cloud API keluar dari inti menjadi paket resmi (`arves install telegram`, `arves install whatsapp`), dipakai lewat `notify.Via`.
+16. **Situs dokumentasi dan uji layanan asli** (selesai): situs HTML dari docs dengan GitHub Pages, panduan dan tes ke Telegram, WhatsApp, webhook, S3/R2/MinIO, CI menguji S3 ke MinIO.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

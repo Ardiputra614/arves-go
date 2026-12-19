@@ -1,0 +1,44 @@
+name: docs
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - run: go run ./internal/docsgen -site _site
+      # GitHub Pages must be turned on once (Settings > Pages > Source: GitHub Actions).
+      # Until then the site is built but not published, and this workflow stays green.
+      - name: is GitHub Pages turned on?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is off. Turn it on in Settings > Pages > Source: GitHub Actions to publish the docs site."
+          fi
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - if: steps.pages.outputs.on == 'true'
+        id: deploy
+        uses: actions/deploy-pages@v4

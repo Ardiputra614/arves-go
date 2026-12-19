@@ -5,6 +5,47 @@ on:
   pull_request:
 
 jobs:
+  s3:
+    name: s3 (minio)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: start MinIO
+        run: |
+          # MinIO no longer publishes images on Docker Hub; try its Quay image,
+          # else build the server from its source.
+          if docker pull quay.io/minio/minio:latest; then
+            docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=arvesminio -e MINIO_ROOT_PASSWORD=arves-minio-secret quay.io/minio/minio:latest server /data
+          else
+            go install github.com/minio/minio@latest
+            mkdir -p /tmp/minio-data
+            (MINIO_ROOT_USER=arvesminio MINIO_ROOT_PASSWORD=arves-minio-secret "$(go env GOPATH)/bin/minio" server /tmp/minio-data --address :9000 > /tmp/minio.log 2>&1 &)
+          fi
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
+          curl -sf http://127.0.0.1:9000/minio/health/live
+      - name: storage.S3 against a real S3 server
+        env:
+          S3_TEST_ENDPOINT: http://127.0.0.1:9000
+          S3_TEST_BUCKET: arves-ci
+          S3_TEST_KEY: arvesminio
+          S3_TEST_SECRET: arves-minio-secret
+          S3_TEST_PATH_STYLE: "1"
+          S3_TEST_CREATE_BUCKET: "1"
+        run: |
+          go test -count=1 -run TestS3Live -v ./storage | tee /tmp/s3.log
+          grep -q -- "--- PASS: TestS3Live" /tmp/s3.log
+  docs-site:
+    name: docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - run: go run ./internal/docsgen -site _site && ls _site
   packages:
     name: official packages
     runs-on: ubuntu-latest
@@ -67,6 +108,12 @@ jobs:
         env:
           KATALOG_ADMIN_PASSWORD: browser-check-123
         run: npm install --no-audit --no-fund && node check.mjs
+      - name: check the docs site
+        run: |
+          go run ./internal/docsgen -site /tmp/site
+          (cd /tmp/site && python3 -m http.server 8098 > /dev/null 2>&1 &)
+          sleep 1
+          cd .github/browser-check && node docs.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -163,7 +210,7 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: gosec framework (high severity, all rules)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd ./...
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd -exclude-dir internal ./...
       # The arves CLI writes files and runs go/npm from the developer's own
       # arguments in their own project, so the taint rules for paths (G703) and
       # commands (G702) always fire there. Every other rule still applies.

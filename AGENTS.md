@@ -32,7 +32,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
 - `cache` (memori, Redis), `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE, WebSocket, channel privat/presence, Redis), `storage` (lokal, S3), `notify` (email, database, webhook; paket lain mendaftar lewat `notify.Extend`), `backup`, `lang`, `redis` (klien kecil tanpa library).
 - `packages/telegram`, `packages/whatsapp`: paket resmi di luar inti, masing-masing modul Go sendiri (go.mod sendiri, `replace` ke `../..` hanya untuk kerja lokal), dipasang dengan `arves install telegram|whatsapp` (daftar nama pendek di `official` di `cmd/arves/packages.go`). `go test ./...` di root tidak menjalankan tesnya; job CI "official packages" yang menjalankan. Paket butuh fitur inti baru? Push perubahan inti dulu, lalu naikkan `require` di go.mod paket ke versi commit itu (`go get github.com/Ardiputra614/arves-go@<commit>`), karena app yang memasang paket tidak memakai `replace`.
-- `internal/docsgen` membuat llms.txt dan llms-full.txt. Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
+- `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
+- Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
@@ -58,4 +59,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 12 (paket `api`: resource, Deprecated, OpenAPI; router mencatat semua rute): selesai, PR #12. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.
 - Tahap 13 (Tailwind tanpa Node): selesai, PR #13. Kode di `cmd/arves/tailwind.go`. Naik versi Tailwind: ubah `tailwindVersion`, kosongkan `tailwindSums`, jalankan job CI "tailwind css" (ARVES_TAILWIND_NET=1), salin baris `PIN` dari log.
 - Tahap 14 (realtime privat/presence, Redis, arves.js, notifikasi Telegram/WhatsApp/webhook, S3, llms.txt): selesai, PR #14. Tes Redis butuh `REDIS_ADDR` (CI memasang Redis).
-- Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai di branch `tahap-15-paket-notifikasi`.
+- Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai, PR #15.
+- Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai di branch `tahap-16-situs-dokumen`.

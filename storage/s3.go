@@ -63,13 +63,23 @@ func (s S3) client() *http.Client {
 	if s.Client != nil {
 		return s.Client
 	}
-	return &http.Client{Timeout: 5 * time.Minute}
+	return &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse // a 301 means the region is wrong; show it instead of following
+	}}
 }
 
 // object builds the address of name, after the same checks Local makes.
 func (s S3) object(name string) (*url.URL, error) {
 	clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, "\\", "/")), "/")
-	if strings.Contains(name, "..") || clean == "" || s.Bucket == "" {
+	if strings.Contains(name, "..") || clean == "" {
+		return nil, ErrBadName
+	}
+	return s.address(clean)
+}
+
+// address is the bucket's address with key appended (key "" is the bucket itself).
+func (s S3) address(clean string) (*url.URL, error) {
+	if s.Bucket == "" {
 		return nil, ErrBadName
 	}
 	ep := s.Endpoint
@@ -85,6 +95,12 @@ func (s S3) object(name string) (*url.URL, error) {
 	} else {
 		u.Host = s.Bucket + "." + u.Host
 		u.Path += "/" + clean
+	}
+	if clean == "" {
+		u.Path = strings.TrimSuffix(u.Path, "/")
+		if u.Path == "" {
+			u.Path = "/"
+		}
 	}
 	u.RawPath = uriEncode(u.Path)
 	return u, nil
@@ -134,7 +150,13 @@ func (s S3) signature(method string, u *url.URL, query string, headers map[strin
 }
 
 func (s S3) do(ctx context.Context, method, name string, body io.Reader, size int64, sum string, extra map[string]string) (*http.Response, error) {
-	u, err := s.object(name)
+	var u *url.URL
+	var err error
+	if name == "" {
+		u, err = s.address("") // the bucket itself
+	} else {
+		u, err = s.object(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +189,35 @@ func s3Error(op, name string, res *http.Response) error {
 		return fmt.Errorf("storage: %s %s: %w", op, name, os.ErrNotExist)
 	}
 	return fmt.Errorf("storage: %s %s: S3 answered %d: %s", op, name, res.StatusCode, strings.TrimSpace(string(short)))
+}
+
+// CreateBucket makes the bucket, for a fresh MinIO or a test setup. A bucket
+// you already own is not an error. On AWS outside us-east-1 the region is
+// sent along, as AWS requires.
+func (s S3) CreateBucket() error {
+	var body []byte
+	if r := s.region(); r != "us-east-1" && r != "auto" {
+		body = []byte(`<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>` + r + `</LocationConstraint></CreateBucketConfiguration>`)
+	}
+	sum := sha256.Sum256(body)
+	var rd io.Reader
+	if body != nil {
+		rd = strings.NewReader(string(body))
+	}
+	res, err := s.do(context.Background(), http.MethodPut, "", rd, int64(len(body)), hex.EncodeToString(sum[:]), nil)
+	if err != nil {
+		return err
+	}
+	if res.StatusCode/100 == 2 {
+		res.Body.Close()
+		return nil
+	}
+	short, _ := io.ReadAll(io.LimitReader(res.Body, 400))
+	res.Body.Close()
+	if strings.Contains(string(short), "BucketAlreadyOwnedByYou") {
+		return nil
+	}
+	return fmt.Errorf("storage: create bucket %s: S3 answered %d: %s", s.Bucket, res.StatusCode, strings.TrimSpace(string(short)))
 }
 
 // Put uploads a file. It is copied to a temporary file first so its size and

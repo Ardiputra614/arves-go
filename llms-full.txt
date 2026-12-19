@@ -6,9 +6,9 @@ Dibuat oleh internal/docsgen dari README.md, AGENTS.md dan docs/. Jangan diubah 
 
 # ARVES GO
 
-Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
+Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI: `arves`.
 
-> Status: **tahap 15 (paket notifikasi)**. Fitur di README sudah jalan. Situs dokumentasi terpisah belum ada; dokumentasi ada di README, AGENTS.md, docs/ dan llms.txt. Lihat [Tahapan](#tahapan).
+> Status: **tahap 16 (situs dokumentasi, uji layanan asli)**. Fitur di README sudah jalan. Situs dokumentasi: https://ardiputra614.github.io/arves-go/ (aktif setelah GitHub Pages dinyalakan, lihat [Situs dokumentasi](#situs-dokumentasi-dan-uji-layanan-asli-tahap-16)). Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -535,6 +535,14 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 **Dokumentasi untuk AI.** [llms.txt](llms.txt) berisi daftar isi dokumentasi dan [llms-full.txt](llms-full.txt) berisi semuanya dalam satu file. Keduanya dibuat dari README, AGENTS.md dan docs/ dengan `go run ./internal/docsgen`; tes gagal kalau lupa dijalankan.
 
+## Situs dokumentasi dan uji layanan asli (tahap 16)
+
+**Situs dokumentasi.** README, AGENTS.md, docs/ dan packages/ dijadikan situs HTML statis (mode terang dan gelap, menu samping, nyaman di HP) oleh `go run ./internal/docsgen -site _site`. Workflow `docs` membangunnya setiap ada perubahan di main dan menerbitkannya di GitHub Pages: https://ardiputra614.github.io/arves-go/. Situs baru terbit setelah GitHub Pages dinyalakan sekali di **Settings > Pages > Source: GitHub Actions**; sebelum itu workflow tetap hijau dan hanya memberi catatan. Situs juga menyertakan llms.txt.
+
+**Uji ke layanan asli.** [docs/uji-layanan.md](docs/uji-layanan.md) menjelaskan langkah demi langkah cara mendapatkan token dan menjalankan tes yang benar-benar mengirim pesan Telegram, WhatsApp, webhook ke gateway milikmu, dan menyimpan file di Amazon S3, Cloudflare R2 atau MinIO. Tes ini hanya jalan kalau variabelnya diisi. CI sendiri sudah menguji `storage.S3` ke server MinIO sungguhan dan Redis sungguhan setiap ada perubahan.
+
+`storage.S3` juga punya `CreateBucket()` untuk MinIO baru atau persiapan tes.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -556,6 +564,7 @@ Lihat [.env.example](.env.example).
 13. **Tailwind** (selesai): Tailwind CSS v4 bawaan tanpa Node, unduhan dengan checksum terkunci, watch saat `serve`, minify saat `build`, `--no-tailwind`.
 14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
 15. **Paket notifikasi** (selesai): Telegram dan WhatsApp Cloud API keluar dari inti menjadi paket resmi (`arves install telegram`, `arves install whatsapp`), dipakai lewat `notify.Via`.
+16. **Situs dokumentasi dan uji layanan asli** (selesai): situs HTML dari docs dengan GitHub Pages, panduan dan tes ke Telegram, WhatsApp, webhook, S3/R2/MinIO, CI menguji S3 ke MinIO.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 
@@ -599,7 +608,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
 - `cache` (memori, Redis), `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE, WebSocket, channel privat/presence, Redis), `storage` (lokal, S3), `notify` (email, database, webhook; paket lain mendaftar lewat `notify.Extend`), `backup`, `lang`, `redis` (klien kecil tanpa library).
 - `packages/telegram`, `packages/whatsapp`: paket resmi di luar inti, masing-masing modul Go sendiri (go.mod sendiri, `replace` ke `../..` hanya untuk kerja lokal), dipasang dengan `arves install telegram|whatsapp` (daftar nama pendek di `official` di `cmd/arves/packages.go`). `go test ./...` di root tidak menjalankan tesnya; job CI "official packages" yang menjalankan. Paket butuh fitur inti baru? Push perubahan inti dulu, lalu naikkan `require` di go.mod paket ke versi commit itu (`go get github.com/Ardiputra614/arves-go@<commit>`), karena app yang memasang paket tidak memakai `replace`.
-- `internal/docsgen` membuat llms.txt dan llms-full.txt. Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
+- `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
+- Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
@@ -625,7 +635,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 12 (paket `api`: resource, Deprecated, OpenAPI; router mencatat semua rute): selesai, PR #12. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.
 - Tahap 13 (Tailwind tanpa Node): selesai, PR #13. Kode di `cmd/arves/tailwind.go`. Naik versi Tailwind: ubah `tailwindVersion`, kosongkan `tailwindSums`, jalankan job CI "tailwind css" (ARVES_TAILWIND_NET=1), salin baris `PIN` dari log.
 - Tahap 14 (realtime privat/presence, Redis, arves.js, notifikasi Telegram/WhatsApp/webhook, S3, llms.txt): selesai, PR #14. Tes Redis butuh `REDIS_ADDR` (CI memasang Redis).
-- Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai di branch `tahap-15-paket-notifikasi`.
+- Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai, PR #15.
+- Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai di branch `tahap-16-situs-dokumen`.
 
 <!-- docs/deploy.md -->
 
@@ -691,3 +702,134 @@ docker run -p 8080:8080 --env-file .env.production toko
 Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
 the app in production. For Server-Sent Events, turn response buffering off
 (the app sends `X-Accel-Buffering: no` for Nginx).
+
+<!-- docs/uji-layanan.md -->
+
+# Menguji ke layanan asli
+
+Tes biasa (`go test ./...`) tidak menyentuh layanan luar, jadi aman dijalankan kapan saja. Panduan ini untuk tes yang benar-benar mengirim pesan Telegram dan WhatsApp, menyimpan file di S3, dan memanggil webhook milikmu. Tes ini hanya jalan kalau variabelnya diisi; tanpa itu tes dilewati (`SKIP`).
+
+Aturan aman:
+
+- Isi token hanya di terminal, untuk satu perintah. Jangan simpan di file yang ikut ke Git, dan jangan kirim lewat chat.
+- Pakai bot, nomor dan bucket khusus tes. Hapus atau cabut tokennya setelah selesai.
+- Setiap tes yang lulus menulis `--- PASS` di akhir. Tes yang gagal menulis `--- FAIL` dan alasannya.
+
+CI di GitHub sudah menjalankan dua di antaranya sendiri: Redis dan S3 (dengan MinIO). Yang butuh akunmu (Telegram, WhatsApp, AWS atau Cloudflare R2) hanya bisa kamu jalankan.
+
+## Telegram
+
+1. Di Telegram, buka chat dengan **@BotFather**, kirim `/newbot`, lalu isi nama dan username bot (harus berakhir dengan `bot`). BotFather membalas dengan token, bentuknya seperti `123456789:AAF...`.
+2. Buka bot barumu dan tekan **Start**, atau kirim pesan apa saja. Bot tidak bisa mengirim pesan ke orang yang belum pernah memulai chat dengannya.
+3. Cari chat id kamu: buka `https://api.telegram.org/bot<TOKEN>/getUpdates` di browser (ganti `<TOKEN>`). Cari bagian `"chat":{"id":123456789` dan salin angkanya. Kalau hasilnya kosong, kirim satu pesan lagi ke bot lalu muat ulang.
+4. Jalankan dari folder framework:
+
+```bash
+cd packages/telegram
+TELEGRAM_TEST_TOKEN="123456789:AAF..." TELEGRAM_TEST_CHAT="123456789" go test -run TestLive -v ./...
+```
+
+Berhasil kalau terminal menulis `--- PASS: TestLive` dan pesan "Tes ARVES GO" muncul di chat bot.
+
+| Pesan error | Artinya |
+|---|---|
+| `answered 401` | token salah atau sudah dicabut |
+| `chat not found` | chat id salah, atau kamu belum menekan Start di bot |
+| `bot was blocked by the user` | bot diblokir; buka bot dan tekan Start lagi |
+
+## WhatsApp (Cloud API dari Meta)
+
+1. Buka [developers.facebook.com](https://developers.facebook.com), masuk, pilih **My Apps** lalu **Create App**. Pilih kegunaan yang menyebut WhatsApp atau tipe **Business**, lalu tambahkan produk **WhatsApp**. Tampilan Meta sering berubah, tapi isinya sama.
+2. Buka **WhatsApp > API Setup**. Di halaman itu ada:
+   - **Temporary access token**: berlaku 24 jam. Ini `WHATSAPP_TEST_TOKEN`.
+   - **Phone number ID** dari nomor tes Meta: ini `WHATSAPP_TEST_PHONE_ID`.
+   - Kolom **To**: tambahkan nomor WhatsApp kamu dan masukkan kode yang dikirim ke nomor itu. Hanya nomor di daftar ini yang boleh menerima pesan dari nomor tes.
+3. Dari WhatsApp kamu, kirim pesan apa saja ke nomor tes Meta. WhatsApp hanya mengantar teks bebas dalam 24 jam setelah penerima terakhir menulis.
+4. Jalankan (nomor tanpa `+`, diawali kode negara):
+
+```bash
+cd packages/whatsapp
+WHATSAPP_TEST_TOKEN="EAAG..." WHATSAPP_TEST_PHONE_ID="1234567890" WHATSAPP_TEST_TO="6281234567890" go test -run TestLive -v ./...
+```
+
+Berhasil kalau terminal menulis `--- PASS: TestLive` dan pesan "Tes ARVES GO" masuk ke WhatsApp kamu.
+
+Mau menguji template? Buat template di **WhatsApp Manager** dengan dua variabel di badan pesan (`{{1}}` untuk judul, `{{2}}` untuk isi), tunggu disetujui, lalu tambahkan `WHATSAPP_TEST_TEMPLATE="nama_template"` dan `WHATSAPP_TEST_TEMPLATE_LANG="id"` ke perintah di atas. Template tidak terikat batas 24 jam.
+
+| Pesan error | Artinya |
+|---|---|
+| `answered 401` atau kode `190` | token kedaluwarsa (token sementara hanya 24 jam); buat yang baru di API Setup |
+| kode `131030` | nomor penerima belum ada di daftar **To** |
+| kode `131047` | lewat 24 jam sejak penerima terakhir menulis; kirim pesan ke nomor tes dulu, atau pakai template |
+
+Untuk app sungguhan, buat **System User** di Business Settings dan beri token permanen, lalu isi `WHATSAPP_TOKEN` dan `WHATSAPP_PHONE_ID` di `.env` server.
+
+## Gateway WhatsApp milikmu sendiri (webhook)
+
+`notify.Webhook` ada di inti, jadi tidak butuh paket. Webhook mengirim POST berisi JSON seperti ini:
+
+```json
+{"user_id":0,"email":"","phone":"6281234567890","telegram_chat":"","title":"Tes ARVES GO",
+ "body":"Kalau ini sampai, webhook bekerja.","url":"","text":"Tes ARVES GO\nKalau ini sampai, webhook bekerja.",
+ "sent_at":"2026-12-19T03:00:00Z"}
+```
+
+Dengan secret, ada header `X-Arves-Timestamp` dan `X-Arves-Signature`. Gateway yang ditulis dengan ARVES GO bisa mengeceknya dengan `notify.VerifyWebhook(r, secret, 0)`. Gateway lain menghitung HMAC-SHA256 dari `timestamp + "." + body` dengan secret yang sama dan membandingkannya dengan isi header setelah `sha256=`.
+
+```bash
+NOTIFY_TEST_WEBHOOK_URL="https://wa.contoh.com/kirim" NOTIFY_TEST_WEBHOOK_SECRET="rahasia-bersama" NOTIFY_TEST_PHONE="6281234567890" \
+  go test -run TestWebhookLive -v ./notify
+```
+
+Berhasil kalau `--- PASS: TestWebhookLive` dan gateway menerima permintaannya. Gateway yang menjawab selain 2xx membuat tes gagal dengan kode jawabannya.
+
+## S3 (Amazon S3, Cloudflare R2, MinIO)
+
+Tes menyimpan tiga file di dalam `arves-test/<waktu>/` (termasuk satu file 6 MB), membaca ulang isinya, mencoba link bertanda tangan, lalu menghapus semuanya. Tes juga memastikan secret yang salah ditolak.
+
+**MinIO di komputer sendiri** (butuh Docker):
+
+```bash
+docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=arvesminio -e MINIO_ROOT_PASSWORD=arves-minio-secret minio/minio server /data
+S3_TEST_ENDPOINT="http://127.0.0.1:9000" S3_TEST_BUCKET="arves-tes" S3_TEST_KEY="arvesminio" S3_TEST_SECRET="arves-minio-secret" \
+  S3_TEST_PATH_STYLE=1 S3_TEST_CREATE_BUCKET=1 go test -run TestS3Live -v ./storage
+```
+
+**Amazon S3:**
+
+1. Di konsol AWS, buka **S3** dan buat bucket, misalnya di region `ap-southeast-3` (Jakarta).
+2. Di **IAM**, buat user khusus tes dengan izin hanya untuk bucket itu (`s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`), lalu buat **access key** untuk user itu.
+3. Jalankan:
+
+```bash
+S3_TEST_REGION="ap-southeast-3" S3_TEST_BUCKET="nama-bucket" S3_TEST_KEY="AKIA..." S3_TEST_SECRET="..." \
+  go test -run TestS3Live -v ./storage
+```
+
+**Cloudflare R2:**
+
+1. Di dasbor Cloudflare, buka **R2** dan buat bucket.
+2. Pilih **Manage R2 API Tokens**, buat token dengan izin **Object Read & Write** untuk bucket itu. Cloudflare menampilkan Access Key ID, Secret Access Key dan alamat endpoint `https://<account-id>.r2.cloudflarestorage.com`.
+3. Jalankan:
+
+```bash
+S3_TEST_ENDPOINT="https://<account-id>.r2.cloudflarestorage.com" S3_TEST_REGION="auto" S3_TEST_BUCKET="nama-bucket" \
+  S3_TEST_KEY="..." S3_TEST_SECRET="..." go test -run TestS3Live -v ./storage
+```
+
+Berhasil kalau terminal menulis `--- PASS: TestS3Live`.
+
+| Pesan error | Artinya |
+|---|---|
+| `S3 answered 403` dengan `SignatureDoesNotMatch` | secret salah, atau region tidak sama dengan region bucket |
+| `S3 answered 403` dengan `AccessDenied` | key benar tapi tidak punya izin ke bucket itu |
+| `S3 answered 404` dengan `NoSuchBucket` | nama bucket salah; untuk MinIO tambahkan `S3_TEST_CREATE_BUCKET=1` |
+| `S3 answered 301` | region salah; isi `S3_TEST_REGION` sesuai region bucket |
+
+## Redis
+
+```bash
+REDIS_ADDR="127.0.0.1:6379" go test -v ./redis ./cache ./realtime
+```
+
+Berhasil kalau semua paket menulis `ok`. Tes Redis memakai kunci berawalan `arves` dan menghapusnya lagi.

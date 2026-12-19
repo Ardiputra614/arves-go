@@ -25,7 +25,9 @@ jobs:
           S3_TEST_SECRET: arves-minio-secret
           S3_TEST_PATH_STYLE: "1"
           S3_TEST_CREATE_BUCKET: "1"
-        run: go test -count=1 -run TestS3Live -v ./storage | tee /tmp/s3.log && grep -q -- "--- PASS: TestS3Live" /tmp/s3.log
+        run: |
+          go test -count=1 -run TestS3Live -v ./storage | tee /tmp/s3.log
+          grep -q -- "--- PASS: TestS3Live" /tmp/s3.log
   docs-site:
     name: docs site
     runs-on: ubuntu-latest

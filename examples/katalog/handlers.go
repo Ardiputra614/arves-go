@@ -37,11 +37,13 @@ func routes(app *foundation.App) {
 		seo.Robots(app.Config.IsProduction(), app.Config.URL+"/sitemap.xml", "/admin")(c.Response, c.Request)
 		return nil
 	}))
-	onlyProducts := func(c *web.Context, ch string) bool { return ch == "products" }
-	r.Get("/realtime", app.Hub.Handler(onlyProducts))                              // SSE
-	r.Get("/ws", app.Hub.WebSocket(onlyProducts, realtime.WSOptions{})).Name("ws") // WebSocket
-	// Every write to products is pushed to both, without Publish calls.
-	app.Hub.BroadcastChanges(app.DB, "products")
+	// Who may listen to what. private-* and presence-* channels would get
+	// their own rules here; anything not listed is refused.
+	allow := realtime.Channels{"products": realtime.Public, "categories": realtime.Public}.Allow
+	r.Get("/realtime", app.Hub.Handler(allow))                              // SSE
+	r.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{})).Name("ws") // WebSocket, used by public/js/arves.js
+	// Every write to these tables is pushed to both, without Publish calls.
+	app.Hub.BroadcastChanges(app.DB, "products", "categories")
 
 	r.Group("", func(g *router.Router) {
 		g.Use(auth.Guest("/admin"), middleware.RateLimit(10, time.Minute, nil))

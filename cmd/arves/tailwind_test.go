@@ -58,3 +58,12 @@ func TestTailwindPins(t *testing.T) {
 		}
 	}
 }
+
+// The katalog example ships a copy of the realtime client; keep them equal.
+func TestArvesJSInSync(t *testing.T) {
+	a, err1 := os.ReadFile("stubs/web/arves.js.tmpl")
+	b, err2 := os.ReadFile("../../examples/katalog/public/js/arves.js")
+	if err1 != nil || err2 != nil || string(a) != string(b) {
+		t.Fatal("copy cmd/arves/stubs/web/arves.js.tmpl to examples/katalog/public/js/arves.js")
+	}
+}

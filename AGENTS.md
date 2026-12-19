@@ -30,7 +30,9 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `safehttp` klien HTTP anti SSRF.
 - `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
-- `cache`, `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE), `storage`, `notify`, `backup`, `lang`.
+- `cache` (memori, Redis), `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE, WebSocket, channel privat/presence, Redis), `storage` (lokal, S3), `notify` (email, database, Telegram, WhatsApp, webhook), `backup`, `lang`, `redis` (klien kecil tanpa library).
+- `internal/docsgen` membuat llms.txt dan llms-full.txt. Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
+- Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
@@ -53,4 +55,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 10 (CLI lengkap): selesai, PR #10.
 - Tahap 11 (auth lengkap, paket `oauth`): selesai, PR #11.
 - Tahap 12 (paket `api`: resource, Deprecated, OpenAPI; router mencatat semua rute): selesai, PR #12. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.
-- Tahap 13 (Tailwind tanpa Node): selesai di branch `tahap-13-tailwind`. Kode di `cmd/arves/tailwind.go`. Naik versi Tailwind: ubah `tailwindVersion`, kosongkan `tailwindSums`, jalankan job CI "tailwind css" (ARVES_TAILWIND_NET=1), salin baris `PIN` dari log.
+- Tahap 13 (Tailwind tanpa Node): selesai, PR #13. Kode di `cmd/arves/tailwind.go`. Naik versi Tailwind: ubah `tailwindVersion`, kosongkan `tailwindSums`, jalankan job CI "tailwind css" (ARVES_TAILWIND_NET=1), salin baris `PIN` dari log.
+- Tahap 14 (realtime privat/presence, Redis, arves.js, notifikasi Telegram/WhatsApp/webhook, S3, llms.txt): selesai di branch `tahap-14-realtime`. Tes Redis butuh `REDIS_ADDR` (CI memasang Redis).

@@ -130,6 +130,7 @@ func newProject(args []string) error {
 		files["resources/views/home.html"] = "web/page.html.tmpl"
 		files["resources/views/components/card.html"] = "web/card.html.tmpl"
 		files["public/app.css"] = "web/app.css.tmpl" // works before Tailwind first runs
+		files["public/js/arves.js"] = "web/arves.js.tmpl"
 		if p.Tailwind {
 			files["resources/css/app.css"] = "web/tailwind.css.tmpl"
 		}

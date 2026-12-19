@@ -1,5 +1,5 @@
-// Package notify sends one notification through several channels, such as
-// email and the in-app list (database).
+// Package notify sends one notification through several channels: email,
+// the in-app list (database), Telegram, WhatsApp and a signed webhook.
 //
 //	notify.Send(ctx, notify.Message{
 //	    UserID: u.ID, Email: u.Email,
@@ -22,9 +22,12 @@ import (
 type Message struct {
 	UserID int64
 	Email  string
-	Title  string
-	Body   string
-	URL    string
+	Phone  string // for WhatsApp: country code and number, digits only, like 6281234567890
+	// TelegramChat is the chat id the user got from your bot, for Telegram.
+	TelegramChat string
+	Title        string
+	Body         string
+	URL          string // use a full https:// address for chat channels
 }
 
 // Channel delivers a message one way.

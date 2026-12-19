@@ -1,0 +1,50 @@
+# Checklist keamanan
+
+Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memeriksa sebagian besar otomatis.
+
+## Pengaturan
+
+- [ ] `APP_ENV=production`, `APP_DEBUG=false`. Kalau debug menyala di production, app mencatat peringatan saat start dan `arves check` melapor ERROR.
+- [ ] `APP_KEY` diisi dari `arves key:generate`, sama di semua server, tidak masuk git. Rotasi lewat `APP_PREVIOUS_KEYS`.
+- [ ] `.env` tidak di-commit (`arves check` memeriksanya).
+- [ ] Koneksi database jarak jauh memakai TLS (`sslmode=require` atau setara).
+- [ ] Jalankan `arves check` dan pastikan tidak ada baris ERROR; CI menjalankan `govulncheck` dan `gosec`.
+
+## Request dan sesi
+
+- [ ] Cookie sesi otomatis `HttpOnly`, `SameSite=Lax`, dan `Secure` di production. Pasang HTTPS di depan app.
+- [ ] Semua form POST memakai `{{csrf_field}}`; CSRF dicek otomatis.
+- [ ] Sesi diganti saat login (`auth.Login`) dan logout.
+- [ ] Batas body bawaan 10 MB (`foundation.Options{BodyLimit: ...}`); lebih dari itu dijawab 413.
+- [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas global pakai proxy.
+- [ ] CORS: tulis origin satu per satu kalau butuh cookie. `"*"` tidak pernah mengirim credentials.
+
+## Login dan akses
+
+- [ ] Password memakai `auth.Hash` (bcrypt).
+- [ ] 2FA memakai `auth.VerifyTOTPStep` dan menyimpan langkah terakhir, supaya kode tidak bisa dipakai ulang.
+- [ ] Saat password diganti: `auth.RevokeTokens` (sudah ada di `make:auth`), dan `auth.LogoutEverywhere` kalau memakai daftar perangkat.
+- [ ] Izin dicek di handler atau gate, bukan hanya disembunyikan di tampilan.
+- [ ] Redirect setelah login memakai `auth.Intended`, yang hanya menerima path di situs sendiri.
+
+## Data
+
+- [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap.
+- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
+- [ ] Data rahasia di kolom `secure.Encrypted`.
+- [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).
+
+## File
+
+- [ ] Upload lewat `c.SaveUpload` dengan `Types` dan `MaxSize`. HTML, SVG, XML dan file kosong selalu ditolak; nama file selalu acak.
+- [ ] Folder upload di luar `public/`, atau disajikan lewat handler yang mengecek izin.
+- [ ] `storage.Local` menolak nama yang keluar folder, termasuk lewat symlink.
+
+## HTTP keluar dan realtime
+
+- [ ] Panggilan ke URL dari pengguna memakai `safehttp` (menolak alamat internal).
+- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya.
+
+## Log
+
+- [ ] Log request hanya berisi path, tanpa query string. Jangan menulis password atau token ke log sendiri.

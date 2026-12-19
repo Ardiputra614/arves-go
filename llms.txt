@@ -34,6 +34,10 @@ Semua isi dokumentasi dalam satu file: https://raw.githubusercontent.com/Ardiput
 
 ## Panduan
 
+- [Arsitektur ARVES GO](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/arsitektur.md): ARVES GO adalah kumpulan paket Go kecil.
 - [Audit ARVES GO, Desember 2026](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/audit-2026-12.md): Audit menyeluruh atas kode di main (commit 9552e9b, tahap 1 sampai 16).
 - [Deploy ARVES GO](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/deploy.md): An ARVES GO app is one binary with its views and assets inside (go:embed),
+- [Checklist keamanan](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/keamanan.md): Daftar periksa sebelum aplikasi ARVES GO naik ke production.
+- [Performa dan pengaturan untuk VPS kecil](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/performa.md): ARVES GO tidak butuh Redis atau layanan lain untuk jalan.
 - [Menguji ke layanan asli](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/uji-layanan.md): Tes biasa (go test ./...) tidak menyentuh layanan luar, jadi aman dijalankan kapan saja.
+- [Panduan upgrade](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/upgrade.md): Naikkan versi framework di aplikasi:

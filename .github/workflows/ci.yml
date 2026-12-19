@@ -93,6 +93,17 @@ jobs:
         run: |
           cd examples/halo && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/halo .
           size=$(stat -c%s /tmp/halo); echo "binary: $size bytes"; test "$size" -lt 20000000
+      - name: benchmarks still run (once each, not measured)
+        run: go test -run '^$' -bench . -benchtime 1x ./foundation ./middleware ./database
+      - name: new apps from the CLI build and pass vet
+        run: |
+          go build -o /tmp/arves ./cmd/arves
+          cd "$RUNNER_TEMP"
+          for kind in web api; do
+            flag=""; [ "$kind" = api ] && flag="--api"
+            /tmp/arves new "app$kind" $flag --framework "$GITHUB_WORKSPACE" --no-tailwind
+            (cd "app$kind" && /tmp/arves make:auth && /tmp/arves make:model Produk && /tmp/arves make:controller ProdukController && go vet ./... && go build ./...)
+          done
 
   browser:
     name: panel in Chrome

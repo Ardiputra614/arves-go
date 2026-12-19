@@ -1,6 +1,6 @@
 # ARVES GO
 
-Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
+Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI: `arves`.
 
 > Status: **tahap 16 (situs dokumentasi, uji layanan asli)**. Fitur di README sudah jalan. Situs dokumentasi: https://ardiputra614.github.io/arves-go/ (aktif setelah GitHub Pages dinyalakan, lihat [Situs dokumentasi](#situs-dokumentasi-dan-uji-layanan-asli-tahap-16)). Lihat [Tahapan](#tahapan).
 

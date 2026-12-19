@@ -319,7 +319,10 @@ func makeResource(args []string) error {
 	return nil
 }
 
-type modelField struct{ col, typ string }
+type modelField struct {
+	col, typ, name string
+	ptr, hidden    bool
+}
 
 func modelFields(dir, name string) []modelField {
 	fset := token.NewFileSet()
@@ -345,7 +348,8 @@ func modelFields(dir, name string) []modelField {
 					}
 					tag := reflect.StructTag(strings.Trim(fl.Tag.Value, "`"))
 					if c := tag.Get("db"); c != "" && c != "-" && tag.Get("rel") == "" {
-						out = append(out, modelField{c, exprType(fl.Type)})
+						_, ptr := fl.Type.(*ast.StarExpr)
+						out = append(out, modelField{col: c, typ: exprType(fl.Type), name: fl.Names[0].Name, ptr: ptr, hidden: tag.Get("json") == "-"})
 					}
 				}
 				return false

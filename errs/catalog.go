@@ -553,6 +553,10 @@ var catalog = map[string]entry{
 		EN: Text{Message: "AGENTS.md has no arves markers", Cause: "it was made by an older arves, so the built-in part cannot be found.", Fix: "run arves file:restore AGENTS.md --force, then copy your notes from AGENTS.md.bak."},
 		ID: Text{Message: "AGENTS.md tidak punya penanda arves", Cause: "file dibuat oleh arves lama, jadi bagian bawaannya tidak bisa ditemukan.", Fix: "jalankan arves file:restore AGENTS.md --force, lalu salin catatanmu dari AGENTS.md.bak."},
 	},
+	"ARV-CLI-011": {
+		EN: Text{Message: "model %s not found in app/models", Cause: "make:api-resource reads the model's fields.", Fix: "make the model first with arves make:model NAME, or check the spelling."},
+		ID: Text{Message: "model %s tidak ada di app/models", Cause: "make:api-resource membaca field model itu.", Fix: "buat modelnya dulu dengan arves make:model NAMA, atau cek ejaannya."},
+	},
 	"ARV-PKG-001": {
 		EN: Text{
 			Message: "%s is not an official package",

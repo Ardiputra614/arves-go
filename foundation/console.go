@@ -4,11 +4,11 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/Ardiputra614/arves-go/api"
 	"github.com/Ardiputra614/arves-go/database"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -122,18 +122,43 @@ func (a *App) Start() error {
 		fmt.Println("seeded")
 		return nil
 	case "route:list":
-		names := a.Router.Names()
-		keys := make([]string, 0, len(names))
-		for k := range names {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
 		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(w, "NAME\tPATH")
-		for _, k := range keys {
-			fmt.Fprintf(w, "%s\t%s\n", k, names[k])
+		fmt.Fprintln(w, "METHOD\tPATH\tNAME")
+		for _, rt := range a.Router.Routes() {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", rt.Method, rt.Pattern, rt.Name)
 		}
 		return w.Flush()
+	case "api:docs":
+		prefix, out := "/api", filepath.Join("docs", "openapi.json")
+		for _, s := range args[1:] {
+			if v, ok := strings.CutPrefix(s, "--prefix="); ok {
+				prefix = v
+			}
+			if v, ok := strings.CutPrefix(s, "--out="); ok {
+				out = v
+			}
+		}
+		b, err := api.OpenAPI(a.Router, api.Info{Title: a.Config.Name + " API", Prefix: prefix, Bearer: true})
+		if err != nil {
+			return err
+		}
+		// The file stays inside the project folder, whatever --out says.
+		if !filepath.IsLocal(out) {
+			return fmt.Errorf("api:docs: --out must be a path inside the project, got %q", out)
+		}
+		root, err := os.OpenRoot(".")
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		if err := root.MkdirAll(filepath.Dir(out), 0o750); err != nil {
+			return err
+		}
+		if err := root.WriteFile(out, append(b, '\n'), 0o644); err != nil {
+			return err
+		}
+		fmt.Println("OpenAPI written:", out)
+		return nil
 	case "queue:work":
 		dq, ok := a.Queue.(*queue.Database)
 		if !ok {

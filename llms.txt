@@ -1,0 +1,35 @@
+# ARVES GO
+
+> Framework web Go bergaya Laravel: HTML dari server dengan htmx, CLI `arves` untuk membuat kode, database, auth, API JSON dan panel admin. Lisensi MIT. Pesan error 3 baris dengan kode ARV-xxx.
+
+Semua isi dokumentasi dalam satu file: https://raw.githubusercontent.com/Ardiputra614/arves-go/main/llms-full.txt
+
+## README
+
+- [Coba dalam 1 menit](https://github.com/Ardiputra614/arves-go#coba-dalam-1-menit): Buka http://localhost:8080.
+- [Contoh kode](https://github.com/Ardiputra614/arves-go#contoh-kode)
+- [Yang sudah ada di tahap 1](https://github.com/Ardiputra614/arves-go#yang-sudah-ada-di-tahap-1)
+- [API JSON](https://github.com/Ardiputra614/arves-go#api-json): Bentuk JSON: arves make:api-resource Product membuat app/resources/product.go dari field model, tanpa field json:"-" seperti password.
+- [Format error 3 baris](https://github.com/Ardiputra614/arves-go#format-error-3-baris): Setiap error ARVES GO maksimal 3 baris, tiap baris maksimal 100 karakter:
+- [Struktur views](https://github.com/Ardiputra614/arves-go#struktur-views): Halaman memakai layouts/app.html jika ada.
+- [Mode API](https://github.com/Ardiputra614/arves-go#mode-api): Isi APP_API=true untuk aplikasi backend API saja.
+- [Database (tahap 2)](https://github.com/Ardiputra614/arves-go#database-tahap-2): Mendukung PostgreSQL, MySQL, MariaDB, SQLite dan SQL Server (opsional).
+- [CLI arves (tahap 3)](https://github.com/Ardiputra614/arves-go#cli-arves-tahap-3): arves new toko --api membuat proyek backend API saja: tanpa views, APP_API=true, rute di /api/v1, dan CORS dari CORS_ORIGINS.
+- [Form dan keamanan (tahap 4)](https://github.com/Ardiputra614/arves-go#form-dan-keamanan-tahap-4): Aturan: required, omitempty, min, max, len, email, url, in=a|b, numeric, alpha, alphanum, uuid, date, confirmed.
+- [Auth dan layanan (tahap 5)](https://github.com/Ardiputra614/arves-go#auth-dan-layanan-tahap-5): arves make:auth membuat tabel users dan api_tokens, model User, AuthController (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta ve...
+- [Alat, tes dan deploy (tahap 6)](https://github.com/Ardiputra614/arves-go#alat-tes-dan-deploy-tahap-6): Proyek baru juga mendapat CLAUDE.md, docs/ai/, Dockerfile, .dockerignore dan workflow GitHub Actions.
+- [Paket dan ARVES Panel (tahap 7)](https://github.com/Ardiputra614/arves-go#paket-dan-arves-panel-tahap-7): Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, tiga warna aksen, ikon garis, ...
+- [Contoh nyata (tahap 8)](https://github.com/Ardiputra614/arves-go#contoh-nyata-tahap-8): [examples/katalog](examples/katalog) adalah app katalog produk lengkap yang memakai hampir semua fitur: halaman publik dengan pencarian, filter kategori, hal...
+- [Tailwind CSS tanpa Node (tahap 13)](https://github.com/Ardiputra614/arves-go#tailwind-css-tanpa-node-tahap-13): Proyek web baru memakai Tailwind CSS v4 secara bawaan, tanpa Node dan npm.
+- [Realtime, notifikasi chat dan S3 (tahap 14)](https://github.com/Ardiputra614/arves-go#realtime-notifikasi-chat-dan-s3-tahap-14): Channel privat dan presence.
+- [Pengaturan .env](https://github.com/Ardiputra614/arves-go#pengaturan-env): Lihat [.env.example](.env.example).
+- [Tahapan](https://github.com/Ardiputra614/arves-go#tahapan): Inti web (selesai): config, router, context, view, middleware, error 3 baris.
+- [Lisensi](https://github.com/Ardiputra614/arves-go#lisensi): MIT.
+
+## Untuk agen AI
+
+- [AGENTS.md](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/AGENTS.md): aturan, peta paket dan progres untuk agen AI yang mengubah framework ini.
+
+## Panduan
+
+- [Deploy ARVES GO](https://raw.githubusercontent.com/Ardiputra614/arves-go/main/docs/deploy.md): An ARVES GO app is one binary with its views and assets inside (go:embed),

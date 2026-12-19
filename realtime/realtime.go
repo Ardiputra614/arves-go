@@ -29,14 +29,23 @@ type Event struct {
 }
 
 // Hub fans events out to subscribers. It lives in one process; for several
-// servers, publish through a shared broker (Redis package) into each hub.
+// servers, call UseRedis so every server's hub gets every event.
 type Hub struct {
-	mu   sync.RWMutex
-	subs map[string]map[chan Event]struct{}
+	// Identify names the user on presence channels (presence-*). Return an
+	// empty id to refuse. info is shown to the other members, so keep it to
+	// public details like a name.
+	Identify func(c *web.Context) (id string, info any)
+
+	mu       sync.RWMutex
+	subs     map[string]map[chan Event]struct{}
+	broker   func(Event)
+	presence map[string]map[string]*member
 }
 
 // NewHub makes an empty hub.
-func NewHub() *Hub { return &Hub{subs: map[string]map[chan Event]struct{}{}} }
+func NewHub() *Hub {
+	return &Hub{subs: map[string]map[chan Event]struct{}{}, presence: map[string]map[string]*member{}}
+}
 
 // Subscribe returns a channel of events and a function to stop.
 func (h *Hub) Subscribe(channel string) (<-chan Event, func()) {
@@ -65,8 +74,20 @@ func (h *Hub) Publish(channel, name string, data any) {
 	}
 	ev := Event{Channel: channel, Name: name, Data: s}
 	h.mu.RLock()
+	broker := h.broker
+	h.mu.RUnlock()
+	if broker != nil {
+		broker(ev)
+		return
+	}
+	h.deliver(ev)
+}
+
+// deliver hands an event to this process' subscribers.
+func (h *Hub) deliver(ev Event) {
+	h.mu.RLock()
 	defer h.mu.RUnlock()
-	for ch := range h.subs[channel] {
+	for ch := range h.subs[ev.Channel] {
 		select {
 		case ch <- ev:
 		default:
@@ -89,8 +110,17 @@ func (h *Hub) Handler(allow func(c *web.Context, channel string) bool) web.Handl
 		if channel == "" || len(channel) > 100 {
 			return web.Abort(http.StatusBadRequest, "channel is required")
 		}
-		if allow != nil && !allow(c, channel) {
+		if !permitted(c, channel, allow) {
 			return web.Abort(http.StatusForbidden, "not allowed")
+		}
+		var leave func()
+		var here []Member
+		if isPresence(channel) {
+			var ok bool
+			if here, leave, ok = h.join(c, channel); !ok {
+				return web.Abort(http.StatusForbidden, "not allowed")
+			}
+			defer leave()
 		}
 		w := c.Response
 		flusher, ok := w.(http.Flusher)
@@ -109,9 +139,13 @@ func (h *Hub) Handler(allow func(c *web.Context, channel string) bool) web.Handl
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprint(w, "retry: 3000\n\n")
+		events, stop := h.Subscribe(channel)
+		if leave != nil {
+			b, _ := json.Marshal(here)
+			fmt.Fprintf(w, "event: presence:here\ndata: %s\n\n", b)
+		}
 		flusher.Flush()
 
-		events, stop := h.Subscribe(channel)
 		defer stop()
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()

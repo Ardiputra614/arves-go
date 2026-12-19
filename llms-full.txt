@@ -1,0 +1,682 @@
+# ARVES GO: dokumentasi lengkap
+
+Dibuat oleh internal/docsgen dari README.md, AGENTS.md dan docs/. Jangan diubah langsung.
+
+<!-- README.md -->
+
+# ARVES GO
+
+Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
+
+> Status: **tahap 14 (realtime, notifikasi, S3)**. Fitur di README sudah jalan. Situs dokumentasi terpisah belum ada; dokumentasi ada di README, AGENTS.md, docs/ dan llms.txt. Lihat [Tahapan](#tahapan).
+
+## Coba dalam 1 menit
+
+```bash
+git clone https://github.com/Ardiputra614/arves-go
+cd arves-go/examples/halo
+go run .
+```
+
+Buka http://localhost:8080. Butuh Go 1.26 atau lebih baru.
+
+## Contoh kode
+
+```go
+cfg, err := config.Load() // baca .env
+if err != nil {
+    errs.Exit(err)
+}
+app, err := foundation.New(cfg, foundation.Options{Views: views, Public: public})
+if err != nil {
+    errs.Exit(err)
+}
+
+app.Router.Get("/", func(c *web.Context) error {
+    return c.View("home", web.Map{"Title": "Halo"})
+}).Name("home")
+
+app.Router.Get("/products/{id}", func(c *web.Context) error {
+    return c.JSON(200, web.Map{"id": c.Param("id")})
+}).Name("products.show")
+
+errs.Exit(app.Run())
+```
+
+## Yang sudah ada di tahap 1
+
+| Bagian | Isi |
+|---|---|
+| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT, APP_KEY wajib di production). |
+| `router` | Route per method, route bernama, `URL(name, params...)`, group, static file, 404 dan 405 rapi. Nama rute ganda ketahuan saat start, lengkap dengan file dan baris. |
+| `web` | `Context`: `Param`, `Query`, `Form`, `View`, `JSON`, `Text`, `Redirect` (hanya ke path lokal, aman dari open redirect), dukungan htmx (`IsHTMX`, `HX-Redirect`). |
+| `view` | Layout, komponen, halaman dari `resources/views`. Data otomatis di-escape. Helper `asset`, `route`, `rupiah`, `date`, `datetime`, `dict`, `upper`, `lower`; tambah sendiri lewat `foundation.Options{Funcs: template.FuncMap{...}}`. Reload otomatis saat local. |
+| `middleware` | Request ID, log per request, header keamanan (CSP, nosniff, HSTS di production), batas ukuran body, CORS. |
+| `foundation` | Merakit semuanya, `/healthz`, timeout server, berhenti dengan rapi saat Ctrl+C. |
+| `errs` | Format error 3 baris dengan kode, file dan baris. |
+
+## API JSON
+
+```go
+r.Group("/api/v2", func(g *router.Router) {
+    g.Use(auth.Bearer(app.DB), auth.Required(""))
+    g.Get("/products", h.list).Name("api.products").Returns(200, api.Page[resources.Product]{})
+    g.Post("/products", h.store).Name("api.products.store").Describe("Create a product").
+        Accepts(requests.StoreProduct{}).Returns(201, resources.Product{})
+})
+r.Group("/api/v1", func(g *router.Router) {
+    g.Use(api.Deprecated(since, sunset, "/api/v2")) // header Deprecation, Sunset, Link
+})
+```
+
+- **Bentuk JSON:** `arves make:api-resource Product` membuat `app/resources/product.go` dari field model, tanpa field `json:"-"` seperti password. Pakai `api.Map(rows, resources.ProductFrom)` atau `api.NewPage(rows, next, resources.ProductFrom)` untuk daftar dengan cursor.
+- **Dokumen OpenAPI:** `arves api:docs` menulis `docs/openapi.json` (OpenAPI 3.1) dari semua rute di bawah `/api`: method, path, parameter, body dan jawaban dari `.Accepts`/`.Returns`, aturan `validate` (required, min, max, email, in), format error problem+json dan keamanan Bearer. Bisa juga disajikan langsung: `r.Get("/api/openapi.json", func(c *web.Context) error { api.Handler(app.Router, api.Info{Title: "Toko API"})(c.Response, c.Request); return nil })`.
+- Field `database.Model` keluar sebagai `id`, `created_at`, `updated_at` (dan `deleted_at` untuk soft delete).
+
+## Format error 3 baris
+
+Setiap error ARVES GO maksimal 3 baris, tiap baris maksimal 100 karakter:
+
+```
+ARV-ROUTE-001  routes/web.go:9  route name "home" is used twice
+Cause: it was already given to routes/web.go:3.
+Fix: rename one of them; route names must be unique.
+```
+
+Bahasa Inggris bawaan. Pakai `APP_LANG=id` untuk bahasa Indonesia (`Penyebab:` dan `Perbaiki:`). Di halaman error browser, detail ini hanya tampil saat `APP_DEBUG=true`. Di production pengunjung hanya melihat pesan umum, dan detail masuk log.
+
+## Struktur views
+
+```
+resources/views/
+  layouts/app.html       bingkai halaman, memanggil {{template "content" .}}
+  components/card.html   dipakai dengan {{template "components/card" dict "Title" "Halo"}}
+  home.html              c.View("home", data)
+  products/show.html     c.View("products/show", data)
+```
+
+Halaman memakai `layouts/app.html` jika ada. Untuk layout lain, tulis `{{/* layout: admin */}}` di baris pertama halaman, atau `{{/* layout: none */}}` tanpa layout. Field data yang tidak ada langsung jadi error (bukan teks kosong), supaya salah ketik cepat ketahuan.
+
+## Mode API
+
+Isi `APP_API=true` untuk aplikasi backend API saja. Semua error otomatis berupa JSON `application/problem+json` (lengkap dengan `code` dan `request_id`), dan views tidak dipakai. CORS diatur lewat `foundation.Options{CORS: &middleware.CORSOptions{Origins: []string{"https://app.contoh.com"}}}`. Nanti `arves new nama --api` menyiapkan semua ini otomatis.
+
+## Database (tahap 2)
+
+Mendukung PostgreSQL, MySQL, MariaDB, SQLite dan SQL Server (opsional). Driver dipilih sendiri supaya inti tetap kecil:
+
+```go
+import _ "modernc.org/sqlite"             // DB_CONNECTION=sqlite
+import _ "github.com/jackc/pgx/v5/stdlib"  // DB_CONNECTION=postgres
+import _ "github.com/go-sql-driver/mysql"  // DB_CONNECTION=mysql atau mariadb
+```
+
+Isi `DB_CONNECTION` dan `DB_DSN` di `.env`, lalu `foundation.New` membuka koneksi `app.DB`. Koneksi lain bisa ditambah dengan `database.Add("laporan", db)`, dan `DB_READ_DSN` memisahkan server baca.
+
+### Model dan relasi
+
+```go
+type Product struct {
+    database.Model                       // id, created_at, updated_at
+    database.SoftDeletes                 // deleted_at
+    Name       string    `db:"name"`
+    Price      int64     `db:"price"`
+    CategoryID int64     `db:"category_id"`
+    Category   *Category `rel:"belongs_to"`
+    Tags       []Tag     `rel:"many_to_many,pivot=product_tags"`
+    Reviews    []Review  `rel:"has_many,cascade_soft"`
+}
+```
+
+Nama tabel otomatis jamak dalam snake_case (`Product` jadi `products`), atau tulis method `TableName()`.
+
+### Query
+
+```go
+q := database.For[Product](app.DB)
+
+products, err := q.Where("price", ">", 10000).With("Category", "Tags").OrderBy("-price").Get(ctx)
+p, err := q.Find(ctx, 12)                  // database.IsNotFound(err) jika tidak ada (404)
+page, err := q.Paginate(ctx, 2, 20)         // Items, Total, LastPage
+items, next, err := q.CursorPaginate(ctx, 0, 50) // cepat untuk tabel besar
+err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
+```
+
+- Semua nilai dikirim sebagai parameter, dan nama kolom dicek, jadi aman dari SQL injection.
+- `With(...)` memuat relasi dengan satu query per relasi, bukan satu per baris. Saat `APP_DEBUG=true`, query yang sama yang berjalan 5 kali atau lebih dalam satu request dicatat sebagai peringatan `ARV-DB-N1`.
+- Waktu disimpan dalam UTC dan ditampilkan sesuai `APP_TIMEZONE` lewat helper `date` dan `datetime`.
+
+### CRUD banyak data sekaligus
+
+```go
+n, err := q.CreateMany(ctx, rows)  // dipecah per batch sesuai batas parameter tiap database, dalam satu transaksi
+n, err = q.Where("category_id", 2).Update(ctx, map[string]any{"price": 0}) // update massal
+n, err = q.Where("stock", 0).Delete(ctx)                                    // hapus massal (soft jika model SoftDeletes)
+n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY / MERGE (SQL Server)
+report, err := database.Bulk(ctx, app.DB, rows, validate, database.BulkOptions{}) // untuk POST /api/v1/products/bulk
+```
+
+Untuk model dengan soft delete, `Upsert` di PostgreSQL dan SQLite memakai target `ON CONFLICT (...) WHERE deleted_at IS NULL`, jadi cocok dengan index `UniqueActive` maupun `Unique` biasa. Di SQL Server, `Upsert` memakai `MERGE ... WITH (HOLDLOCK)` dengan syarat yang sama.
+
+### Tahu saat data berubah
+
+`app.DB.OnChange(func(ctx context.Context, c database.Change) { ... })` dipanggil setelah setiap `Create`, `CreateMany`, `Upsert`, `Save`, `Update`, `Delete`, `Restore` dan `ForceDelete`. Di dalam transaksi, ia baru dipanggil setelah commit, dan tidak dipanggil saat rollback. `Change` berisi tabel, aksi (`created`, `saved`, `updated`, `deleted`, `restored`), jumlah baris, dan ID untuk `Create`/`Save`.
+
+`database.Bulk` memvalidasi tiap baris, menyimpan yang valid dalam satu transaksi, dan mengembalikan laporan JSON `{received, saved, failed: [{index, error}]}`. Pakai `AllOrNothing: true` supaya tidak ada yang disimpan jika satu baris gagal.
+
+### Soft delete
+
+`Delete` mengisi `deleted_at`. Data terhapus otomatis disembunyikan dari semua query dan relasi. `WithTrashed()` menampilkan semua, `OnlyTrashed()` hanya yang terhapus, `Restore()` mengembalikan, `ForceDelete()` menghapus permanen. Relasi bertanda `cascade_soft` ikut terhapus dan ikut kembali.
+
+### Transaksi
+
+```go
+err := app.DB.Transaction(ctx, func(tx *database.DB) error {
+    return database.For[Order](tx).Create(ctx, &order)
+}) // commit jika nil, rollback jika error atau panic
+```
+
+### Migrasi
+
+```go
+migrate.Register("2026_12_19_000001_create_products",
+    func(s *migrate.Schema) error {
+        return s.Create("products", func(t *migrate.Table) {
+            t.ID()
+            t.String("sku", 40).Unique()
+            t.String("name", 120)
+            t.BigInteger("price").Default(0)
+            t.ForeignID("category_id").Constrained().OnDelete("cascade")
+            t.Timestamps()
+            t.SoftDeletes()
+        })
+    },
+    func(s *migrate.Schema) error { return s.Drop("products") })
+
+applied, err := migrate.Up(ctx, app.DB)   // jalankan yang belum
+undone, err := migrate.Down(ctx, app.DB, 1) // batalkan batch terakhir
+```
+
+Tipe kolom dipetakan per database (misalnya `DateTime` menjadi `TIMESTAMPTZ` di PostgreSQL dan `DATETIME(6)` di MySQL). `ForeignID(...).Constrained()` membuat foreign key sungguhan. `UniqueActive("email")` membuat index unik yang mengabaikan baris terhapus.
+
+### Seeder dan factory
+
+```go
+seed.Register("kategori", func(ctx context.Context, db *database.DB) error {
+    _, err := database.For[Category](db).CreateMany(ctx, []Category{{Name: "Minuman"}})
+    return err
+})
+products, err := seed.Factory(func(i int) Product {
+    return Product{Name: fmt.Sprintf("Produk %d", i), Price: 10000}
+}).Count(50).Create(ctx, app.DB)
+```
+
+Perintahnya ada di CLI: `arves migrate`, `arves db:seed`, `arves make:model Product -m`.
+
+## CLI `arves` (tahap 3)
+
+```bash
+go install github.com/Ardiputra614/arves-go/cmd/arves@main
+arves new toko --db sqlite      # atau postgres, mysql, mariadb, sqlserver
+cd toko
+arves serve                     # http://localhost:8080, restart otomatis saat file berubah
+```
+
+`arves new toko --api` membuat proyek backend API saja: tanpa views, `APP_API=true`, rute di `/api/v1`, dan CORS dari `CORS_ORIGINS`.
+
+| Perintah | Fungsi |
+|---|---|
+| `arves new <nama> [--api] [--db ...] [--lang id]` | proyek baru lengkap dengan `.env`, `APP_KEY`, AGENTS.md |
+| `arves serve` | build, jalankan, dan restart saat `.go`, `.html`, `.css`, `.js` atau `.env` berubah |
+| `arves make:controller Product` | `app/controllers/product.go` |
+| `arves make:model Product -m` | `app/models/product.go` dan migrasi `create_products` |
+| `arves make:migration add_stock_to_products` | file migrasi baru dengan tanggal |
+| `arves make:seeder Product` / `make:middleware Auth` | seeder dan middleware |
+| `arves migrate`, `migrate:rollback [n]`, `migrate:status` | menjalankan migrasi milik app |
+| `arves db:seed [nama...]` | menjalankan seeder |
+| `arves route:list` | semua rute: method, path dan nama |
+| `arves key:generate` | APP_KEY baru di `.env` |
+| `arves make:request`, `make:job`, `make:mail`, `make:notification` | input form dengan aturan, job latar belakang, email, notifikasi |
+| `arves make:event`, `make:channel` | event realtime dan aturan siapa yang boleh mendengar channel |
+| `arves make:view produk/index`, `make:component`, `make:widget` | halaman, komponen, kartu angka di dasbor ARVES Panel |
+| `arves migrate:fresh [--seed]` | hapus semua tabel lalu migrasi ulang; ditolak di production kecuali `--force` |
+| `arves model:prune` | hapus permanen data soft delete yang lebih tua dari `database.Prunable[T](hari)` |
+| `arves queue:failed`, `queue:retry <id...\|all>` | lihat dan ulangi job yang gagal |
+| `arves schedule:list`, `schedule:run` | daftar jadwal dengan waktu berikutnya; jalankan yang jatuh tempo (untuk cron sistem) |
+| `arves backup:verify <file>`, `backup:clean [--keep=14]` | cek backup utuh dan jenisnya benar; hapus backup lama |
+| `arves log:tail [-n 50] [--no-follow]` | log terbaru dengan warna (`LOG_CHANNEL=daily` menulis `storage/logs/arves-TANGGAL.log`, disimpan `LOG_DAYS` hari) |
+| `arves explain ARV-DB-004 [--id]` | arti kode error dan cara memperbaikinya; tanpa kode menampilkan semua kode |
+| `arves key:rotate` | APP_KEY baru, yang lama dipindah ke `APP_PREVIOUS_KEYS` supaya data lama tetap terbaca |
+| `arves test [paket]` | `go test` dengan database SQLite sementara, tidak menyentuh database di `.env` |
+| `arves doctor --fix`, `arves file:restore AGENTS.md [--force]` | buat ulang file bawaan yang terhapus; `--force` menyimpan yang lama sebagai `.bak` |
+| `arves agents:update` | perbarui bagian bawaan AGENTS.md dan daftar `docs/`, catatanmu di bawahnya tidak diubah |
+| `arves upgrade [--to=vX]` | naik ke ARVES GO terbaru, ubah kode lama yang dikenalnya (misalnya `routes.Web(app)`), lalu cek build |
+
+Perintah lain yang tidak dikenal CLI diteruskan ke app, termasuk perintah buatanmu lewat `app.Command`.
+
+Perintah database dan rute dijalankan lewat app itu sendiri (`go run . migrate`), jadi migrasi dan seeder yang dipakai selalu milik proyek. Di kode app, `errs.Exit(app.Start())` menjalankan server atau perintah tersebut. `make:*` tidak pernah menimpa file yang sudah ada.
+
+Proyek baru mengambil framework dari branch `main` (atau versi di `ARVES_VERSION`). Untuk mengembangkan framework secara lokal: `arves new toko --framework ../arves-go`.
+
+## Form dan keamanan (tahap 4)
+
+### Validasi
+
+```go
+type ProductForm struct {
+    Name  string `form:"name"  validate:"required,max=120"`
+    Price int64  `form:"price" validate:"min=0"`
+    Email string `form:"email" validate:"omitempty,email"`
+}
+
+func (ProductController) Store(c *web.Context) error {
+    var f ProductForm
+    if err := c.Validate(&f); err != nil {
+        return err // browser: kembali ke form dengan error dan isian lama; JSON: 422 dengan daftar error
+    }
+    c.Session().Flash("status", "Produk disimpan")
+    return c.RedirectRoute("products.index")
+}
+```
+
+Aturan: `required`, `omitempty`, `min`, `max`, `len`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
+
+Di view:
+
+```html
+<form method="post" action="{{route "products.store"}}">
+  {{csrf_field .}}
+  <input name="name" value="{{old . "name"}}">
+  <small>{{error . "name"}}</small>
+</form>
+{{with flash . "status"}}<p>{{.}}</p>{{end}}
+```
+
+### Sesi, CSRF dan flash
+
+Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, SameSite=Lax, Secure di production). `c.Session().Put/Get/Forget/Flash`, dan `Regenerate()` saat login atau logout. POST, PUT, PATCH dan DELETE wajib membawa token CSRF lewat `{{csrf_field .}}` atau header `X-CSRF-Token` (untuk htmx, ambil dari `<meta name="csrf-token">`). Tanpa token, jawabannya 419. Klien API yang memakai header `Authorization: Bearer ...` tanpa cookie sesi tidak butuh token CSRF, karena browser tidak pernah menambah header itu sendiri. Browser yang punya cookie sesi tetap wajib membawa token walau ada header Bearer.
+
+### Lainnya
+
+- **Rate limit:** `r.Use(middleware.RateLimit(5, time.Minute, nil))`, jawab 429 dengan `Retry-After`.
+- **Upload aman:** `name, err := c.SaveUpload("photo", "storage/uploads", web.UploadRules{Types: []string{"image/png", "image/jpeg"}})` mengecek isi file asli, ukuran, dan memberi nama acak.
+- **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
+- **Link bertanda tangan:** `app.Keys.SignURL("/invoices/7/download", 24*time.Hour)` dan middleware `app.Signed`.
+- **Rotasi kunci:** pindahkan kunci lama ke `APP_PREVIOUS_KEYS`; data dan link lama tetap terbaca.
+- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF).
+- **Tes serangan:** folder `security/` mencoba XSS, CSRF, SQL injection, open redirect, cookie palsu, mass assignment, path traversal, upload palsu, SSRF, link palsu dan brute force.
+
+## Auth dan layanan (tahap 5)
+
+### Auth
+
+`arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
+
+Juga ada lupa password (link 1 jam yang mati setelah dipakai karena terikat ke password lama, jawaban sama untuk email terdaftar atau tidak), kotak "ingat saya" (sesi 30 hari, `auth.Remember`), dan halaman konfirmasi password untuk langkah penting (`auth.PasswordConfirmed`).
+
+Setelah daftar, pengguna menerima email berisi link bertanda tangan yang berlaku 1 jam (`auth.VerifyURL`). Link berhenti berlaku jika email diganti. Halaman yang butuh email terverifikasi dijaga dengan `auth.Verified("/email/verify", a.IsVerified)`. Saat bukan production dan `MAIL_DRIVER=log`, isi email (termasuk link) tampil di log supaya bisa dicoba.
+
+```go
+auth.Login(c, user.ID)              // juga memperbarui sesi (anti session fixation)
+auth.Logout(c)
+auth.ID(c)                          // 0 jika tamu
+r.Use(auth.Required("/login"))      // tamu dialihkan ke /login, klien API dapat 401
+r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
+```
+
+- **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama.
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API.
+- **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
+- **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR, `auth.VerifyTOTP`. Simpan secret di kolom `secure.Encrypted`.
+
+### Keamanan akun lainnya
+
+- **Perangkat yang sedang login:** `auth.RegisterMigrations()` dan `g.Use(auth.Track(app.DB))`, lalu `auth.Devices(c, db)`, `auth.LogoutOthers(c, db)` (misalnya setelah ganti password), `auth.LogoutDevice` dan `auth.LogoutEverywhere`. Sesi yang barisnya dihapus langsung keluar di request berikutnya.
+- **Kode cadangan 2FA:** `plain, hashes := auth.RecoveryCodes(8)`; tampilkan `plain` sekali, simpan `hashes`. `auth.UseRecoveryCode(hashes, kode)` mengembalikan sisa hash; satu kode hanya berlaku sekali.
+- **Login Google dan GitHub:** paket `oauth` (alur authorization code dengan PKCE dan state sekali pakai):
+
+```go
+google := oauth.Google(os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET"), app.Config.URL+"/auth/google/callback")
+r.Get("/auth/google", google.Redirect)
+r.Get("/auth/google/callback", func(c *web.Context) error {
+    u, err := google.Callback(c) // u.Provider, u.ID, u.Email, u.EmailVerified, u.Name, u.Avatar
+    ...
+})
+```
+
+Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri.
+
+### Layanan bawaan di `app`
+
+| Layanan | Pakai |
+|---|---|
+| `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)` |
+| `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
+| `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs` |
+| `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai |
+| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
+
+### Lainnya
+
+- **SEO:** `web.Map{"SEO": seo.Meta{Title, Description, Canonical, Image}}` dan `{{seo_tags .}}` di layout; `seo.Sitemap(...)` dan `seo.Robots(...)` (robots menolak semua crawler di luar production).
+- **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak.
+- **Notifikasi:** `notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Database(app.DB))`, daftar belum dibaca dengan `notify.Unread`.
+- **Backup:** `arves backup:run`, `backup:list`, `backup:restore <file>`. SQLite memakai `VACUUM INTO`; PostgreSQL dan MySQL memakai `pg_dump` dan `mysqldump` (password lewat environment, tidak terlihat di daftar proses). Simpan 14 file terbaru. Jadwalkan dengan `app.Schedule`.
+- **Mode maintenance:** `arves down rahasia` lalu `arves up`. Pengunjung dapat 503, kecuali yang membuka `/?secret=rahasia`. `/healthz` tetap jalan.
+- **Terjemahan:** file `lang/en.json` dan `lang/id.json` lewat `foundation.Options{Lang: ...}`, lalu `{{t "welcome" .Name}}`.
+- **Log:** teks saat coding, JSON di production. Error 5xx mencatat penyebab aslinya.
+- **Perintah sendiri:** `app.Command("laporan:kirim", fn)` lalu `go run . laporan:kirim`.
+
+
+## Alat, tes dan deploy (tahap 6)
+
+| Perintah | Fungsi |
+|---|---|
+| `arves check` | sebelum production: `.env` (APP_DEBUG, APP_KEY, `.env` ikut git), `go vet`, `gofmt`, `govulncheck`, `gosec` jika terpasang, dan pola kode berisiko (SQL digabung dari teks, `template.HTML`, open redirect, TLS dimatikan, rahasia di kode). Keluar dengan error jika ada baris ERROR. Tambah `// arves:ignore` di baris yang memang aman. |
+| `arves check --install-hook` | menjalankan `arves check` sebelum setiap `git push` |
+| `arves doctor` | cek versi Go, `.env`, APP_KEY, govulncheck dan npm |
+| `arves build` | binary production kecil di `bin/app` (dan `npm run build` jika ada frontend) |
+| `arves context` | menulis `docs/ai/context.md`: rute, model dan kolomnya, migrasi dan view, supaya agen AI hemat token |
+| `arves make:doc prd` / `design` | template opsional `docs/PRD.md` dan `docs/DESIGN.md` |
+| `arves install react` / `vue` | frontend opsional dengan Vite dalam mode island; pakai `{{vite "frontend/main.js"}}` di layout dan `<div data-island="Counter">` di view |
+
+Proyek baru juga mendapat `CLAUDE.md`, `docs/ai/`, `Dockerfile`, `.dockerignore` dan workflow GitHub Actions.
+
+### Menguji app
+
+```go
+func TestProduk(t *testing.T) {
+    c := arvestest.New(t, app.Handler())
+    c.Get("/produk/baru").AssertOK().AssertSee("Tambah produk")
+    c.Post("/produk", arvestest.Form{"name": "Kopi"}).AssertRedirect("/produk") // token CSRF otomatis
+    c.Get("/produk").AssertSee("Kopi")
+}
+```
+
+`arvestest.RefreshDatabase(t, db)` menjalankan semua migrasi sebelum tes dan membatalkannya sesudahnya.
+
+### CI framework
+
+Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL, MariaDB dan SQL Server 2022, pengecekan ARVES Panel di Chrome sungguhan (desktop dan HP, terang dan gelap, dengan screenshot sebagai artifact), `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
+
+```bash
+ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable' go test ./database
+```
+
+### Deploy
+
+Lihat [docs/deploy.md](docs/deploy.md): build, pengaturan server, ARVEDEPLOY, Docker, dan reverse proxy.
+
+## Paket dan ARVES Panel (tahap 7)
+
+### ARVES Panel
+
+Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, tiga warna aksen, ikon garis, tabel lega dengan aksi di menu, command palette (Ctrl+K), notifikasi toast, dan tampilan penuh di HP. CSS dan JS-nya ikut di dalam binary, jadi tidak ada request ke luar (cocok dengan CSP bawaan).
+
+```bash
+arves make:auth            # panel butuh login
+arves install panel        # membuat app/panel/panel.go dan PANEL_ADMIN_IDS=1 di .env
+arves make:resource Product
+arves migrate
+```
+
+`make:resource` membaca field model dan menebak kolom serta form (teks, email, angka, rupiah, tanggal, toggle). Hasilnya bisa diubah:
+
+```go
+panel.Add(p, panel.Resource[models.Product]{
+    Label: "Produk", Icon: "package",
+    Table:   []*panel.Column{panel.Text("name").Label("Nama").Searchable().Sortable(), panel.Money("price").Sortable(), panel.Badge("status")},
+    Filters: []*panel.Filter{panel.SelectFilter("status", "aktif", "draf")},
+    Form:    []*panel.Field{panel.TextInput("name").Required().Max(120), panel.MoneyInput("price").Required().Min(0), panel.Select("status", "aktif", "draf")},
+})
+p.AddStat(panel.Stat{Label: "Produk", Icon: "package", Value: countProducts})
+p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
+```
+
+- **Pilihan dari tabel:** `panel.Select("category_id").OptionsFrom(loadCategories)` memuat pilihan setiap form dibuka, jadi kategori baru langsung muncul.
+- **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
+- **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.
+- **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource seperti `products.delete` dipakai jika didefinisikan.
+- **Log aktivitas:** tambah, ubah, hapus dan pulihkan tercatat di `panel_activities` dan tampil di dasbor.
+
+### Paket
+
+| Perintah | Fungsi |
+|---|---|
+| `arves install panel` | paket resmi ARVES Panel |
+| `arves install github.com/kamu/paket [--yes]` | paket pihak ketiga; sumber yang belum dikenal harus dikonfirmasi dengan `--yes` setelah membaca kodenya |
+| `arves remove <paket>` | melepas paket dari app |
+| `arves make:package github.com/kamu/arves-hello` | kerangka paket baru (`go.mod`, `register.go`, `arves-package.json`) |
+
+Paket dipasang lewat `app/providers/providers.go`: setiap paket punya fungsi `Register(app)` yang bisa menambah rute, middleware, perintah atau jadwal. `arves-package.json` berisi nama, deskripsi, variabel `.env` yang dibutuhkan, dan catatan setelah dipasang.
+
+## Contoh nyata (tahap 8)
+
+[examples/katalog](examples/katalog) adalah app katalog produk lengkap yang memakai hampir semua fitur: halaman publik dengan pencarian, filter kategori, halaman produk, sitemap dan robots untuk SEO, login admin dengan rate limit, ARVES Panel (dasbor, statistik, grafik, produk dengan soft delete, kategori), API JSON dengan cursor dan simpan massal lewat token, update realtime otomatis (SSE dan WebSocket), cache, backup harian dan tugas terjadwal.
+
+```bash
+cd examples/katalog
+go run . migrate && go run . db:seed
+go run .   # http://localhost:8080, admin di /admin
+```
+
+## Tailwind CSS tanpa Node (tahap 13)
+
+Proyek web baru memakai Tailwind CSS v4 secara bawaan, tanpa Node dan npm. `arves` mengunduh binary resmi Tailwind sekali ke `~/.arves/bin`, lalu mencocokkan checksum SHA-256 yang dikunci di CLI. Kalau checksum tidak cocok, file ditolak.
+
+- `arves serve` menjalankan Tailwind dalam mode watch, jadi `public/app.css` ikut berubah saat kamu menyimpan view.
+- `arves build` membuat CSS yang sudah dikecilkan sebelum build Go.
+- Sumbernya `resources/css/app.css`. Kelas bawaan (`.bar`, `.wrap`, `.card`, `.btn`) tetap ada di sana, jadi view lama tidak rusak.
+- `arves new toko --no-tailwind` memakai CSS biasa saja.
+- `arves install tailwind` menambahkan Tailwind ke proyek lama.
+- `ARVES_TAILWIND=/jalur/ke/tailwindcss` memakai binary milikmu sendiri, misalnya di server tanpa internet.
+
+## Realtime, notifikasi chat dan S3 (tahap 14)
+
+**Channel privat dan presence.** Channel `private-*` dan `presence-*` selalu ditolak kalau tidak ada fungsi izin, jadi tidak bisa terbuka tanpa sengaja.
+
+```go
+allow := realtime.Channels{
+    "orders":             realtime.Public,
+    "private-user.{id}":  func(c *web.Context, p map[string]string) bool { return p["id"] == userID(c) },
+    "presence-room.{id}": func(c *web.Context, p map[string]string) bool { return auth.LoggedIn(c) },
+}.Allow
+app.Hub.Identify = func(c *web.Context) (string, any) { return userID(c), map[string]string{"name": userName(c)} }
+r.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
+```
+
+Channel yang tidak ada di daftar ditolak. Di channel presence, yang baru masuk menerima `presence:here` (daftar orang), yang lain menerima `presence:join` dan `presence:leave`. `app.Hub.Members("presence-room.1")` memberi daftarnya.
+
+**Banyak server.** `app.Hub.UseRedis(ctx, redis.New(redis.Options{Addr: "127.0.0.1:6379"}), "toko")` mengirim setiap event lewat Redis, jadi semua server menerimanya. Daftar anggota presence tetap dihitung per server. Paket `redis` tidak memakai library luar; `cache.Redis{Client: r, Prefix: "toko:"}` memakai Redis untuk cache.
+
+**Klien JavaScript.** Proyek web baru mendapat `public/js/arves.js` (tanpa build, tanpa library), dan layout sudah memuatnya.
+
+```js
+Arves.listen("orders", "created", data => console.log(data))
+Arves.presence("presence-room.1", { here: list => {}, join: m => {}, leave: m => {} })
+Arves.send("chat", { text: "halo" })
+```
+
+Tanpa menulis JavaScript: `<tbody data-arves-channel="orders" data-arves-event="row" data-arves-swap="beforeend">` menyisipkan HTML yang dikirim server, dan `<div hx-get="/stats" hx-trigger="arves:created" data-arves-channel="orders">` memuat ulang dengan htmx. Putus koneksi tersambung lagi sendiri.
+
+**Notifikasi Telegram, WhatsApp dan webhook.**
+
+```go
+notify.Send(ctx, notify.Message{Phone: "6281234567890", TelegramChat: chatID, Title: "Pesanan dikirim",
+    Body: "Pesanan #12 diantar.", URL: "https://toko.com/orders/12"},
+    notify.Telegram(config.Env("TELEGRAM_BOT_TOKEN", "")),
+    notify.WhatsApp(config.Env("WHATSAPP_TOKEN", ""), config.Env("WHATSAPP_PHONE_ID", "")),
+    notify.Webhook(config.Env("NOTIFY_WEBHOOK_URL", ""), config.Env("NOTIFY_WEBHOOK_SECRET", "")))
+```
+
+- `notify.WhatsApp` memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu pakai `notify.WhatsAppTemplate` dengan template yang sudah disetujui.
+- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+- Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.
+
+**Storage S3.** `storage.S3` bekerja dengan Amazon S3, Cloudflare R2, MinIO, DigitalOcean Spaces dan layanan lain yang memakai API S3, tanpa SDK.
+
+```go
+disk := storage.S3{Region: "ap-southeast-1", Bucket: "toko-files",
+    Key: config.Env("S3_KEY", ""), Secret: config.Env("S3_SECRET", "")}
+// R2:    Endpoint "https://<akun>.r2.cloudflarestorage.com", Region "auto"
+// MinIO: Endpoint "http://127.0.0.1:9000", PathStyle true
+link, _ := disk.Presign("struk/12.pdf", 10*time.Minute) // link sementara untuk bucket privat
+```
+
+Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 jam.
+
+**Dokumentasi untuk AI.** [llms.txt](llms.txt) berisi daftar isi dokumentasi dan [llms-full.txt](llms-full.txt) berisi semuanya dalam satu file. Keduanya dibuat dari README, AGENTS.md dan docs/ dengan `go run ./internal/docsgen`; tes gagal kalau lupa dijalankan.
+
+## Pengaturan `.env`
+
+Lihat [.env.example](.env.example).
+
+## Tahapan
+
+1. **Inti web** (selesai): config, router, context, view, middleware, error 3 baris.
+2. **Database** (selesai): koneksi, query builder, relasi, migrasi, seeder, soft delete, CRUD massal.
+3. **CLI `arves`** (selesai): `new`, `serve`, generator `make:*`, migrate, db:seed.
+4. **Form dan keamanan** (selesai): validasi, sesi, CSRF, flash, rate limit, upload aman, enkripsi, link bertanda tangan.
+5. **Auth dan layanan** (selesai): auth, token API, izin, 2FA, SEO, cache, email, queue, scheduler, realtime, backup, storage, notifikasi, maintenance, terjemahan.
+6. **Alat, tes dan deploy** (selesai): frontend opsional, `arvestest`, fuzzing, benchmark, CI 4 database, `arves check`, Docker, ARVEDEPLOY.
+7. **Paket dan ARVES Panel** (selesai): `arves install`, `remove`, `make:package`, panel admin modern dengan `make:resource`.
+8. **Contoh nyata** (selesai): app katalog di `examples/katalog`.
+9. **Pelengkap** (selesai): verifikasi email di `make:auth`, WebSocket, update otomatis saat data berubah, upsert SQL Server, cek panel di Chrome.
+10. **CLI lengkap** (selesai): generator job, mail, notifikasi, event, channel, request, view, komponen, widget; migrate:fresh, model:prune, queue:failed/retry, schedule:list/run, backup:verify/clean, log harian dan log:tail, explain, key:rotate, test, doctor --fix, file:restore, agents:update, upgrade.
+11. **Auth lengkap** (selesai): lupa password, ingat saya, konfirmasi password, kode cadangan 2FA, daftar perangkat dan keluar dari perangkat lain, login Google dan GitHub.
+12. **API** (selesai): `make:api-resource`, `api.Map`/`api.NewPage`, versi API dengan header Deprecation dan Sunset, `api:docs` untuk OpenAPI 3.1.
+13. **Tailwind** (selesai): Tailwind CSS v4 bawaan tanpa Node, unduhan dengan checksum terkunci, watch saat `serve`, minify saat `build`, `--no-tailwind`.
+14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi Telegram, WhatsApp dan webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
+
+Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
+
+## Lisensi
+
+MIT. Lihat [LICENSE](LICENSE).
+
+<!-- AGENTS.md -->
+
+# AGENTS.md
+
+Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
+
+## Aturan
+- Bahasa kode sederhana: nama jelas, fungsi pendek, komentar menjelaskan maksud.
+- Setiap error untuk pengguna memakai `errs.New("ARV-...")` dengan entri di `errs/catalog.go` (EN dan ID, maksimal 3 baris).
+- Setiap perubahan ikut memperbarui README dan dokumen terkait.
+- Jalankan `gofmt -l .`, `go vet ./...` dan `go test ./...` sebelum commit.
+- Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi, godotenv dan golang.org/x/crypto (bcrypt). Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
+- Nilai query selalu lewat parameter `?`; nama kolom wajib lolos `validIdent`.
+- Jangan menulis atribusi alat AI di commit, branch, atau PR.
+
+## Peta paket
+- `config` baca dan cek `.env`.
+- `errs` format error 3 baris dan katalog kode.
+- `web` Context, Handler, Kernel (penanganan error dan panic).
+- `router` rute bernama di atas chi.
+- `view` layout, komponen, helper template.
+- `middleware` request id, log, header keamanan, batas body, CORS.
+- `foundation` merakit app dan menjalankan server.
+- `database` koneksi, dialek, query builder `For[T]`, relasi, soft delete, CRUD massal, `Bulk`, detektor N+1.
+- `database/migrate` skema tabel dan runner migrasi.
+- `database/seed` seeder dan factory.
+- `cmd/arves` CLI: `new`, `serve`, `make:*`, `key:generate`; perintah database diteruskan ke app (`go run . migrate`). Template proyek ada di `cmd/arves/stubs` dengan pembatas `[[ ]]`.
+- `foundation/console.go` perintah app: serve, migrate, migrate:rollback, migrate:status, db:seed, route:list.
+- `secure` enkripsi AES-GCM, tanda tangan HMAC, link bertanda tangan, rotasi kunci, kolom `Encrypted`.
+- `validate` aturan tag `validate:"..."`, pesan EN/ID.
+- `web/session.go` sesi cookie terenkripsi dan CSRF; `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
+- `safehttp` klien HTTP anti SSRF.
+- `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
+- `auth` login sesi, token API, izin (gate), 2FA TOTP.
+- `cache` (memori, Redis), `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE, WebSocket, channel privat/presence, Redis), `storage` (lokal, S3), `notify` (email, database, Telegram, WhatsApp, webhook), `backup`, `lang`, `redis` (klien kecil tanpa library).
+- `internal/docsgen` membuat llms.txt dan llms-full.txt. Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
+- Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
+- `tests/` tes gabungan layanan.
+- `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
+- `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
+- `docs/deploy.md` panduan deploy.
+- Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
+- `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
+- `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
+- `examples/halo` contoh terkecil; `examples/katalog` contoh nyata lengkap (web, panel, API bulk, realtime, jadwal) dengan tes di `katalog_test.go`. Ubah framework? Pastikan tes katalog tetap lulus.
+
+## Progres
+- Tahap 1 (inti web): selesai, PR #1.
+- Tahap 2 (database): selesai, PR #2.
+- Tahap 3 (CLI): selesai, PR #3.
+- Tahap 4 (form dan keamanan): selesai, PR #4.
+- Tahap 5 (auth dan layanan): selesai, PR #5.
+- Tahap 6 (alat, tes dan deploy): selesai, PR #6.
+- Tahap 7 (paket dan ARVES Panel): selesai, PR #7.
+- Tahap 8 (contoh nyata): selesai, PR #8.
+- Tahap 9 (pelengkap): selesai, PR #9.
+- Tahap 10 (CLI lengkap): selesai, PR #10.
+- Tahap 11 (auth lengkap, paket `oauth`): selesai, PR #11.
+- Tahap 12 (paket `api`: resource, Deprecated, OpenAPI; router mencatat semua rute): selesai, PR #12. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.
+- Tahap 13 (Tailwind tanpa Node): selesai, PR #13. Kode di `cmd/arves/tailwind.go`. Naik versi Tailwind: ubah `tailwindVersion`, kosongkan `tailwindSums`, jalankan job CI "tailwind css" (ARVES_TAILWIND_NET=1), salin baris `PIN` dari log.
+- Tahap 14 (realtime privat/presence, Redis, arves.js, notifikasi Telegram/WhatsApp/webhook, S3, llms.txt): selesai di branch `tahap-14-realtime`. Tes Redis butuh `REDIS_ADDR` (CI memasang Redis).
+
+<!-- docs/deploy.md -->
+
+# Deploy ARVES GO
+
+An ARVES GO app is one binary with its views and assets inside (go:embed),
+so deploying means: build, copy, run.
+
+## Build
+
+```bash
+arves check          # stop if it reports ERROR lines
+arves build          # bin/app, about 10 MB with one database driver
+```
+
+## Settings on the server
+
+Put these in the server's environment or in a `.env` next to the binary:
+
+```
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=base64:...          # arves key:generate, keep it secret and the same on every server
+APP_URL=https://toko.contoh.com
+APP_PORT=8080
+DB_CONNECTION=postgres
+DB_DSN=postgres://...
+MAIL_DRIVER=smtp
+```
+
+Run migrations once per release: `./bin/app migrate`.
+Background work: run `./bin/app queue:work` and `./bin/app schedule:work`
+as extra processes (systemd services or containers) when you use them.
+
+## ARVEDEPLOY (self-hosted panel)
+
+Set the project up as a Go app:
+
+| Field | Value |
+|---|---|
+| Build command | `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/app .` |
+| Release command | `./bin/app migrate` |
+| Start command | `./bin/app` |
+| Port | the value of `APP_PORT` (8080) |
+| Health check | `/healthz` |
+| Environment | the settings above |
+
+If the app uses the frontend islands, add `npm ci && npm run build` before the
+Go build command.
+
+## Docker
+
+`arves new` writes a `Dockerfile` that builds a small distroless image running
+as a non-root user:
+
+```bash
+docker build -t toko .
+docker run -p 8080:8080 --env-file .env.production toko
+```
+
+## Behind a reverse proxy
+
+Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
+the app in production. For Server-Sent Events, turn response buffering off
+(the app sends `X-Accel-Buffering: no` for Nginx).

@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 13 (Tailwind)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya channel privat realtime, notifikasi WhatsApp/Telegram, storage S3, situs dokumentasi) belum dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 14 (realtime, notifikasi, S3)**. Fitur di README sudah jalan. Situs dokumentasi terpisah belum ada; dokumentasi ada di README, AGENTS.md, docs/ dan llms.txt. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -465,6 +465,62 @@ Proyek web baru memakai Tailwind CSS v4 secara bawaan, tanpa Node dan npm. `arve
 - `arves install tailwind` menambahkan Tailwind ke proyek lama.
 - `ARVES_TAILWIND=/jalur/ke/tailwindcss` memakai binary milikmu sendiri, misalnya di server tanpa internet.
 
+## Realtime, notifikasi chat dan S3 (tahap 14)
+
+**Channel privat dan presence.** Channel `private-*` dan `presence-*` selalu ditolak kalau tidak ada fungsi izin, jadi tidak bisa terbuka tanpa sengaja.
+
+```go
+allow := realtime.Channels{
+    "orders":             realtime.Public,
+    "private-user.{id}":  func(c *web.Context, p map[string]string) bool { return p["id"] == userID(c) },
+    "presence-room.{id}": func(c *web.Context, p map[string]string) bool { return auth.LoggedIn(c) },
+}.Allow
+app.Hub.Identify = func(c *web.Context) (string, any) { return userID(c), map[string]string{"name": userName(c)} }
+r.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
+```
+
+Channel yang tidak ada di daftar ditolak. Di channel presence, yang baru masuk menerima `presence:here` (daftar orang), yang lain menerima `presence:join` dan `presence:leave`. `app.Hub.Members("presence-room.1")` memberi daftarnya.
+
+**Banyak server.** `app.Hub.UseRedis(ctx, redis.New(redis.Options{Addr: "127.0.0.1:6379"}), "toko")` mengirim setiap event lewat Redis, jadi semua server menerimanya. Daftar anggota presence tetap dihitung per server. Paket `redis` tidak memakai library luar; `cache.Redis{Client: r, Prefix: "toko:"}` memakai Redis untuk cache.
+
+**Klien JavaScript.** Proyek web baru mendapat `public/js/arves.js` (tanpa build, tanpa library), dan layout sudah memuatnya.
+
+```js
+Arves.listen("orders", "created", data => console.log(data))
+Arves.presence("presence-room.1", { here: list => {}, join: m => {}, leave: m => {} })
+Arves.send("chat", { text: "halo" })
+```
+
+Tanpa menulis JavaScript: `<tbody data-arves-channel="orders" data-arves-event="row" data-arves-swap="beforeend">` menyisipkan HTML yang dikirim server, dan `<div hx-get="/stats" hx-trigger="arves:created" data-arves-channel="orders">` memuat ulang dengan htmx. Putus koneksi tersambung lagi sendiri.
+
+**Notifikasi Telegram, WhatsApp dan webhook.**
+
+```go
+notify.Send(ctx, notify.Message{Phone: "6281234567890", TelegramChat: chatID, Title: "Pesanan dikirim",
+    Body: "Pesanan #12 diantar.", URL: "https://toko.com/orders/12"},
+    notify.Telegram(config.Env("TELEGRAM_BOT_TOKEN", "")),
+    notify.WhatsApp(config.Env("WHATSAPP_TOKEN", ""), config.Env("WHATSAPP_PHONE_ID", "")),
+    notify.Webhook(config.Env("NOTIFY_WEBHOOK_URL", ""), config.Env("NOTIFY_WEBHOOK_SECRET", "")))
+```
+
+- `notify.WhatsApp` memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu pakai `notify.WhatsAppTemplate` dengan template yang sudah disetujui.
+- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+- Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.
+
+**Storage S3.** `storage.S3` bekerja dengan Amazon S3, Cloudflare R2, MinIO, DigitalOcean Spaces dan layanan lain yang memakai API S3, tanpa SDK.
+
+```go
+disk := storage.S3{Region: "ap-southeast-1", Bucket: "toko-files",
+    Key: config.Env("S3_KEY", ""), Secret: config.Env("S3_SECRET", "")}
+// R2:    Endpoint "https://<akun>.r2.cloudflarestorage.com", Region "auto"
+// MinIO: Endpoint "http://127.0.0.1:9000", PathStyle true
+link, _ := disk.Presign("struk/12.pdf", 10*time.Minute) // link sementara untuk bucket privat
+```
+
+Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 jam.
+
+**Dokumentasi untuk AI.** [llms.txt](llms.txt) berisi daftar isi dokumentasi dan [llms-full.txt](llms-full.txt) berisi semuanya dalam satu file. Keduanya dibuat dari README, AGENTS.md dan docs/ dengan `go run ./internal/docsgen`; tes gagal kalau lupa dijalankan.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -484,6 +540,7 @@ Lihat [.env.example](.env.example).
 11. **Auth lengkap** (selesai): lupa password, ingat saya, konfirmasi password, kode cadangan 2FA, daftar perangkat dan keluar dari perangkat lain, login Google dan GitHub.
 12. **API** (selesai): `make:api-resource`, `api.Map`/`api.NewPage`, versi API dengan header Deprecation dan Sunset, `api:docs` untuk OpenAPI 3.1.
 13. **Tailwind** (selesai): Tailwind CSS v4 bawaan tanpa Node, unduhan dengan checksum terkunci, watch saat `serve`, minify saat `build`, `--no-tailwind`.
+14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi Telegram, WhatsApp dan webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

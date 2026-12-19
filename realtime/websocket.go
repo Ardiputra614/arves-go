@@ -56,8 +56,18 @@ func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSO
 		if !originAllowed(r, opt.Origins) {
 			return web.Abort(http.StatusForbidden, "origin not allowed")
 		}
-		if allow != nil && !allow(c, channel) {
+		if !permitted(c, channel, allow) {
 			return web.Abort(http.StatusForbidden, "not allowed")
+		}
+		var here []Member
+		presence := isPresence(channel)
+		if presence {
+			var leave func()
+			var ok bool
+			if here, leave, ok = h.join(c, channel); !ok {
+				return web.Abort(http.StatusForbidden, "not allowed")
+			}
+			defer leave()
 		}
 		conn, rw, err := http.NewResponseController(c.Response).Hijack()
 		if err != nil {
@@ -75,6 +85,12 @@ func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSO
 		ws := &wsConn{conn: conn, r: rw.Reader, max: opt.MaxMessage}
 		events, stop := h.Subscribe(channel)
 		defer stop()
+		if presence {
+			b, _ := json.Marshal(map[string]any{"event": "presence:here", "data": here})
+			if ws.write(opText, b) != nil {
+				return nil
+			}
+		}
 
 		done := make(chan struct{})
 		go func() {

@@ -7,6 +7,7 @@
   <meta name="description" content="{{.Title}}">
   <meta name="csrf-token" content="{{csrf_token .}}">
   <link rel="stylesheet" href="{{asset "app.css"}}">
+  <script src="{{asset "js/arves.js"}}" defer></script>
 </head>
 <body>
   <header class="bar"><a href="{{route "home"}}">[[.Title]]</a></header>

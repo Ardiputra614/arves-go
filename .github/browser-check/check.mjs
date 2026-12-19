@@ -80,6 +80,34 @@ for (const [sizeName, viewport] of Object.entries(sizes)) {
     await ctx.close();
   }
 }
+
+// realtime: a visitor's page hears an admin's write through public/js/arves.js
+{
+  const vctx = await browser.createBrowserContext();
+  const visitor = await vctx.newPage();
+  visitor.on("pageerror", (e) => problems.push(`realtime js error: ${e.message}`));
+  await visitor.goto(base + "/", { waitUntil: "networkidle0" });
+  const heard = visitor.evaluate(() => new Promise((ok) => {
+    const t = setTimeout(() => ok("nothing"), 8000);
+    window.Arves.listen("categories", "created", () => { clearTimeout(t); ok("created"); });
+  }));
+  await settle(); // let the WebSocket open
+  const actx = await browser.createBrowserContext();
+  const admin = await actx.newPage();
+  await admin.goto(base + "/login", { waitUntil: "networkidle0" });
+  await admin.type('input[name="email"]', "admin@katalog.test");
+  await admin.type('input[name="password"]', pass);
+  await Promise.all([admin.waitForNavigation({ waitUntil: "networkidle0" }), admin.click("button")]);
+  await admin.goto(base + "/admin/categories/create", { waitUntil: "networkidle0" });
+  await admin.type('input[name="name"]', "Realtime");
+  await admin.type('input[name="slug"]', "realtime-cek");
+  await Promise.all([admin.waitForNavigation({ waitUntil: "networkidle0" }), admin.click("form button.btn:not(.ghost)")]);
+  const got = await heard;
+  if (got !== "created") problems.push(`realtime: visitor heard ${got} after the admin added a category`);
+  else console.log("realtime: visitor's page heard the new category over WebSocket");
+  await vctx.close();
+  await actx.close();
+}
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));

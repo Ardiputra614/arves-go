@@ -1,0 +1,7 @@
+<h1>{{.Title}}</h1>
+<p>Halaman ini dirender di server dengan layout dan komponen.</p>
+
+{{template "components/card" dict "Title" "Helper bawaan" "Body" (printf "Harga %s, tanggal %s" (rupiah .Price) (date .Now))}}
+{{template "components/card" dict "Title" "Route bernama" "Body" "Link di bawah dibuat dari nama rute, bukan diketik manual."}}
+
+<p><a class="btn" href="{{route "greet" "Ardi"}}">Sapa Ardi</a></p>

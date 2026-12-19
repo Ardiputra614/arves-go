@@ -1,0 +1,283 @@
+// Package view renders HTML pages from resources/views with Go's html/template,
+// which escapes data automatically, so user input cannot inject scripts.
+//
+// Folder layout:
+//
+//	resources/views/
+//	    layouts/app.html       the page frame, calls {{template "content" .}}
+//	    components/card.html   reusable parts, used as {{template "components/card" .}}
+//	    home.html              a page, rendered with c.View("home", data)
+//	    products/show.html     a page, rendered with c.View("products/show", data)
+//
+// A page uses layouts/app.html when it exists. To pick another layout, start the
+// page with {{/* layout: admin */}}. Use {{/* layout: none */}} for no layout.
+package view
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"path"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Ardiputra614/arves-go/errs"
+)
+
+// Options changes how the engine works.
+type Options struct {
+	// Reload reads files again on every render. Turn it on while coding.
+	Reload bool
+	// URL builds links for the route helper. foundation fills it in.
+	URL func(name string, params ...any) (string, error)
+	// Location is the time zone for the date helpers. Default UTC.
+	Location *time.Location
+	// AssetPrefix is where public files are served. Default "/assets".
+	AssetPrefix string
+	// Dir is the folder name shown in error messages. Default "resources/views".
+	Dir string
+	// Funcs adds your own template helpers.
+	Funcs template.FuncMap
+}
+
+// Engine renders views. It is safe for use by many requests at once.
+type Engine struct {
+	fs    fs.FS
+	opt   Options
+	mu    sync.RWMutex
+	cache map[string]*template.Template
+}
+
+// New makes an engine that reads views from fsys.
+func New(fsys fs.FS, opt Options) *Engine {
+	if opt.Location == nil {
+		opt.Location = time.UTC
+	}
+	if opt.AssetPrefix == "" {
+		opt.AssetPrefix = "/assets"
+	}
+	if opt.Dir == "" {
+		opt.Dir = "resources/views"
+	}
+	return &Engine{fs: fsys, opt: opt, cache: map[string]*template.Template{}}
+}
+
+// SetURL sets the link builder for the route helper.
+func (e *Engine) SetURL(fn func(name string, params ...any) (string, error)) {
+	e.mu.Lock()
+	e.opt.URL = fn
+	e.cache = map[string]*template.Template{}
+	e.mu.Unlock()
+}
+
+// Render writes the page name with data to w. Nothing is written on error.
+func (e *Engine) Render(w io.Writer, name string, data any) error {
+	t, entry, err := e.load(name)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, entry, data); err != nil {
+		return e.wrap("ARV-VIEW-003", err)
+	}
+	_, err = buf.WriteTo(w)
+	return err
+}
+
+var layoutLine = regexp.MustCompile(`^\s*\{\{/\*\s*layout:\s*([\w/-]+)\s*\*/\}\}`)
+
+func (e *Engine) load(name string) (*template.Template, string, error) {
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "/"), ".html")
+	if !e.opt.Reload {
+		e.mu.RLock()
+		t, ok := e.cache[name]
+		e.mu.RUnlock()
+		if ok {
+			return t, entryOf(t, name), nil
+		}
+	}
+	file := name + ".html"
+	src, err := fs.ReadFile(e.fs, file)
+	if err != nil {
+		return nil, "", errs.New("ARV-VIEW-001", name, path.Join(e.opt.Dir, file))
+	}
+	layout, explicit := "app", false
+	if m := layoutLine.FindSubmatch(src); m != nil {
+		layout, explicit = string(m[1]), true
+	}
+
+	t := template.New(file).Funcs(e.funcs()).Option("missingkey=error")
+	if _, err := t.Parse(string(src)); err != nil {
+		return nil, "", e.wrap("ARV-VIEW-002", err)
+	}
+	if err := e.parseComponents(t); err != nil {
+		return nil, "", err
+	}
+	entry := file
+	if layout != "none" {
+		lfile := "layouts/" + layout + ".html"
+		lsrc, err := fs.ReadFile(e.fs, lfile)
+		switch {
+		case err == nil:
+			if _, err := t.New(lfile).Parse(string(lsrc)); err != nil {
+				return nil, "", e.wrap("ARV-VIEW-002", err)
+			}
+			if _, err := t.New("content").Parse(`{{template "` + file + `" .}}`); err != nil {
+				return nil, "", err
+			}
+			entry = lfile
+		case explicit:
+			return nil, "", errs.New("ARV-VIEW-004", layout, layout).At(path.Join(e.opt.Dir, file), 1)
+		}
+	}
+	if !e.opt.Reload {
+		e.mu.Lock()
+		e.cache[name] = t
+		e.mu.Unlock()
+	}
+	return t, entry, nil
+}
+
+func entryOf(t *template.Template, name string) string {
+	for _, l := range t.Templates() {
+		if strings.HasPrefix(l.Name(), "layouts/") {
+			return l.Name()
+		}
+	}
+	return name + ".html"
+}
+
+func (e *Engine) parseComponents(t *template.Template) error {
+	files, err := fs.Glob(e.fs, "components/*.html")
+	if err != nil {
+		return err
+	}
+	sub, _ := fs.Glob(e.fs, "components/*/*.html")
+	for _, f := range append(files, sub...) {
+		src, err := fs.ReadFile(e.fs, f)
+		if err != nil {
+			return err
+		}
+		if _, err := t.New(strings.TrimSuffix(f, ".html")).Parse(string(src)); err != nil {
+			return e.wrap("ARV-VIEW-002", err)
+		}
+	}
+	return nil
+}
+
+// template errors look like: template: home.html:3:12: executing ... : message
+var tplErr = regexp.MustCompile(`template: ([^:]+):(\d+)(?::\d+)?: (.*)`)
+var undefinedFn = regexp.MustCompile(`function "([^"]+)" not defined`)
+
+func (e *Engine) wrap(code string, err error) error {
+	var arv *errs.Error
+	if errors.As(err, &arv) {
+		return err
+	}
+	msg := err.Error()
+	file, line := "", 0
+	if m := tplErr.FindStringSubmatch(msg); m != nil {
+		file = path.Join(e.opt.Dir, m[1])
+		fmt.Sscan(m[2], &line)
+		msg = m[3]
+		if i := strings.LastIndex(msg, "\": "); i >= 0 && strings.HasPrefix(msg, "executing") {
+			msg = msg[i+3:]
+		}
+	}
+	if m := undefinedFn.FindStringSubmatch(msg); m != nil {
+		return errs.New("ARV-VIEW-007", m[1]).At(file, line).Wrap(err)
+	}
+	return errs.New(code, msg).At(file, line).Wrap(err)
+}
+
+func (e *Engine) funcs() template.FuncMap {
+	loc := e.opt.Location
+	fm := template.FuncMap{
+		"asset": func(p string) string { return e.opt.AssetPrefix + "/" + strings.TrimPrefix(p, "/") },
+		"route": func(name string, params ...any) (string, error) {
+			if e.opt.URL == nil {
+				return "", errs.New("ARV-ROUTE-002", name)
+			}
+			return e.opt.URL(name, params...)
+		},
+		"rupiah": Rupiah,
+		"date": func(t time.Time) string {
+			if t.IsZero() {
+				return ""
+			}
+			return t.In(loc).Format("2 Jan 2006")
+		},
+		"datetime": func(t time.Time) string {
+			if t.IsZero() {
+				return ""
+			}
+			return t.In(loc).Format("2 Jan 2006 15:04")
+		},
+		"dict":  Dict,
+		"upper": strings.ToUpper,
+		"lower": strings.ToLower,
+	}
+	for k, v := range e.opt.Funcs {
+		fm[k] = v
+	}
+	return fm
+}
+
+// Rupiah formats a number as Indonesian rupiah, for example Rp1.250.000.
+func Rupiah(v any) string {
+	var n int64
+	switch x := v.(type) {
+	case int:
+		n = int64(x)
+	case int32:
+		n = int64(x)
+	case int64:
+		n = x
+	case uint:
+		n = int64(x)
+	case float64:
+		n = int64(x)
+	case float32:
+		n = int64(x)
+	default:
+		return fmt.Sprint(v)
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	s := fmt.Sprint(n)
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte('.')
+		}
+		b.WriteRune(c)
+	}
+	if neg {
+		return "-Rp" + b.String()
+	}
+	return "Rp" + b.String()
+}
+
+// Dict builds a map for passing several values to a component:
+// {{template "components/card" dict "Title" "Halo" "Body" .Text}}
+func Dict(kv ...any) (map[string]any, error) {
+	if len(kv)%2 != 0 {
+		return nil, fmt.Errorf("dict needs pairs of key and value")
+	}
+	m := make(map[string]any, len(kv)/2)
+	for i := 0; i < len(kv); i += 2 {
+		k, ok := kv[i].(string)
+		if !ok {
+			return nil, fmt.Errorf("dict key %v is not text", kv[i])
+		}
+		m[k] = kv[i+1]
+	}
+	return m, nil
+}

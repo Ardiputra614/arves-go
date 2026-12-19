@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 12 (API)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 13 (Tailwind)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya channel privat realtime, notifikasi WhatsApp/Telegram, storage S3, situs dokumentasi) belum dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -454,6 +454,17 @@ go run . migrate && go run . db:seed
 go run .   # http://localhost:8080, admin di /admin
 ```
 
+## Tailwind CSS tanpa Node (tahap 13)
+
+Proyek web baru memakai Tailwind CSS v4 secara bawaan, tanpa Node dan npm. `arves` mengunduh binary resmi Tailwind sekali ke `~/.arves/bin`, lalu mencocokkan checksum SHA-256 yang dikunci di CLI. Kalau checksum tidak cocok, file ditolak.
+
+- `arves serve` menjalankan Tailwind dalam mode watch, jadi `public/app.css` ikut berubah saat kamu menyimpan view.
+- `arves build` membuat CSS yang sudah dikecilkan sebelum build Go.
+- Sumbernya `resources/css/app.css`. Kelas bawaan (`.bar`, `.wrap`, `.card`, `.btn`) tetap ada di sana, jadi view lama tidak rusak.
+- `arves new toko --no-tailwind` memakai CSS biasa saja.
+- `arves install tailwind` menambahkan Tailwind ke proyek lama.
+- `ARVES_TAILWIND=/jalur/ke/tailwindcss` memakai binary milikmu sendiri, misalnya di server tanpa internet.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -472,6 +483,7 @@ Lihat [.env.example](.env.example).
 10. **CLI lengkap** (selesai): generator job, mail, notifikasi, event, channel, request, view, komponen, widget; migrate:fresh, model:prune, queue:failed/retry, schedule:list/run, backup:verify/clean, log harian dan log:tail, explain, key:rotate, test, doctor --fix, file:restore, agents:update, upgrade.
 11. **Auth lengkap** (selesai): lupa password, ingat saya, konfirmasi password, kode cadangan 2FA, daftar perangkat dan keluar dari perangkat lain, login Google dan GitHub.
 12. **API** (selesai): `make:api-resource`, `api.Map`/`api.NewPage`, versi API dengan header Deprecation dan Sunset, `api:docs` untuk OpenAPI 3.1.
+13. **Tailwind** (selesai): Tailwind CSS v4 bawaan tanpa Node, unduhan dengan checksum terkunci, watch saat `serve`, minify saat `build`, `--no-tailwind`.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

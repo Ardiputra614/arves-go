@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,18 @@ func TestTailwindPins(t *testing.T) {
 		t.Skip("set ARVES_TAILWIND_NET=1 to download and check the Tailwind programs")
 	}
 	dir := t.TempDir()
+	// The release also lists its own checksums; the pins must agree with it.
+	sums := filepath.Join(dir, "sha256sums.txt")
+	if err := download("https://github.com/tailwindlabs/tailwindcss/releases/download/"+tailwindVersion+"/sha256sums.txt", sums); err == nil {
+		b, _ := os.ReadFile(sums)
+		for asset, want := range tailwindSums {
+			if !strings.Contains(string(b), want+"  ./"+asset) && !strings.Contains(string(b), want+"  "+asset) {
+				t.Errorf("%s: pinned sum is not in the release's sha256sums.txt", asset)
+			}
+		}
+	} else {
+		t.Logf("release has no sha256sums.txt: %v", err)
+	}
 	for asset, want := range tailwindSums {
 		p := filepath.Join(dir, asset)
 		url := "https://github.com/tailwindlabs/tailwindcss/releases/download/" + tailwindVersion + "/" + asset

@@ -1,18 +1,23 @@
 package controllers
 
 import (
+	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Ardiputra614/arves-go/auth"
 	"github.com/Ardiputra614/arves-go/database"
+	"github.com/Ardiputra614/arves-go/foundation"
+	"github.com/Ardiputra614/arves-go/mail"
 	"github.com/Ardiputra614/arves-go/validate"
 	"github.com/Ardiputra614/arves-go/web"
 
 	"[[.Module]]/app/models"
 )
 
-// AuthController handles register, login and logout.
-type AuthController struct{}
+// AuthController handles register, login, logout and email verification.
+type AuthController struct{ App *foundation.App }
 
 type registerForm struct {
 	Name                 string `form:"name" validate:"required,max=120"`
@@ -32,7 +37,7 @@ func (AuthController) ShowRegister(c *web.Context) error {
 }
 
 // Register makes an account and logs in.
-func (AuthController) Register(c *web.Context) error {
+func (a AuthController) Register(c *web.Context) error {
 	var f registerForm
 	if err := c.Validate(&f); err != nil {
 		return err
@@ -54,7 +59,10 @@ func (AuthController) Register(c *web.Context) error {
 		return err
 	}
 	auth.Login(c, u.ID)
-	return c.Redirect("/")
+	if err := a.sendVerification(c, u); err != nil {
+		return err
+	}
+	return c.Redirect("/email/verify")
 }
 
 // ShowLogin shows the login form.
@@ -89,4 +97,79 @@ func (AuthController) Login(c *web.Context) error {
 func (AuthController) Logout(c *web.Context) error {
 	auth.Logout(c)
 	return c.Redirect("/")
+}
+
+// ---- email verification ----
+
+func (a AuthController) sendVerification(c *web.Context, u models.User) error {
+	link := auth.VerifyURL(a.App.Keys, a.App.Config.URL, u.ID, u.Email, time.Hour)
+	return a.App.Mailer.Send(c.Context(), mail.Message{
+		To:      []string{u.Email},
+		Subject: "Verify your email",
+		Text:    "Hi " + u.Name + ",\n\nOpen this link within an hour to verify your email:\n" + link + "\n\nIf you did not register, ignore this email.",
+	})
+}
+
+// IsVerified tells auth.Verified whether the logged-in user verified the email.
+func (a AuthController) IsVerified(c *web.Context) (bool, error) {
+	u, err := models.Users().Find(c.Context(), auth.ID(c))
+	if err != nil {
+		return false, err
+	}
+	return u.EmailVerifiedAt != nil, nil
+}
+
+// VerifyNotice asks the user to open the link in the email.
+func (a AuthController) VerifyNotice(c *web.Context) error {
+	if ok, err := a.IsVerified(c); err == nil && ok {
+		return c.Redirect("/")
+	}
+	[[- if .API]]
+	return c.JSON(http.StatusOK, web.Map{"verified": false})
+	[[- else]]
+	return c.View("auth/verify", web.Map{"Title": "Verify email"})
+	[[- end]]
+}
+
+// Resend sends the link again. Keep it behind a rate limit.
+func (a AuthController) Resend(c *web.Context) error {
+	u, err := models.Users().Find(c.Context(), auth.ID(c))
+	if err != nil {
+		return err
+	}
+	if u.EmailVerifiedAt == nil {
+		if err := a.sendVerification(c, u); err != nil {
+			return err
+		}
+	}
+	[[- if .API]]
+	return c.JSON(http.StatusAccepted, web.Map{"sent": true})
+	[[- else]]
+	c.Session().Flash("status", "A new link is on its way.")
+	return c.Redirect("/email/verify")
+	[[- end]]
+}
+
+// Verify marks the email as verified when the signed link is valid.
+func (a AuthController) Verify(c *web.Context) error {
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	u, err := models.Users().Find(c.Context(), id)
+	if database.IsNotFound(err) || (err == nil && !auth.CheckVerifyLink(a.App.Keys, c.Request, u.ID, u.Email)) {
+		return web.Abort(http.StatusForbidden, "this link is wrong or has expired")
+	}
+	if err != nil {
+		return err
+	}
+	if u.EmailVerifiedAt == nil {
+		now := time.Now()
+		u.EmailVerifiedAt = &now
+		if err := models.Users().Save(c.Context(), &u); err != nil {
+			return err
+		}
+	}
+	[[- if .API]]
+	return c.JSON(http.StatusOK, web.Map{"verified": true})
+	[[- else]]
+	return c.Redirect("/")
+	[[- end]]
 }

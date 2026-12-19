@@ -55,7 +55,7 @@ func FromEnv(log *slog.Logger) Mailer {
 		}
 		return &SMTP{Host: os.Getenv("MAIL_HOST"), Port: port, User: os.Getenv("MAIL_USERNAME"), Pass: os.Getenv("MAIL_PASSWORD"), From: from}
 	}
-	return &Log{Logger: log, From: from}
+	return &Log{Logger: log, From: from, ShowText: os.Getenv("APP_ENV") != "production"}
 }
 
 // Log writes messages to the log instead of sending them.
@@ -63,6 +63,9 @@ type Log struct {
 	Logger *slog.Logger
 	From   string
 	Sent   []Message // kept for tests
+	// ShowText also logs the text body, so links such as "verify your email"
+	// can be opened while coding. FromEnv turns it off in production.
+	ShowText bool
 }
 
 func (l *Log) Send(_ context.Context, m Message) error {
@@ -71,7 +74,11 @@ func (l *Log) Send(_ context.Context, m Message) error {
 	}
 	l.Sent = append(l.Sent, m)
 	if l.Logger != nil {
-		l.Logger.Info("mail (not sent, MAIL_DRIVER=log)", "to", strings.Join(m.To, ","), "subject", m.Subject)
+		attrs := []any{"to", strings.Join(m.To, ","), "subject", m.Subject}
+		if l.ShowText {
+			attrs = append(attrs, "text", m.Text)
+		}
+		l.Logger.Info("mail (not sent, MAIL_DRIVER=log)", attrs...)
 	}
 	return nil
 }

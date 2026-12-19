@@ -2,12 +2,13 @@
 package routes
 
 import (
-	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/foundation"
 
 	"[[.Module]]/app/controllers"
 )
 
 // Web registers the pages.
-func Web(r *router.Router) {
+func Web(app *foundation.App) {
+	r := app.Router
 	r.Get("/", controllers.Home).Name("home")
 }

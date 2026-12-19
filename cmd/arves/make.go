@@ -84,7 +84,7 @@ func makeAuth() error {
 	if err != nil {
 		return err
 	}
-	data := map[string]any{"Module": mod, "Stamp": time.Now().Format("2006_01_02_150405")}
+	data := map[string]any{"Module": mod, "Stamp": time.Now().Format("2006_01_02_150405"), "API": apiProject()}
 	files := [][2]string{
 		{"database/migrations/" + data["Stamp"].(string) + "_create_users_table.go", "auth/migration.go.tmpl"},
 		{"app/models/user.go", "auth/user.go.tmpl"},
@@ -93,7 +93,8 @@ func makeAuth() error {
 	if !apiProject() {
 		files = append(files,
 			[2]string{"resources/views/auth/login.html", "auth/login.html.tmpl"},
-			[2]string{"resources/views/auth/register.html", "auth/register.html.tmpl"})
+			[2]string{"resources/views/auth/register.html", "auth/register.html.tmpl"},
+			[2]string{"resources/views/auth/verify.html", "auth/verify.html.tmpl"})
 	}
 	for _, f := range files {
 		if err := writeStub(f[0], f[1], data); err != nil {
@@ -107,7 +108,7 @@ func makeAuth() error {
 	fmt.Print(`
 Add these routes to routes/web.go:
 
-	a := controllers.AuthController{}
+	a := controllers.AuthController{App: app}
 	r.Group("", func(g *router.Router) {
 		g.Use(auth.Guest("/"), middleware.RateLimit(10, time.Minute, nil))
 		g.Get("/register", a.ShowRegister).Name("register")
@@ -116,6 +117,23 @@ Add these routes to routes/web.go:
 		g.Post("/login", a.Login)
 	})
 	r.Post("/logout", a.Logout).Name("logout")
+	r.Get("/email/verify/{id}/{hash}", a.Verify).Name("verification.verify")
+	r.Group("", func(g *router.Router) {
+		g.Use(auth.Required("/login"))
+		g.Get("/email/verify", a.VerifyNotice).Name("verification.notice")
+		g.Group("", func(l *router.Router) {
+			l.Use(middleware.RateLimit(6, time.Minute, nil))
+			l.Post("/email/verification-notification", a.Resend)
+		})
+	})
+
+Pages that need a verified email:
+
+	r.Group("/akun", func(g *router.Router) {
+		g.Use(auth.Required("/login"), auth.Verified("/email/verify", a.IsVerified))
+	})
+
+Set MAIL_DRIVER=smtp and APP_URL in .env so the verify email is really sent.
 
 Then run: arves migrate
 `)

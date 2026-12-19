@@ -34,7 +34,7 @@ func main() {
 	if err != nil {
 		errs.Exit(err)
 	}
-	routes.Web(app.Router)
+	routes.Web(app)
 	providers.Register(app)
 	errs.Exit(app.Start())
 }

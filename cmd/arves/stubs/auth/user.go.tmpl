@@ -1,0 +1,21 @@
+package models
+
+import (
+	"time"
+
+	"github.com/Ardiputra614/arves-go/database"
+	"github.com/Ardiputra614/arves-go/secure"
+)
+
+// User is someone who can log in.
+type User struct {
+	database.Model
+	Name            string           `db:"name" json:"name"`
+	Email           string           `db:"email" json:"email"`
+	Password        string           `db:"password" json:"-"`
+	TwoFactorSecret secure.Encrypted `db:"two_factor_secret" json:"-"`
+	EmailVerifiedAt *time.Time       `db:"email_verified_at" json:"email_verified_at"`
+}
+
+// Users starts a query on users.
+func Users() *database.Query[User] { return database.For[User](database.Default()) }

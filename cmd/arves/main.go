@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/Ardiputra614/arves-go/errs"
 )
@@ -26,11 +27,16 @@ Usage:
   arves make:migration <name>      for example create_products
   arves make:seeder <Name>
   arves make:middleware <Name>
+  arves make:auth                  users table, login, register and logout
   arves migrate                    run new migrations
   arves migrate:rollback [steps]   undo the last batch
   arves migrate:status
   arves db:seed [name...]
   arves route:list
+  arves queue:work                 process background jobs (QUEUE_DRIVER=database)
+  arves schedule:work              run scheduled tasks
+  arves backup:run | backup:list | backup:restore <file>
+  arves down [secret] | up         maintenance mode
   arves key:generate               write a new APP_KEY to .env
   arves version
 `
@@ -60,9 +66,16 @@ func run(args []string) error {
 		return serve()
 	case "key:generate":
 		return keyGenerate(".env")
+	case "make:auth":
+		return makeAuth()
+	case "down":
+		return maintenance(true, rest)
+	case "up":
+		return maintenance(false, rest)
 	case "make:controller", "make:model", "make:migration", "make:seeder", "make:middleware":
 		return makeFile(cmd[len("make:"):], rest)
-	case "migrate", "migrate:rollback", "migrate:status", "db:seed", "route:list":
+	case "migrate", "migrate:rollback", "migrate:status", "db:seed", "route:list",
+		"queue:work", "schedule:work", "backup:run", "backup:list", "backup:restore":
 		if _, err := projectModule(); err != nil {
 			return err
 		}
@@ -81,6 +94,37 @@ func goRun(args ...string) error {
 			os.Exit(1) // the app already printed its error
 		}
 		return err
+	}
+	return nil
+}
+
+// maintenance turns maintenance mode on or off by writing or removing
+// storage/framework/down. The optional secret lets you in with /?secret=...
+func maintenance(on bool, args []string) error {
+	if _, err := projectModule(); err != nil {
+		return err
+	}
+	file := filepath.Join("storage", "framework", "down")
+	if !on {
+		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		fmt.Println("The app is live again.")
+		return nil
+	}
+	secret := ""
+	if len(args) > 0 {
+		secret = args[0]
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, []byte(secret), 0o600); err != nil {
+		return err
+	}
+	fmt.Println("The app is in maintenance mode.")
+	if secret != "" {
+		fmt.Println("Open /?secret=" + secret + " to use it anyway.")
 	}
 	return nil
 }

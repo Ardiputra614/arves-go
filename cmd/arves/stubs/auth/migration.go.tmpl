@@ -1,0 +1,35 @@
+package migrations
+
+import "github.com/Ardiputra614/arves-go/database/migrate"
+
+func init() {
+	migrate.Register("[[.Stamp]]_create_users_table",
+		func(s *migrate.Schema) error {
+			if err := s.Create("users", func(t *migrate.Table) {
+				t.ID()
+				t.String("name", 120)
+				t.String("email", 191).Unique()
+				t.String("password")
+				t.String("two_factor_secret").Nullable()
+				t.DateTime("email_verified_at").Nullable()
+				t.Timestamps()
+			}); err != nil {
+				return err
+			}
+			return s.Create("api_tokens", func(t *migrate.Table) {
+				t.ID()
+				t.ForeignID("user_id").Constrained().OnDelete("cascade")
+				t.String("name")
+				t.String("token_hash", 64).Unique()
+				t.DateTime("last_used_at").Nullable()
+				t.DateTime("expires_at").Nullable()
+				t.Timestamps()
+			})
+		},
+		func(s *migrate.Schema) error {
+			if err := s.Drop("api_tokens"); err != nil {
+				return err
+			}
+			return s.Drop("users")
+		})
+}

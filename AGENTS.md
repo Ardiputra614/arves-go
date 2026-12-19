@@ -7,7 +7,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Setiap error untuk pengguna memakai `errs.New("ARV-...")` dengan entri di `errs/catalog.go` (EN dan ID, maksimal 3 baris).
 - Setiap perubahan ikut memperbarui README dan dokumen terkait.
 - Jalankan `gofmt -l .`, `go vet ./...` dan `go test ./...` sebelum commit.
-- Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi dan godotenv. Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
+- Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi, godotenv dan golang.org/x/crypto (bcrypt). Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
 - Nilai query selalu lewat parameter `?`; nama kolom wajib lolos `validIdent`.
 - Jangan menulis atribusi alat AI di commit, branch, atau PR.
 
@@ -29,10 +29,14 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `web/session.go` sesi cookie terenkripsi dan CSRF; `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
 - `safehttp` klien HTTP anti SSRF.
 - `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
+- `auth` login sesi, token API, izin (gate), 2FA TOTP.
+- `cache`, `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE), `storage`, `notify`, `backup`, `lang`.
+- `tests/` tes gabungan layanan.
 - `examples/halo` contoh terkecil.
 
 ## Progres
 - Tahap 1 (inti web): selesai, PR #1.
 - Tahap 2 (database): selesai, PR #2.
 - Tahap 3 (CLI): selesai, PR #3.
-- Tahap 4 (form dan keamanan): selesai di branch `tahap-4-keamanan`.
+- Tahap 4 (form dan keamanan): selesai, PR #4.
+- Tahap 5 (auth dan layanan): selesai di branch `tahap-5-layanan`.

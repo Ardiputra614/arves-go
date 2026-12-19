@@ -23,6 +23,7 @@ type Task struct {
 	Name    string
 	fn      func(ctx context.Context) error
 	spec    *cronSpec
+	expr    string
 	running atomic.Bool
 	overlap bool
 }
@@ -48,7 +49,7 @@ func New(loc *time.Location, log *slog.Logger) *Scheduler {
 
 // Call adds a task. Set its timing with one of the methods on Task.
 func (s *Scheduler) Call(name string, fn func(ctx context.Context) error) *Task {
-	t := &Task{Name: name, fn: fn, spec: mustCron("* * * * *")}
+	t := &Task{Name: name, fn: fn, spec: mustCron("* * * * *"), expr: "* * * * *"}
 	s.mu.Lock()
 	s.tasks = append(s.tasks, t)
 	s.mu.Unlock()
@@ -89,7 +90,47 @@ func (t *Task) MonthlyOn(day int, hm string) *Task {
 // Supports *, */n, a-b, a-b/n and lists like 1,15.
 func (t *Task) Cron(expr string) *Task {
 	t.spec = mustCron(expr)
+	t.expr = expr
 	return t
+}
+
+// Expr is the task's cron expression.
+func (t *Task) Expr() string { return t.expr }
+
+// Next is the first minute after from when the task runs, or zero if none
+// within a year.
+func (t *Task) Next(from time.Time) time.Time {
+	m := from.Truncate(time.Minute).Add(time.Minute)
+	for i := 0; i < 366*24*60; i++ {
+		if t.spec.match(m) {
+			return m
+		}
+		m = m.Add(time.Minute)
+	}
+	return time.Time{}
+}
+
+// Tasks lists the tasks in the order they were added.
+func (s *Scheduler) Tasks() []*Task {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]*Task{}, s.tasks...)
+}
+
+// Location is the time zone the schedule reads.
+func (s *Scheduler) Location() *time.Location { return s.loc }
+
+// RunDue runs, and waits for, the tasks due this minute. Use it with a system
+// cron line `* * * * * /app/toko schedule:run` instead of schedule:work.
+func (s *Scheduler) RunDue(ctx context.Context) []error {
+	var errs []error
+	for _, t := range s.Due(time.Now().In(s.loc)) {
+		if err := t.fn(ctx); err != nil {
+			s.log.Error("scheduled task failed", "task", t.Name, "error", err)
+			errs = append(errs, fmt.Errorf("%s: %w", t.Name, err))
+		}
+	}
+	return errs
 }
 
 // AllowOverlap lets a new run start while the last one is still running.

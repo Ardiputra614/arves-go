@@ -293,3 +293,41 @@ func (q *Database) RunNext(ctx context.Context) (bool, error) {
 	})
 	return true, err
 }
+
+// Failed lists the newest failed jobs, up to 100.
+func (q *Database) Failed(ctx context.Context) ([]FailedJob, error) {
+	return database.For[FailedJob](q.DB).OrderBy("id", "desc").Limit(100).Get(ctx)
+}
+
+// Retry puts failed jobs back on the queue. With no ids it retries them all.
+// It returns how many went back.
+func (q *Database) Retry(ctx context.Context, ids ...int64) (int, error) {
+	n := 0
+	err := q.DB.Transaction(ctx, func(tx *database.DB) error {
+		f := database.For[FailedJob](tx)
+		if len(ids) > 0 {
+			in := make([]any, len(ids))
+			for i, id := range ids {
+				in[i] = id
+			}
+			f = f.WhereIn("id", in...)
+		}
+		rows, err := f.Get(ctx)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		for _, r := range rows {
+			j := Job{Name: r.Name, Payload: r.Payload, AvailableAt: now, CreatedAt: now}
+			if err := database.For[Job](tx).Create(ctx, &j); err != nil {
+				return err
+			}
+			if _, err := database.For[FailedJob](tx).Where("id", r.ID).ForceDelete(ctx); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
+}

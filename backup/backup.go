@@ -11,8 +11,10 @@
 package backup
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -275,4 +277,72 @@ func sqlitePath(dsn string) string {
 		return u
 	}
 	return p
+}
+
+// Clean keeps the newest keep backups of a connection and removes the rest.
+func Clean(dir, conn string, keep int) (int, error) {
+	files, err := List(dir, conn)
+	if err != nil || keep <= 0 || len(files) <= keep {
+		return 0, err
+	}
+	if err := prune(dir, conn, keep); err != nil {
+		return 0, err
+	}
+	return len(files) - keep, nil
+}
+
+// Verify reads a backup file to the end and checks that it is a complete
+// dump of the kind the name says: an SQLite file, or a PostgreSQL or MySQL
+// dump that ends normally. It does not load it into a database.
+func Verify(file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("not a gzip file: %w", err)
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(zr, head)
+	head = head[:n]
+	tail := make([]byte, 0, 4096)
+	buf := make([]byte, 32<<10)
+	total := int64(n)
+	for {
+		m, err := zr.Read(buf)
+		total += int64(m)
+		tail = append(tail, buf[:m]...)
+		if len(tail) > 4096 {
+			tail = tail[len(tail)-4096:]
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("the file is cut off or damaged: %w", err)
+		}
+	}
+	if total == 0 {
+		return errors.New("the backup is empty")
+	}
+	if total <= int64(len(head))+int64(len(tail)) {
+		tail = append(append([]byte{}, head...), tail...)
+	}
+	switch {
+	case strings.HasSuffix(file, ".sqlite.gz"):
+		if !bytes.HasPrefix(head, []byte("SQLite format 3\x00")) {
+			return errors.New("not an SQLite database file")
+		}
+	case strings.HasSuffix(file, ".pgdump.gz"):
+		if !bytes.HasPrefix(head, []byte("PGDMP")) {
+			return errors.New("not a pg_dump file")
+		}
+	case strings.HasSuffix(file, ".sql.gz"):
+		if !bytes.Contains(head, []byte("dump")) || !bytes.Contains(tail, []byte("Dump completed")) {
+			return errors.New("the dump has no normal start and end; it may be cut off")
+		}
+	}
+	return nil
 }

@@ -1,0 +1,26 @@
+// Package mails builds the app's emails.
+package mails
+
+import (
+	"html/template"
+	"strings"
+
+	"github.com/Ardiputra614/arves-go/mail"
+)
+
+var [[.Snake]]HTML = template.Must(template.New("[[.Snake]]").Parse(`<p>Hi {{.Name}},</p>
+<p>{{.Body}}</p>`))
+
+// [[.Name]] is the email. Send it with app.Mailer.Send(ctx, mails.[[.Name]](...)).
+func [[.Name]](to, name, body string) (mail.Message, error) {
+	var b strings.Builder
+	if err := [[.Snake]]HTML.Execute(&b, map[string]string{"Name": name, "Body": body}); err != nil {
+		return mail.Message{}, err
+	}
+	return mail.Message{
+		To:      []string{to},
+		Subject: "[[.Name]]",
+		HTML:    b.String(),
+		Text:    "Hi " + name + ",\n\n" + body,
+	}, nil
+}

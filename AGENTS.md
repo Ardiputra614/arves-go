@@ -49,4 +49,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 6 (alat, tes dan deploy): selesai, PR #6.
 - Tahap 7 (paket dan ARVES Panel): selesai, PR #7.
 - Tahap 8 (contoh nyata): selesai, PR #8.
-- Tahap 9 (pelengkap: verifikasi email, WebSocket, OnChange/BroadcastChanges, upsert SQL Server, cek panel di Chrome): selesai di branch `tahap-9-pelengkap`.
+- Tahap 9 (pelengkap): selesai, PR #9.
+- Tahap 10 (CLI lengkap): selesai di branch `tahap-10-cli`. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.

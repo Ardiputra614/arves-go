@@ -15,7 +15,7 @@ import (
 )
 
 // Version is the version of the arves tool and of new projects' framework.
-var Version = "v0.3.0"
+var Version = "v0.4.0"
 
 const help = `ARVES GO %s
 
@@ -27,19 +27,31 @@ Usage:
   arves make:migration <name>      for example create_products
   arves make:seeder <Name>
   arves make:middleware <Name>
-  arves make:auth                  users table, login, register and logout
+  arves make:request | make:job | make:mail | make:notification <Name>
+  arves make:event | make:channel | make:component | make:widget <Name>
+  arves make:view <folder/name>
+  arves make:auth                  users, login, register, email check, password reset
   arves migrate                    run new migrations
   arves migrate:rollback [steps]   undo the last batch
   arves migrate:status
+  arves migrate:fresh [--seed]     drop every table and migrate again (refused in production)
   arves db:seed [name...]
+  arves model:prune                remove old soft deleted rows (database.Prunable)
   arves route:list
   arves queue:work                 process background jobs (QUEUE_DRIVER=database)
-  arves schedule:work              run scheduled tasks
-  arves backup:run | backup:list | backup:restore <file>
+  arves queue:failed | queue:retry <id...|all>
+  arves schedule:work | schedule:run | schedule:list
+  arves backup:run | backup:list | backup:restore <file> | backup:verify <file> | backup:clean [--keep=14]
+  arves log:tail [-n 50] [--no-follow]   newest log (LOG_CHANNEL=daily)
   arves down [secret] | up         maintenance mode
-  arves key:generate               write a new APP_KEY to .env
+  arves key:generate | key:rotate  new APP_KEY; rotate keeps the old one for existing data
+  arves explain <ARV-CODE> [--id]  what an error means and how to fix it
+  arves test [packages]            go test with a throwaway SQLite database
+  arves upgrade [--to=vX.Y.Z]      move to a newer ARVES GO and fix code it knows about
   arves check [--install-hook]     find mistakes and risky settings before production
-  arves doctor                     check your machine and project setup
+  arves doctor [--fix]             check the setup; --fix writes missing built-in files
+  arves file:restore <file> [--force]   write one built-in file again (AGENTS.md, Dockerfile...)
+  arves agents:update              refresh the built-in part of AGENTS.md
   arves build [out]                build a small production binary (and the frontend)
   arves context                    write docs/ai/context.md for AI agents
   arves make:doc prd|design        optional docs/PRD.md or docs/DESIGN.md
@@ -80,6 +92,9 @@ func run(args []string) error {
 	case "check":
 		return check(rest)
 	case "doctor":
+		if len(rest) > 0 && rest[0] == "--fix" {
+			return restoreFiles("doctor:fix", rest[1:])
+		}
 		return doctor()
 	case "build":
 		return build(rest)
@@ -101,16 +116,27 @@ func run(args []string) error {
 		return maintenance(true, rest)
 	case "up":
 		return maintenance(false, rest)
-	case "make:controller", "make:model", "make:migration", "make:seeder", "make:middleware":
+	case "make:controller", "make:model", "make:migration", "make:seeder", "make:middleware",
+		"make:job", "make:mail", "make:notification", "make:event", "make:channel",
+		"make:request", "make:view", "make:component", "make:widget":
 		return makeFile(cmd[len("make:"):], rest)
-	case "migrate", "migrate:rollback", "migrate:status", "db:seed", "route:list",
-		"queue:work", "schedule:work", "backup:run", "backup:list", "backup:restore":
-		if _, err := projectModule(); err != nil {
-			return err
-		}
-		return goRun(append([]string{cmd}, rest...)...)
+	case "explain":
+		return explain(rest)
+	case "doctor:fix", "file:restore", "agents:update":
+		return restoreFiles(cmd, rest)
+	case "key:rotate":
+		return keyRotate(".env")
+	case "test":
+		return runTests(rest)
+	case "upgrade":
+		return upgrade(rest)
 	}
-	return errs.New("ARV-CLI-001", cmd)
+	// Anything else is the app's own command: migrate, db:seed, queue:work,
+	// schedule:list, backup:verify, log:tail, or one added with app.Command.
+	if _, err := projectModule(); err != nil {
+		return errs.New("ARV-CLI-001", cmd)
+	}
+	return goRun(append([]string{cmd}, rest...)...)
 }
 
 // goRun runs the app in the current folder with a command, for example

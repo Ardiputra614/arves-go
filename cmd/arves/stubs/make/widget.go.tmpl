@@ -1,0 +1,15 @@
+package panel
+
+import (
+	"context"
+
+	"github.com/Ardiputra614/arves-go/panel"
+)
+
+// [[.Name]]Widget adds a number card to the dashboard. Call it in Register:
+// [[.Name]]Widget(p)
+func [[.Name]]Widget(p *panel.Panel) {
+	p.AddStat(panel.Stat{Label: "[[.Name]]", Icon: "chart", Value: func(ctx context.Context) (string, error) {
+		return "0", nil
+	}})
+}

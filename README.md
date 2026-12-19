@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 9 (pelengkap)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 10 (CLI lengkap)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -212,6 +212,23 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 | `arves db:seed [nama...]` | menjalankan seeder |
 | `arves route:list` | daftar rute bernama |
 | `arves key:generate` | APP_KEY baru di `.env` |
+| `arves make:request`, `make:job`, `make:mail`, `make:notification` | input form dengan aturan, job latar belakang, email, notifikasi |
+| `arves make:event`, `make:channel` | event realtime dan aturan siapa yang boleh mendengar channel |
+| `arves make:view produk/index`, `make:component`, `make:widget` | halaman, komponen, kartu angka di dasbor ARVES Panel |
+| `arves migrate:fresh [--seed]` | hapus semua tabel lalu migrasi ulang; ditolak di production kecuali `--force` |
+| `arves model:prune` | hapus permanen data soft delete yang lebih tua dari `database.Prunable[T](hari)` |
+| `arves queue:failed`, `queue:retry <id...\|all>` | lihat dan ulangi job yang gagal |
+| `arves schedule:list`, `schedule:run` | daftar jadwal dengan waktu berikutnya; jalankan yang jatuh tempo (untuk cron sistem) |
+| `arves backup:verify <file>`, `backup:clean [--keep=14]` | cek backup utuh dan jenisnya benar; hapus backup lama |
+| `arves log:tail [-n 50] [--no-follow]` | log terbaru dengan warna (`LOG_CHANNEL=daily` menulis `storage/logs/arves-TANGGAL.log`, disimpan `LOG_DAYS` hari) |
+| `arves explain ARV-DB-004 [--id]` | arti kode error dan cara memperbaikinya; tanpa kode menampilkan semua kode |
+| `arves key:rotate` | APP_KEY baru, yang lama dipindah ke `APP_PREVIOUS_KEYS` supaya data lama tetap terbaca |
+| `arves test [paket]` | `go test` dengan database SQLite sementara, tidak menyentuh database di `.env` |
+| `arves doctor --fix`, `arves file:restore AGENTS.md [--force]` | buat ulang file bawaan yang terhapus; `--force` menyimpan yang lama sebagai `.bak` |
+| `arves agents:update` | perbarui bagian bawaan AGENTS.md dan daftar `docs/`, catatanmu di bawahnya tidak diubah |
+| `arves upgrade [--to=vX]` | naik ke ARVES GO terbaru, ubah kode lama yang dikenalnya (misalnya `routes.Web(app)`), lalu cek build |
+
+Perintah lain yang tidak dikenal CLI diteruskan ke app, termasuk perintah buatanmu lewat `app.Command`.
 
 Perintah database dan rute dijalankan lewat app itu sendiri (`go run . migrate`), jadi migrasi dan seeder yang dipakai selalu milik proyek. Di kode app, `errs.Exit(app.Start())` menjalankan server atau perintah tersebut. `make:*` tidak pernah menimpa file yang sudah ada.
 
@@ -415,6 +432,7 @@ Lihat [.env.example](.env.example).
 7. **Paket dan ARVES Panel** (selesai): `arves install`, `remove`, `make:package`, panel admin modern dengan `make:resource`.
 8. **Contoh nyata** (selesai): app katalog di `examples/katalog`.
 9. **Pelengkap** (selesai): verifikasi email di `make:auth`, WebSocket, update otomatis saat data berubah, upsert SQL Server, cek panel di Chrome.
+10. **CLI lengkap** (selesai): generator job, mail, notifikasi, event, channel, request, view, komponen, widget; migrate:fresh, model:prune, queue:failed/retry, schedule:list/run, backup:verify/clean, log harian dan log:tail, explain, key:rotate, test, doctor --fix, file:restore, agents:update, upgrade.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

@@ -2,11 +2,14 @@
 
 Aturan untuk agen AI dan developer di proyek [[.Title]] (ARVES GO).
 
+<!-- arves:start (bagian ini diperbarui oleh `arves agents:update`; tulis catatanmu di bawah) -->
 ## Perintah
 - `arves serve` menjalankan app dan restart otomatis saat file berubah.
-- `arves make:controller Nama`, `arves make:model Nama -m`, `arves make:migration nama`, `arves make:seeder Nama`, `arves make:middleware Nama`.
-- `arves migrate`, `arves migrate:rollback`, `arves migrate:status`, `arves db:seed`, `arves route:list`.
-- `go test ./...` sebelum commit.
+- Generator: `arves make:controller Nama`, `make:model Nama -m`, `make:migration nama`, `make:seeder`, `make:middleware`, `make:request`, `make:job`, `make:mail`, `make:notification`, `make:event`, `make:channel`, `make:view folder/nama`, `make:component`, `make:auth`.
+- Database: `arves migrate`, `migrate:rollback`, `migrate:status`, `migrate:fresh --seed` (hanya lokal), `db:seed`, `model:prune`.
+- Lainnya: `arves route:list`, `queue:work`, `queue:failed`, `queue:retry all`, `schedule:list`, `log:tail`, `explain ARV-...`, `context`, `check`.
+- `arves test` (atau `go test ./...`) sebelum commit.
+- File bawaan terhapus? `arves doctor --fix` atau `arves file:restore AGENTS.md`.
 
 ## Struktur
 - `routes/` daftar rute; `Web(app)` atau `API(app)` menerima app supaya controller bisa memakai `app.DB`, `app.Mailer`, `app.Hub`. Beri nama dengan `.Name("products.show")` dan buat link dengan `route` di view.
@@ -22,5 +25,18 @@ Aturan untuk agen AI dan developer di proyek [[.Title]] (ARVES GO).
 - Kode sederhana: nama jelas, fungsi pendek.
 - Jangan menulis SQL dengan menggabung teks dari input pengguna; pakai `database.For[T](db).Where(...)`.
 - Muat relasi dengan `.With(...)`, jangan query di dalam loop.
-- Error yang dibalikkan handler otomatis tampil rapi (3 baris saat debug).
+- Error yang dibalikkan handler otomatis tampil rapi (3 baris saat debug). Arti kode error: `arves explain ARV-DB-004`.
+[[- if .Docs]]
+
+## Dokumen proyek
+Baca dulu sebelum mengubah fitur atau tampilan:
+[[- range .Docs]]
+- `[[.]]`
+[[- end]]
+[[- else]]
 - Dokumen tambahan opsional: `docs/PRD.md` dan `docs/DESIGN.md` jika ada, baca dulu sebelum mengubah fitur atau tampilan.
+[[- end]]
+<!-- arves:end -->
+
+## Catatan proyek
+Tulis aturan khusus proyek ini di sini.

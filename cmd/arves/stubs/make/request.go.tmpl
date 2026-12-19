@@ -1,0 +1,8 @@
+// Package requests holds form and JSON inputs with their rules.
+package requests
+
+// [[.Name]] is filled by c.Validate(&in). Rules: required, email, min, max,
+// numeric, in, confirmed, url and more; see the validate package.
+type [[.Name]] struct {
+	Name string `form:"name" json:"name" validate:"required,max=120"`
+}

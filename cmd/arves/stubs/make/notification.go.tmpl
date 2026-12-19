@@ -1,0 +1,26 @@
+// Package notifications holds messages sent to users through several channels.
+package notifications
+
+import (
+	"context"
+
+	"github.com/Ardiputra614/arves-go/notify"
+)
+
+// [[.Name]] builds the message. Send it with:
+//
+//	notify.Send(ctx, notifications.[[.Name]](u.ID, u.Email), notify.Mail(app.Mailer), notify.Database(app.DB))
+func [[.Name]](userID int64, email string) notify.Message {
+	return notify.Message{
+		UserID: userID,
+		Email:  email,
+		Title:  "[[.Name]]",
+		Body:   "",
+		URL:    "/",
+	}
+}
+
+// Send[[.Name]] sends it on the channels you pass.
+func Send[[.Name]](ctx context.Context, userID int64, email string, channels ...notify.Channel) error {
+	return notify.Send(ctx, [[.Name]](userID, email), channels...)
+}

@@ -1,0 +1,20 @@
+// Package channels decides who may listen to which realtime channel.
+package channels
+
+import (
+	"strings"
+
+	"github.com/Ardiputra614/arves-go/auth"
+	"github.com/Ardiputra614/arves-go/web"
+)
+
+// [[.Name]] allows logged-in users to listen to "[[.Snake]]" and
+// "[[.Snake]].<id>". Use it with app.Hub.Handler or app.Hub.WebSocket:
+//
+//	r.Get("/realtime", app.Hub.Handler(channels.[[.Name]]))
+func [[.Name]](c *web.Context, channel string) bool {
+	if channel != "[[.Snake]]" && !strings.HasPrefix(channel, "[[.Snake]].") {
+		return false
+	}
+	return auth.LoggedIn(c)
+}

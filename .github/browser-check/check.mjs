@@ -69,7 +69,8 @@ for (const [sizeName, viewport] of Object.entries(sizes)) {
       if (!(await page.evaluate(() => document.body.classList.contains("open")))) problems.push(`${tag} phone menu did not open`);
       await page.screenshot({ path: `shots/${tag}_menu_open.png` });
       await logShot(page, `${tag}_menu_open`);
-      await page.click("#shade");
+      await page.mouse.click(viewport.width - 20, viewport.height / 2); // tap the dimmed area beside the menu
+      if (await page.evaluate(() => document.body.classList.contains("open"))) problems.push(`${tag} tapping beside the menu did not close it`);
       await settle();
     }
     const before = await page.evaluate(() => document.documentElement.classList.contains("dark"));

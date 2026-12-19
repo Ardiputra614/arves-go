@@ -21,6 +21,26 @@ jobs:
           cd examples/halo && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/halo .
           size=$(stat -c%s /tmp/halo); echo "binary: $size bytes"; test "$size" -lt 20000000
 
+  sqlserver:
+    name: test (sqlserver)
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Arves-Test-123" }
+        ports: ["1433:1433"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: wait for SQL Server
+        run: for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/1433) 2>/dev/null && sleep 5 && exit 0; sleep 2; done; exit 1
+      - run: go test -count=1 ./database
+        env:
+          ARVES_TEST_DB: sqlserver
+          ARVES_TEST_DSN: sqlserver://sa:Arves-Test-123@127.0.0.1:1433?database=master
+
   databases:
     name: test (${{ matrix.db }})
     runs-on: ubuntu-latest

@@ -443,3 +443,44 @@ func sum(m map[string]int) int {
 	}
 	return n
 }
+
+func TestOnChange(t *testing.T) {
+	db, ctx := setup(t)
+	fill(t, db, ctx)
+	var got []string
+	db.OnChange(func(_ context.Context, c database.Change) {
+		got = append(got, fmt.Sprintf("%s %s %d %v", c.Table, c.Action, c.Count, c.IDs))
+	})
+	q := database.For[Product](db)
+	p := Product{SKU: "C1", Name: "Cokelat", Price: 1, CategoryID: 1}
+	if err := q.Create(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Price = 2
+	if err := q.Save(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	q.Where("sku", "C1").Delete(ctx)
+	database.For[Product](db).Where("sku", "C1").Restore(ctx)
+	db.Transaction(ctx, func(tx *database.DB) error {
+		database.For[Product](tx).Create(ctx, &Product{SKU: "C2", Name: "Batal", CategoryID: 1})
+		return errors.New("rollback")
+	})
+	db.Transaction(ctx, func(tx *database.DB) error {
+		_, err := database.For[Product](tx).Where("sku", "C1").Update(ctx, map[string]any{"price": 3})
+		if len(got) != 4 {
+			t.Errorf("change fired before commit: %v", got)
+		}
+		return err
+	})
+	want := []string{
+		fmt.Sprintf("products created 1 [%d]", p.ID),
+		fmt.Sprintf("products updated 1 [%d]", p.ID),
+		"products deleted 1 []",
+		"products restored 1 []",
+		"products updated 1 []",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("changes:\n got %v\nwant %v", got, want)
+	}
+}

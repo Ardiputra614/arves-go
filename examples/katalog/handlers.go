@@ -17,6 +17,7 @@ import (
 	"github.com/Ardiputra614/arves-go/foundation"
 	"github.com/Ardiputra614/arves-go/middleware"
 	"github.com/Ardiputra614/arves-go/panel"
+	"github.com/Ardiputra614/arves-go/realtime"
 	"github.com/Ardiputra614/arves-go/router"
 	"github.com/Ardiputra614/arves-go/seo"
 	"github.com/Ardiputra614/arves-go/validate"
@@ -36,7 +37,11 @@ func routes(app *foundation.App) {
 		seo.Robots(app.Config.IsProduction(), app.Config.URL+"/sitemap.xml", "/admin")(c.Response, c.Request)
 		return nil
 	}))
-	r.Get("/realtime", app.Hub.Handler(func(c *web.Context, ch string) bool { return ch == "products" }))
+	onlyProducts := func(c *web.Context, ch string) bool { return ch == "products" }
+	r.Get("/realtime", app.Hub.Handler(onlyProducts))                              // SSE
+	r.Get("/ws", app.Hub.WebSocket(onlyProducts, realtime.WSOptions{})).Name("ws") // WebSocket
+	// Every write to products is pushed to both, without Publish calls.
+	app.Hub.BroadcastChanges(app.DB, "products")
 
 	r.Group("", func(g *router.Router) {
 		g.Use(auth.Guest("/admin"), middleware.RateLimit(10, time.Minute, nil))
@@ -235,7 +240,6 @@ func (h *handlers) apiBulk(c *web.Context) error {
 		return err
 	}
 	cache.Forget(c.Context(), h.app.Cache, "home:stats")
-	h.app.Hub.Publish("products", "changed", web.Map{"saved": report.Saved})
 	return c.JSON(http.StatusOK, report)
 }
 

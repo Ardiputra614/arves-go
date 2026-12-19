@@ -262,6 +262,12 @@ func build(args []string) error {
 			return err
 		}
 	}
+	if usesTailwind() {
+		fmt.Println("arves: tailwindcss --minify ->", filepath.Join("public", "app.css"))
+		if err := tailwindBuild(); err != nil {
+			return err
+		}
+	}
 	out := filepath.Join("bin", "app")
 	if len(args) > 0 {
 		out = args[0]
@@ -423,6 +429,9 @@ func install(args []string) error {
 		return errs.New("ARV-CLI-001", "install (use react or vue)")
 	}
 	kind := strings.ToLower(args[0])
+	if kind == "tailwind" {
+		return installTailwind()
+	}
 	if kind != "react" && kind != "vue" {
 		return installPackage(args)
 	}

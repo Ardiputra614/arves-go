@@ -61,6 +61,7 @@ func restorable(api bool) map[string]string {
 	if !api {
 		m["resources/views/layouts/app.html"] = "web/layout.html.tmpl"
 		m["public/app.css"] = "web/app.css.tmpl"
+		m["resources/css/app.css"] = "web/tailwind.css.tmpl"
 	}
 	return m
 }
@@ -85,6 +86,7 @@ func projectData() (project, error) {
 		}
 	}
 	p.Docs = projectDocs()
+	p.Tailwind = usesTailwind()
 	return p, nil
 }
 

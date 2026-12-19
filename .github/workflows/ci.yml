@@ -53,6 +53,27 @@ jobs:
           name: panel-screenshots
           path: .github/browser-check/shots
 
+  tailwind:
+    name: tailwind css
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: pinned Tailwind downloads match their checksums
+        run: go test -count=1 -run TestTailwindPins -v ./cmd/arves
+        env:
+          ARVES_TAILWIND_NET: "1"
+      - name: a new project builds its CSS with Tailwind
+        run: |
+          go build -o /tmp/arves ./cmd/arves
+          cd /tmp && /tmp/arves new toko --framework "$GITHUB_WORKSPACE"
+          cd toko && /tmp/arves build
+          head -c 200 public/app.css; echo
+          grep -q "tailwindcss v4" public/app.css
+          grep -q "\.card" public/app.css
+
   sqlserver:
     name: test (sqlserver)
     runs-on: ubuntu-latest

@@ -5,6 +5,15 @@
 import puppeteer from "puppeteer";
 import { mkdirSync } from "node:fs";
 
+// A few small JPEGs are also printed into the log, for reviewers who cannot
+// download artifacts.
+const printed = new Set(["desktop-light_admin_", "desktop-dark_admin_products", "desktop-light_admin_products_create", "phone-light_admin_products", "phone-dark_menu_open"]);
+async function logShot(page, name) {
+  if (!printed.has(name)) return;
+  const b64 = await page.screenshot({ type: "jpeg", quality: 45, encoding: "base64" });
+  console.log(`SHOT-BEGIN ${name}\n${b64}\nSHOT-END`);
+}
+
 const base = process.env.BASE_URL || "http://127.0.0.1:8099";
 const pass = process.env.KATALOG_ADMIN_PASSWORD;
 const pages = ["/admin/", "/admin/products", "/admin/products?q=kopi", "/admin/products/create", "/admin/categories", "/"];
@@ -15,7 +24,8 @@ mkdirSync("shots", { recursive: true });
 const browser = await puppeteer.launch({ args: ["--no-sandbox"] });
 for (const [sizeName, viewport] of Object.entries(sizes)) {
   for (const scheme of ["light", "dark"]) {
-    const page = await browser.newPage();
+    const ctx = await browser.createBrowserContext(); // own cookies, like a fresh visitor
+    const page = await ctx.newPage();
     await page.setViewport(viewport);
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     const tag = `${sizeName}-${scheme}`;
@@ -36,8 +46,9 @@ for (const [sizeName, viewport] of Object.entries(sizes)) {
       if (sideways > 1) problems.push(`${tag} ${path} scrolls sideways by ${sideways}px`);
       const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
       if (path.startsWith("/admin") && dark !== (scheme === "dark")) problems.push(`${tag} ${path} theme does not follow the device`);
-      const name = `${tag}${path.replace(/[^a-z0-9]+/gi, "_")}.png`;
-      await page.screenshot({ path: `shots/${name}`, fullPage: true });
+      const name = `${tag}${path.replace(/[^a-z0-9]+/gi, "_")}`;
+      await page.screenshot({ path: `shots/${name}.png`, fullPage: true });
+      await logShot(page, name);
     }
 
     // controls
@@ -53,13 +64,14 @@ for (const [sizeName, viewport] of Object.entries(sizes)) {
       await page.click("#menu");
       if (!(await page.evaluate(() => document.body.classList.contains("open")))) problems.push(`${tag} phone menu did not open`);
       await page.screenshot({ path: `shots/${tag}_menu_open.png` });
+      await logShot(page, `${tag}_menu_open`);
       await page.click("#shade");
     }
     const before = await page.evaluate(() => document.documentElement.classList.contains("dark"));
     await page.click("#theme");
     const after = await page.evaluate(() => document.documentElement.classList.contains("dark"));
     if (before === after) problems.push(`${tag} theme button did nothing`);
-    await page.close();
+    await ctx.close();
   }
 }
 await browser.close();

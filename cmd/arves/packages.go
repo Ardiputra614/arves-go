@@ -21,6 +21,25 @@ const providersFile = "app/providers/providers.go"
 // trusted sources need no warning; anything else asks for --yes first.
 var trusted = []string{"github.com/Ardiputra614/"}
 
+// official are packages kept in the framework repo but outside the core,
+// installed by short name: arves install telegram.
+var official = map[string]string{
+	"telegram": "github.com/Ardiputra614/arves-go/packages/telegram",
+	"whatsapp": "github.com/Ardiputra614/arves-go/packages/whatsapp",
+}
+
+// expand turns a short name (with an optional @version) into its module path.
+func expand(pkg string) string {
+	name, ver, hasVer := strings.Cut(pkg, "@")
+	if full, ok := official[name]; ok {
+		if hasVer {
+			return full + "@" + ver
+		}
+		return full
+	}
+	return pkg
+}
+
 // manifest is arves-package.json at the root of a package.
 type manifest struct {
 	Name        string            `json:"name"`
@@ -132,6 +151,7 @@ func installThirdParty(args []string) error {
 	if pkg == "panel" {
 		return installPanel(mod)
 	}
+	pkg = expand(pkg)
 	if !strings.Contains(pkg, "/") || strings.ContainsAny(pkg, " ;|&$`") {
 		return errs.New("ARV-CLI-003", pkg)
 	}
@@ -199,7 +219,7 @@ func remove(args []string) error {
 	if len(args) == 0 {
 		return errs.New("ARV-CLI-001", "remove (name a package)")
 	}
-	target := args[0]
+	target := expand(args[0])
 	if target == "panel" {
 		target = mod + "/app/panel"
 	}

@@ -60,6 +60,7 @@ Usage:
   arves install react|vue          optional frontend islands with Vite
   arves install tailwind           Tailwind CSS without Node (on by default in new projects)
   arves install panel              ARVES Panel admin at /admin
+  arves install telegram|whatsapp  notification channels, used with notify.Via("telegram")
   arves install <module> [--yes]   a third-party package (asks first for unknown sources)
   arves remove <package>
   arves make:resource <Model>      a panel page for a model

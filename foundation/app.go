@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Ardiputra614/arves-go/config"
+	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/errs"
 	"github.com/Ardiputra614/arves-go/middleware"
 	"github.com/Ardiputra614/arves-go/router"
@@ -54,6 +55,8 @@ type App struct {
 	Kernel *web.Kernel
 	Views  *view.Engine
 	Logger *slog.Logger
+	// DB is the default database connection, opened when DB_CONNECTION is set.
+	DB *database.DB
 }
 
 // New builds the app. Routes are added to app.Router afterwards.
@@ -91,6 +94,18 @@ func New(cfg config.App, opt Options) (*App, error) {
 	}
 	r.Use(middleware.RequestID, middleware.Logger(log),
 		middleware.SecureHeaders(cfg.IsProduction(), opt.CSP), middleware.BodyLimit(limit))
+	if dbc := database.ConfigFromEnv(""); dbc.Connection != "" {
+		db, err := database.Open("default", dbc)
+		if err != nil {
+			return nil, err
+		}
+		db.Logger = log
+		database.Add("default", db)
+		a.DB = db
+		if cfg.Debug {
+			r.Use(database.DetectN1(log, 5))
+		}
+	}
 	if opt.CORS != nil {
 		r.Use(middleware.CORS(*opt.CORS))
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/Ardiputra614/arves-go/errs"
 	"github.com/Ardiputra614/arves-go/middleware"
 	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/secure"
 	"github.com/Ardiputra614/arves-go/view"
 	"github.com/Ardiputra614/arves-go/web"
 )
@@ -57,6 +58,8 @@ type App struct {
 	Logger *slog.Logger
 	// DB is the default database connection, opened when DB_CONNECTION is set.
 	DB *database.DB
+	// Keys encrypts and signs with APP_KEY (and APP_PREVIOUS_KEYS).
+	Keys *secure.Keyring
 }
 
 // New builds the app. Routes are added to app.Router afterwards.
@@ -94,6 +97,21 @@ func New(cfg config.App, opt Options) (*App, error) {
 	}
 	r.Use(middleware.RequestID, middleware.Logger(log),
 		middleware.SecureHeaders(cfg.IsProduction(), opt.CSP), middleware.BodyLimit(limit))
+	key := cfg.Key
+	if key == "" {
+		key = secure.RandomToken(32)
+		log.Warn("APP_KEY is empty; sessions reset on every restart. Run: arves key:generate")
+	}
+	keys, err := secure.NewKeyring(key, os.Getenv("APP_PREVIOUS_KEYS"))
+	if err != nil {
+		return nil, errs.New("ARV-CFG-006").Wrap(err)
+	}
+	a.Keys = keys
+	secure.SetDefault(keys)
+	if !cfg.API {
+		r.Use(web.Sessions(keys, web.SessionOptions{Secure: cfg.IsProduction()}), web.CSRF)
+	}
+
 	if dbc := database.ConfigFromEnv(""); dbc.Connection != "" {
 		db, err := database.Open("default", dbc)
 		if err != nil {
@@ -116,6 +134,18 @@ func New(cfg config.App, opt Options) (*App, error) {
 		return c.JSON(http.StatusOK, web.Map{"status": "ok", "app": cfg.Name})
 	}).Name("healthz")
 	return a, nil
+}
+
+// Signed is middleware that only lets through URLs made by a.Keys.SignURL
+// that are untouched and not expired; others get 403.
+func (a *App) Signed(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.Keys.CheckURL(r.URL) {
+			http.Error(w, "403 this link is invalid or has expired", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Handler returns the app as an http.Handler, handy for tests.

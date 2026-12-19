@@ -24,9 +24,15 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `database/seed` seeder dan factory.
 - `cmd/arves` CLI: `new`, `serve`, `make:*`, `key:generate`; perintah database diteruskan ke app (`go run . migrate`). Template proyek ada di `cmd/arves/stubs` dengan pembatas `[[ ]]`.
 - `foundation/console.go` perintah app: serve, migrate, migrate:rollback, migrate:status, db:seed, route:list.
+- `secure` enkripsi AES-GCM, tanda tangan HMAC, link bertanda tangan, rotasi kunci, kolom `Encrypted`.
+- `validate` aturan tag `validate:"..."`, pesan EN/ID.
+- `web/session.go` sesi cookie terenkripsi dan CSRF; `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
+- `safehttp` klien HTTP anti SSRF.
+- `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
 - `examples/halo` contoh terkecil.
 
 ## Progres
 - Tahap 1 (inti web): selesai, PR #1.
 - Tahap 2 (database): selesai, PR #2.
-- Tahap 3 (CLI): selesai di branch `tahap-3-cli`.
+- Tahap 3 (CLI): selesai, PR #3.
+- Tahap 4 (form dan keamanan): selesai di branch `tahap-4-keamanan`.

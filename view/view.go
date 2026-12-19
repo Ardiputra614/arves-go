@@ -218,7 +218,38 @@ func (e *Engine) funcs() template.FuncMap {
 			}
 			return t.In(loc).Format("2 Jan 2006 15:04")
 		},
-		"dict":  Dict,
+		"dict": Dict,
+		"csrf_field": func(data any) template.HTML {
+			return template.HTML(`<input type="hidden" name="_token" value="` + template.HTMLEscapeString(str(lookup(data, "_csrf"))) + `">`)
+		},
+		"csrf_token": func(data any) string { return str(lookup(data, "_csrf")) },
+		"old": func(data any, field string, def ...any) any {
+			if m, ok := lookup(data, "_old").(map[string]any); ok {
+				if v, ok := m[field]; ok {
+					return v
+				}
+			}
+			if len(def) > 0 {
+				return def[0]
+			}
+			return ""
+		},
+		"error": func(data any, field string) string {
+			if m, ok := lookup(data, "_errors").(map[string][]string); ok && len(m[field]) > 0 {
+				return m[field][0]
+			}
+			return ""
+		},
+		"has_errors": func(data any) bool {
+			m, _ := lookup(data, "_errors").(map[string][]string)
+			return len(m) > 0
+		},
+		"flash": func(data any, key string) any {
+			if m, ok := lookup(data, "_flash").(map[string]any); ok {
+				return m[key]
+			}
+			return nil
+		},
 		"upper": strings.ToUpper,
 		"lower": strings.ToLower,
 	}
@@ -226,6 +257,20 @@ func (e *Engine) funcs() template.FuncMap {
 		fm[k] = v
 	}
 	return fm
+}
+
+func lookup(data any, key string) any {
+	if m, ok := data.(map[string]any); ok {
+		return m[key]
+	}
+	return nil
+}
+
+func str(v any) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
 }
 
 // Rupiah formats a number as Indonesian rupiah, for example Rp1.250.000.

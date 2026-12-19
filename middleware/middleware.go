@@ -6,9 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
+	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/web"
@@ -185,4 +188,66 @@ func CORS(o CORSOptions) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// RateLimit allows each client limit requests per window, then answers 429
+// with Retry-After. The client is the remote IP unless key says otherwise
+// (for example the logged-in user id). Counts are kept in memory, per app
+// instance.
+func RateLimit(limit int, window time.Duration, key func(*http.Request) string) func(http.Handler) http.Handler {
+	if key == nil {
+		key = ClientIP
+	}
+	type bucket struct {
+		count int
+		reset time.Time
+	}
+	var mu sync.Mutex
+	buckets := map[string]*bucket{}
+	go func() {
+		for range time.Tick(window) {
+			mu.Lock()
+			now := time.Now()
+			for k, b := range buckets {
+				if now.After(b.reset) {
+					delete(buckets, k)
+				}
+			}
+			mu.Unlock()
+		}
+	}()
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			k, now := key(r), time.Now()
+			mu.Lock()
+			b := buckets[k]
+			if b == nil || now.After(b.reset) {
+				b = &bucket{reset: now.Add(window)}
+				buckets[k] = b
+			}
+			b.count++
+			over, wait := b.count > limit, b.reset.Sub(now)
+			left := limit - b.count
+			mu.Unlock()
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(max(left, 0)))
+			if over {
+				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+				http.Error(w, "429 too many requests: please wait and try again", http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// ClientIP returns the remote IP of a request. It does not trust
+// X-Forwarded-For, which anyone can send; put the app behind a proxy that
+// sets RemoteAddr correctly, or pass your own key to RateLimit.
+func ClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }

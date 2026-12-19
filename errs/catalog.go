@@ -70,6 +70,18 @@ var catalog = map[string]entry{
 			Fix:     "isi APP_ENV=local saat coding dan APP_ENV=production di server.",
 		},
 	},
+	"ARV-CFG-006": {
+		EN: Text{
+			Message: "APP_KEY or APP_PREVIOUS_KEYS cannot be used",
+			Cause:   "a key is shorter than 32 bytes or its base64 is broken.",
+			Fix:     "run arves key:generate for a new APP_KEY.",
+		},
+		ID: Text{
+			Message: "APP_KEY atau APP_PREVIOUS_KEYS tidak bisa dipakai",
+			Cause:   "ada kunci yang kurang dari 32 byte atau base64-nya rusak.",
+			Fix:     "jalankan arves key:generate untuk APP_KEY baru.",
+		},
+	},
 	"ARV-ROUTE-001": {
 		EN: Text{
 			Message: "route name %q is used twice",

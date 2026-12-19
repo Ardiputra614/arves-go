@@ -19,9 +19,12 @@ type Session struct {
 	Flashes map[string]any `json:"f,omitempty"` // read once, on the next request
 	Token   string         `json:"t"`           // CSRF token
 	Expires int64          `json:"e"`
-	old     map[string]any // flashes from the previous request
-	changed bool
-	fresh   bool // no valid session cookie came with the request
+	// Remember keeps the session this many seconds instead of the normal
+	// lifetime ("remember me"); 0 uses SessionOptions.Lifetime.
+	Remember int64          `json:"rm,omitempty"`
+	old      map[string]any // flashes from the previous request
+	changed  bool
+	fresh    bool // no valid session cookie came with the request
 }
 
 // Get returns a value, or nil.
@@ -51,6 +54,13 @@ func (s *Session) Flash(key string, v any) {
 	s.changed = true
 }
 
+// RememberFor keeps this session for d, even after the browser closes, for a
+// "remember me" box. Each visit in the second half of d extends it again.
+func (s *Session) RememberFor(d time.Duration) {
+	s.Remember = int64(d.Seconds())
+	s.changed = true
+}
+
 // Flashed returns a value flashed by the previous request.
 func (s *Session) Flashed(key string) any { return s.old[key] }
 
@@ -58,6 +68,7 @@ func (s *Session) Flashed(key string) any { return s.old[key] }
 // Call it on login and logout to stop session fixation.
 func (s *Session) Regenerate() {
 	s.Values = map[string]any{}
+	s.Remember = 0
 	s.Token = secure.RandomToken(32)
 	s.changed = true
 }
@@ -114,6 +125,9 @@ func load(keys *secure.Keyring, r *http.Request, o SessionOptions) *Session {
 				if len(s.old) > 0 {
 					s.changed = true // flashes were read; save without them
 				}
+				if s.Remember > 0 && s.Expires-time.Now().Unix() < s.Remember/2 {
+					s.changed = true // a remembered session slides forward
+				}
 				return s
 			}
 		}
@@ -125,7 +139,11 @@ func saveSession(keys *secure.Keyring, w http.ResponseWriter, s *Session, o Sess
 	if !s.changed {
 		return
 	}
-	s.Expires = time.Now().Add(o.Lifetime).Unix()
+	life := o.Lifetime
+	if s.Remember > 0 {
+		life = time.Duration(s.Remember) * time.Second
+	}
+	s.Expires = time.Now().Add(life).Unix()
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return
@@ -136,7 +154,7 @@ func saveSession(keys *secure.Keyring, w http.ResponseWriter, s *Session, o Sess
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: o.Name, Value: val, Path: "/", HttpOnly: true, Secure: o.Secure,
-		SameSite: http.SameSiteLaxMode, MaxAge: int(o.Lifetime.Seconds()),
+		SameSite: http.SameSiteLaxMode, MaxAge: int(life.Seconds()),
 	})
 }
 

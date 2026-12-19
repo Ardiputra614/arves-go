@@ -1,0 +1,9 @@
+<h1>Forgot password</h1>
+<form method="post" action="/password/forgot" class="card">
+  {{csrf_field .}}
+  {{with flash . "status"}}<p><strong>{{.}}</strong></p>{{end}}
+  <label>Email <input type="email" name="email" value="{{old . "email"}}" required autocomplete="email"></label>
+  <small>{{error . "email"}}</small>
+  <button class="btn">Send reset link</button>
+  <p><a href="{{route "login"}}">Back to log in</a></p>
+</form>

@@ -1,0 +1,8 @@
+<h1>Confirm your password</h1>
+<form method="post" action="/password/confirm" class="card">
+  {{csrf_field .}}
+  <p>This is a sensitive step, so please type your password again.</p>
+  <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+  <small>{{error . "password"}}</small>
+  <button class="btn">Confirm</button>
+</form>

@@ -50,4 +50,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 7 (paket dan ARVES Panel): selesai, PR #7.
 - Tahap 8 (contoh nyata): selesai, PR #8.
 - Tahap 9 (pelengkap): selesai, PR #9.
-- Tahap 10 (CLI lengkap): selesai di branch `tahap-10-cli`. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.
+- Tahap 10 (CLI lengkap): selesai, PR #10.
+- Tahap 11 (auth lengkap, paket `oauth`): selesai di branch `tahap-11-auth`. Kode CLI baru di `cmd/arves/maint.go`, perintah app baru di `foundation/console.go`.

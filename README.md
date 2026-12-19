@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 10 (CLI lengkap)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 11 (auth lengkap)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -288,6 +288,8 @@ Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, 
 
 `arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
 
+Juga ada lupa password (link 1 jam yang mati setelah dipakai karena terikat ke password lama, jawaban sama untuk email terdaftar atau tidak), kotak "ingat saya" (sesi 30 hari, `auth.Remember`), dan halaman konfirmasi password untuk langkah penting (`auth.PasswordConfirmed`).
+
 Setelah daftar, pengguna menerima email berisi link bertanda tangan yang berlaku 1 jam (`auth.VerifyURL`). Link berhenti berlaku jika email diganti. Halaman yang butuh email terverifikasi dijaga dengan `auth.Verified("/email/verify", a.IsVerified)`. Saat bukan production dan `MAIL_DRIVER=log`, isi email (termasuk link) tampil di log supaya bisa dicoba.
 
 ```go
@@ -302,6 +304,23 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 - **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API.
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
 - **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR, `auth.VerifyTOTP`. Simpan secret di kolom `secure.Encrypted`.
+
+### Keamanan akun lainnya
+
+- **Perangkat yang sedang login:** `auth.RegisterMigrations()` dan `g.Use(auth.Track(app.DB))`, lalu `auth.Devices(c, db)`, `auth.LogoutOthers(c, db)` (misalnya setelah ganti password), `auth.LogoutDevice` dan `auth.LogoutEverywhere`. Sesi yang barisnya dihapus langsung keluar di request berikutnya.
+- **Kode cadangan 2FA:** `plain, hashes := auth.RecoveryCodes(8)`; tampilkan `plain` sekali, simpan `hashes`. `auth.UseRecoveryCode(hashes, kode)` mengembalikan sisa hash; satu kode hanya berlaku sekali.
+- **Login Google dan GitHub:** paket `oauth` (alur authorization code dengan PKCE dan state sekali pakai):
+
+```go
+google := oauth.Google(os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET"), app.Config.URL+"/auth/google/callback")
+r.Get("/auth/google", google.Redirect)
+r.Get("/auth/google/callback", func(c *web.Context) error {
+    u, err := google.Callback(c) // u.Provider, u.ID, u.Email, u.EmailVerified, u.Name, u.Avatar
+    ...
+})
+```
+
+Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri.
 
 ### Layanan bawaan di `app`
 
@@ -433,6 +452,7 @@ Lihat [.env.example](.env.example).
 8. **Contoh nyata** (selesai): app katalog di `examples/katalog`.
 9. **Pelengkap** (selesai): verifikasi email di `make:auth`, WebSocket, update otomatis saat data berubah, upsert SQL Server, cek panel di Chrome.
 10. **CLI lengkap** (selesai): generator job, mail, notifikasi, event, channel, request, view, komponen, widget; migrate:fresh, model:prune, queue:failed/retry, schedule:list/run, backup:verify/clean, log harian dan log:tail, explain, key:rotate, test, doctor --fix, file:restore, agents:update, upgrade.
+11. **Auth lengkap** (selesai): lupa password, ingat saya, konfirmasi password, kode cadangan 2FA, daftar perangkat dan keluar dari perangkat lain, login Google dan GitHub.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

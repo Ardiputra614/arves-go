@@ -1,0 +1,8 @@
+<h1>Choose a new password</h1>
+<form method="post" action="{{.Action}}" class="card">
+  {{csrf_field .}}
+  <label>New password <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+  <small>{{error . "password"}}</small>
+  <label>Repeat it <input type="password" name="password_confirmation" required autocomplete="new-password"></label>
+  <button class="btn">Save password</button>
+</form>

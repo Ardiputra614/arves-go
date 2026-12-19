@@ -5,6 +5,9 @@
   <small>{{error . "email"}}</small>
   <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
   <small>{{error . "password"}}</small>
+  <label><input type="checkbox" name="remember" value="1"> Ingat saya</label>
+  {{with flash . "status"}}<p><strong>{{.}}</strong></p>{{end}}
   <button class="btn">Masuk</button>
+  <p><a href="/password/forgot">Lupa password?</a></p>
   <p>Belum punya akun? <a href="{{route "register"}}">Daftar</a></p>
 </form>

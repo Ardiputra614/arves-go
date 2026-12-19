@@ -1,0 +1,8 @@
+<a class="card product" href="{{route "product" .Slug}}">
+  <span class="cat">{{with .Category}}{{.Name}}{{end}}</span>
+  <h3>{{.Name}}</h3>
+  <div class="row between">
+    <b class="price">{{rupiah .Price}}</b>
+    {{if eq .Stock 0}}<span class="badge out">Habis</span>{{else}}<span class="badge">Stok {{.Stock}}</span>{{end}}
+  </div>
+</a>

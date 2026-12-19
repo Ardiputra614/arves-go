@@ -501,7 +501,7 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 			}
 			s := "INSERT INTO " + d.Quote(q.m.table) + " (" + strings.Join(names, ", ") + ") VALUES " + strings.Join(groups, ", ")
 			if upsert {
-				s += d.Upsert(unique, update)
+				s += d.Upsert(unique, update, q.m.deleted != nil)
 			}
 			res, err := tx.Exec(ctx, rebind(d, s), args...)
 			if err != nil {

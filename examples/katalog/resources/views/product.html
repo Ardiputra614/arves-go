@@ -1,0 +1,8 @@
+<a class="back" href="{{route "home"}}">Kembali ke katalog</a>
+<article class="card detail">
+  <span class="cat">{{with .Product.Category}}{{.Name}}{{end}}</span>
+  <h1>{{.Product.Name}}</h1>
+  <p class="price big">{{rupiah .Product.Price}}</p>
+  <p>{{.Product.Description}}</p>
+  <dl class="meta"><dt>SKU</dt><dd>{{.Product.SKU}}</dd><dt>Stok</dt><dd>{{if eq .Product.Stock 0}}Habis{{else}}{{.Product.Stock}}{{end}}</dd></dl>
+</article>

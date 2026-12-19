@@ -66,6 +66,7 @@ type Field struct {
 	required bool
 	min, max *float64
 	options  []Option
+	load     func() []Option
 	help     string
 }
 
@@ -104,6 +105,10 @@ func Select(col string, values ...string) *Field {
 // Options replaces the choices of a select, for labels that differ from values.
 func (f *Field) Options(o ...Option) *Field { f.options = o; return f }
 
+// OptionsFrom loads the choices each time the form is shown or checked, for
+// choices that live in a table, such as categories added after start up.
+func (f *Field) OptionsFrom(fn func() []Option) *Field { f.load = fn; return f }
+
 // Label sets the label.
 func (f *Field) Label(s string) *Field { f.label = s; return f }
 
@@ -134,7 +139,12 @@ func (f *Field) Kind() string { return f.kind }
 func (f *Field) IsRequired() bool { return f.required }
 
 // Choices returns the select options.
-func (f *Field) Choices() []Option { return f.options }
+func (f *Field) Choices() []Option {
+	if f.load != nil {
+		return f.load()
+	}
+	return f.options
+}
 
 // HelpText returns the hint.
 func (f *Field) HelpText() string { return f.help }
@@ -162,7 +172,7 @@ func (f *Field) check(v string) string {
 		}
 	case "select":
 		ok := false
-		for _, o := range f.options {
+		for _, o := range f.Choices() {
 			ok = ok || o.Value == v
 		}
 		if !ok {

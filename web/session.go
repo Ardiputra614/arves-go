@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/secure"
@@ -20,6 +21,7 @@ type Session struct {
 	Expires int64          `json:"e"`
 	old     map[string]any // flashes from the previous request
 	changed bool
+	fresh   bool // no valid session cookie came with the request
 }
 
 // Get returns a value, or nil.
@@ -116,7 +118,7 @@ func load(keys *secure.Keyring, r *http.Request, o SessionOptions) *Session {
 			}
 		}
 	}
-	return &Session{Token: secure.RandomToken(32), changed: true}
+	return &Session{Token: secure.RandomToken(32), changed: true, fresh: true}
 }
 
 func saveSession(keys *secure.Keyring, w http.ResponseWriter, s *Session, o SessionOptions) {
@@ -163,10 +165,17 @@ func (w *sessionWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // CSRF refuses POST, PUT, PATCH and DELETE requests that do not carry the
 // session's token in the _token form field or the X-CSRF-Token header.
 // Put {{csrf_field .}} in every form; htmx can send the header from a meta tag.
+// A request with an "Authorization: Bearer" header and no session cookie is an
+// API client, not a browser form, so it skips the check: browsers never add
+// that header to a cross-site request on their own.
 func CSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if bearerOnly(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -181,4 +190,14 @@ func CSRF(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bearerOnly reports an API call: a Bearer token and no session cookie.
+func bearerOnly(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	if len(h) < 8 || !strings.EqualFold(h[:7], "bearer ") {
+		return false
+	}
+	s := SessionFrom(r.Context())
+	return s == nil || s.fresh
 }

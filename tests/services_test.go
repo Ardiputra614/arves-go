@@ -45,6 +45,7 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 func init() {
 	queue.RegisterMigrations()
 	notify.RegisterMigrations()
+	auth.RegisterMigrations()
 	migrate.Register("0000_00_00_000030_create_api_tokens",
 		func(s *migrate.Schema) error {
 			return s.Create("api_tokens", func(t *migrate.Table) {

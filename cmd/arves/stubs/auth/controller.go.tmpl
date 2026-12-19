@@ -29,6 +29,20 @@ type registerForm struct {
 type loginForm struct {
 	Email    string `form:"email" validate:"required,email"`
 	Password string `form:"password" validate:"required"`
+	Remember bool   `form:"remember"`
+}
+
+type forgotForm struct {
+	Email string `form:"email" validate:"required,email"`
+}
+
+type resetForm struct {
+	Password             string `form:"password" validate:"required,min=8,confirmed"`
+	PasswordConfirmation string `form:"password_confirmation"`
+}
+
+type confirmForm struct {
+	Password string `form:"password" validate:"required"`
 }
 
 // ShowRegister shows the register form.
@@ -90,6 +104,9 @@ func (AuthController) Login(c *web.Context) error {
 		return e
 	}
 	auth.Login(c, u.ID)
+	if f.Remember {
+		auth.Remember(c, 30*24*time.Hour)
+	}
 	return c.Redirect("/")
 }
 
@@ -172,4 +189,120 @@ func (a AuthController) Verify(c *web.Context) error {
 	[[- else]]
 	return c.Redirect("/")
 	[[- end]]
+}
+
+// ---- forgot and reset password ----
+
+// ShowForgot asks for the email address.
+func (a AuthController) ShowForgot(c *web.Context) error {
+	[[- if .API]]
+	return c.JSON(http.StatusOK, web.Map{"send": "POST /password/forgot with email"})
+	[[- else]]
+	return c.View("auth/forgot", web.Map{"Title": "Forgot password"})
+	[[- end]]
+}
+
+// SendReset emails a reset link. The answer is the same whether or not the
+// email has an account, so nobody can use this page to find accounts.
+func (a AuthController) SendReset(c *web.Context) error {
+	var f forgotForm
+	if err := c.Validate(&f); err != nil {
+		return err
+	}
+	u, err := models.Users().Where("email", strings.ToLower(f.Email)).First(c.Context())
+	if err == nil {
+		link := auth.ResetURL(a.App.Keys, a.App.Config.URL, u.ID, u.Password, time.Hour)
+		if err := a.App.Mailer.Send(c.Context(), mail.Message{
+			To:      []string{u.Email},
+			Subject: "Reset your password",
+			Text:    "Hi " + u.Name + ",\n\nOpen this link within an hour to choose a new password:\n" + link + "\n\nIf you did not ask for this, ignore this email; your password stays the same.",
+		}); err != nil {
+			return err
+		}
+	} else if !database.IsNotFound(err) {
+		return err
+	}
+	[[- if .API]]
+	return c.JSON(http.StatusAccepted, web.Map{"message": "If the email has an account, a link is on its way."})
+	[[- else]]
+	c.Session().Flash("status", "If the email has an account, a link is on its way.")
+	return c.Redirect("/password/forgot")
+	[[- end]]
+}
+
+func (a AuthController) resetUser(c *web.Context) (models.User, error) {
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	u, err := models.Users().Find(c.Context(), id)
+	if database.IsNotFound(err) || (err == nil && !auth.CheckResetLink(a.App.Keys, c.Request, u.ID, u.Password)) {
+		return u, web.Abort(http.StatusForbidden, "this link is wrong, expired or already used")
+	}
+	return u, err
+}
+
+// ShowReset shows the new password form when the link is valid.
+func (a AuthController) ShowReset(c *web.Context) error {
+	if _, err := a.resetUser(c); err != nil {
+		return err
+	}
+	[[- if .API]]
+	return c.JSON(http.StatusOK, web.Map{"valid": true})
+	[[- else]]
+	return c.View("auth/reset", web.Map{"Title": "New password", "Action": c.Request.URL.RequestURI()})
+	[[- end]]
+}
+
+// Reset saves the new password. The link stops working at once, because it
+// is tied to the old password.
+func (a AuthController) Reset(c *web.Context) error {
+	u, err := a.resetUser(c)
+	if err != nil {
+		return err
+	}
+	var f resetForm
+	if err := c.Validate(&f); err != nil {
+		return err
+	}
+	if u.Password, err = auth.Hash(f.Password); err != nil {
+		return err
+	}
+	if err := models.Users().Save(c.Context(), &u); err != nil {
+		return err
+	}
+	auth.Logout(c)
+	[[- if .API]]
+	return c.JSON(http.StatusOK, web.Map{"message": "Password changed. Log in with the new one."})
+	[[- else]]
+	c.Session().Flash("status", "Password changed. Log in with the new one.")
+	return c.Redirect("/login")
+	[[- end]]
+}
+
+// ---- confirm password before important actions ----
+
+// ShowConfirm asks for the password again.
+func (a AuthController) ShowConfirm(c *web.Context) error {
+	[[- if .API]]
+	return c.JSON(http.StatusOK, web.Map{"send": "POST /password/confirm with password"})
+	[[- else]]
+	return c.View("auth/confirm", web.Map{"Title": "Confirm password"})
+	[[- end]]
+}
+
+// Confirm checks the password and goes back to the page that asked for it.
+func (a AuthController) Confirm(c *web.Context) error {
+	var f confirmForm
+	if err := c.Validate(&f); err != nil {
+		return err
+	}
+	u, err := models.Users().Find(c.Context(), auth.ID(c))
+	if err != nil {
+		return err
+	}
+	if !auth.Check(u.Password, f.Password) {
+		e := validate.Errors{}
+		e.Add("password", "the password is wrong")
+		return e
+	}
+	auth.ConfirmPassword(c)
+	return c.Redirect(auth.Intended(c, "/"))
 }

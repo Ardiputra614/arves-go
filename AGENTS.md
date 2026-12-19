@@ -65,4 +65,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai, PR #15.
 - Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai, PR #16.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
-- Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): branch `audit-2-keamanan`.
+- Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
+- Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): branch `audit-3-queue`. Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.

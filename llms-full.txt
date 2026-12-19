@@ -352,8 +352,8 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 |---|---|
 | `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)` |
 | `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
-| `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs` |
-| `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai |
+| `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs`. Job dijamin jalan minimal sekali, jadi buat handler aman dijalankan ulang (misal cek dulu apakah email sudah terkirim) |
+| `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai. Banyak server: `app.Schedule.UseLock(schedule.DatabaseLock{DB: app.DB})` (tambah `schedule.RegisterMigrations()`) atau `schedule.RedisLock`, lalu `.OnOneServer()` di task yang cukup jalan di satu server; `.LockFor(2*time.Hour)` untuk task yang lama |
 | `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
 
 ### Lainnya
@@ -581,7 +581,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
-- Scheduler mencegah job dobel di satu proses saja. Jalankan `schedule` di satu server.
+- Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi.
 - `APP_DEBUG=true` di production memberi peringatan saat app jalan (dan `arves check` menganggapnya error), karena detail error terlihat pengunjung.
 - Body form multipart yang melewati `BodyLimit` dijawab 413; `SaveUpload` memberi pesan "is too large". File sementara multipart dihapus otomatis oleh server Go setelah request.
@@ -685,7 +685,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai, PR #15.
 - Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai, PR #16.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
-- Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): branch `audit-2-keamanan`.
+- Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
+- Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): branch `audit-3-queue`. Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 
 <!-- docs/audit-2026-12.md -->
 
@@ -755,7 +756,7 @@ Diperiksa dan sudah benar (VERIFIED):
 |---|---|---|
 | 1 | Builder query aman dipakai bersama dari banyak goroutine? | VERIFIED: setiap metode menyalin; TestQueriesAreSafeToShare dengan `-race`. |
 | 2 | Upload paralel menimpa nama file? | VERIFIED: nama acak; TestSaveUploadConcurrent (30 upload paralel). |
-| 3 | Scheduler mencegah tumpang tindih hanya dalam satu proses. Di banyak server, job bisa jalan dobel. | NOT VERIFIED: belum ada kunci lintas server. Untuk sekarang jalankan `schedule` di satu server saja (sudah dicatat di README). |
+| 3 | Scheduler mencegah tumpang tindih hanya dalam satu proses. Di banyak server, job bisa jalan dobel. | FIXED di tahap 3 (lihat di bawah). |
 | 4 | Cek celah dependensi (govulncheck) belum ada. | IMPROVED: job CI `govulncheck` untuk inti dan paket resmi. Tidak bisa dijalankan di lingkungan audit karena jaringan. |
 
 Benchmark berat tidak dijalankan, sesuai batasan audit.
@@ -784,6 +785,21 @@ Diperiksa dan sudah benar (VERIFIED):
 - Transaksi rollback dites di `database/database_test.go` TestTransactionRollsBack.
 - Storage S3: nama dicek sama seperti disk lokal, ukuran dan checksum dikirim sehingga S3 menolak file yang berubah di jalan, file sementara dihapus, error S3 dibatasi 400 byte.
 
+## Lanjutan: queue dan scheduler (tahap 3)
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Di banyak server, setiap scheduler menjalankan task yang sama di menit yang sama. | `schedule/` | FIXED: `UseLock` dengan `DatabaseLock` atau `RedisLock`, dan `OnOneServer()` per task. Kunci per menit disimpan 10 menit, jadi server yang jamnya sedikit tertinggal tidak mengulang. | `database/schedulelock_test.go` TestScheduleLockAcrossServers (jalan di SQLite, PostgreSQL, MySQL, MariaDB, SQL Server di CI) |
+| 2 | `schedule:run` dari cron memulai task lagi walau run menit sebelumnya masih berjalan di proses lain. | `schedule/schedule.go` RunDue | FIXED: kunci "masih berjalan" ikut dipakai oleh `RunDue`, dengan batas `LockFor` (bawaan 1 jam) kalau server mati. | TestScheduleLockAcrossServers |
+| 3 | `schedule:work` berhenti tanpa menunggu task yang sedang berjalan. | `Run` | FIXED: task melihat context berhenti dan ditunggu. | `schedule/lock_test.go` TestTickSkipsRunningTaskAndStopsCleanly |
+| 4 | Panic di task saat `schedule:run` mematikan seluruh proses dan task berikutnya tidak jalan. | `RunDue` | FIXED: panic menjadi error, kunci tetap dilepas. | TestPanickingTaskIsAnError |
+| 5 | Menit dihitung dari jam saat timer berbunyi; timer yang sedikit cepat atau jam yang mundur bisa mengulang satu menit. | `Run` | FIXED: memakai menit yang ditunggu, bukan jam saat itu. | dibaca dari kode |
+| 6 | Pelepasan kunci yang terlambat bisa menghapus kunci milik proses lain. | (baru) | FIXED sejak awal: kunci punya pemilik acak; Redis memakai compare-and-delete. | TestScheduleLockAcrossServers, TestRedisLock |
+
+Diperiksa dan sudah benar (VERIFIED):
+- Dead-letter: job yang gagal `MaxTries` kali masuk `failed_jobs` (driver database) dan dicatat di log (driver memori); `queue:failed` dan `queue:retry` ada.
+- Job dobel: worker database mengklaim job dengan update bersyarat (`attempts` lama), dites dengan banyak worker. Job baru diambil ulang hanya kalau melewati `Timeout` + 1 menit. Job dijamin jalan minimal sekali, bukan tepat sekali; ini dicatat di README.
+
 ## Belum diperbaiki
 
 | Temuan | Tingkat | Catatan |
@@ -807,7 +823,7 @@ Skala 1 sampai 10, setelah perbaikan di atas.
 | auth, 2FA, oauth | 8 | READY |
 | secure, validate, safehttp | 8 | READY |
 | queue | 8 | READY |
-| schedule | 6 | NEEDS IMPROVEMENT (kunci lintas server) |
+| schedule | 8 | READY |
 | backup | 7 | READY |
 | realtime | 7 | READY |
 | storage, cache, notify, mail | 8 | READY |

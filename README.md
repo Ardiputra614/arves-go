@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 14 (realtime, notifikasi, S3)**. Fitur di README sudah jalan. Situs dokumentasi terpisah belum ada; dokumentasi ada di README, AGENTS.md, docs/ dan llms.txt. Lihat [Tahapan](#tahapan).
+> Status: **tahap 15 (paket notifikasi)**. Fitur di README sudah jalan. Situs dokumentasi terpisah belum ada; dokumentasi ada di README, AGENTS.md, docs/ dan llms.txt. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -437,6 +437,7 @@ p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 
 | Perintah | Fungsi |
 |---|---|
+| `arves install telegram`, `arves install whatsapp` | paket resmi saluran notifikasi, dipakai dengan `notify.Via("telegram")` |
 | `arves install panel` | paket resmi ARVES Panel |
 | `arves install github.com/kamu/paket [--yes]` | paket pihak ketiga; sumber yang belum dikenal harus dikonfirmasi dengan `--yes` setelah membaca kodenya |
 | `arves remove <paket>` | melepas paket dari app |
@@ -493,19 +494,26 @@ Arves.send("chat", { text: "halo" })
 
 Tanpa menulis JavaScript: `<tbody data-arves-channel="orders" data-arves-event="row" data-arves-swap="beforeend">` menyisipkan HTML yang dikirim server, dan `<div hx-get="/stats" hx-trigger="arves:created" data-arves-channel="orders">` memuat ulang dengan htmx. Putus koneksi tersambung lagi sendiri.
 
-**Notifikasi Telegram, WhatsApp dan webhook.**
+**Notifikasi webhook (inti) dan paket Telegram/WhatsApp.** Inti framework hanya membawa email, daftar di app (database) dan webhook bertanda tangan. Telegram dan WhatsApp Cloud API adalah paket terpisah, jadi app yang tidak memakainya tidak ikut membawa kodenya.
 
-```go
-notify.Send(ctx, notify.Message{Phone: "6281234567890", TelegramChat: chatID, Title: "Pesanan dikirim",
-    Body: "Pesanan #12 diantar.", URL: "https://toko.com/orders/12"},
-    notify.Telegram(config.Env("TELEGRAM_BOT_TOKEN", "")),
-    notify.WhatsApp(config.Env("WHATSAPP_TOKEN", ""), config.Env("WHATSAPP_PHONE_ID", "")),
-    notify.Webhook(config.Env("NOTIFY_WEBHOOK_URL", ""), config.Env("NOTIFY_WEBHOOK_SECRET", "")))
+```bash
+arves install telegram    # isi TELEGRAM_BOT_TOKEN di .env
+arves install whatsapp    # isi WHATSAPP_TOKEN dan WHATSAPP_PHONE_ID di .env
 ```
 
-- `notify.WhatsApp` memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu pakai `notify.WhatsAppTemplate` dengan template yang sudah disetujui.
-- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+```go
+msg := notify.Message{Phone: "6281234567890", TelegramChat: chatID, Title: "Pesanan dikirim",
+    Body: "Pesanan #12 diantar.", URL: "https://toko.com/orders/12"}
+notify.Send(ctx, msg,
+    notify.Webhook(config.Env("NOTIFY_WEBHOOK_URL", ""), config.Env("NOTIFY_WEBHOOK_SECRET", "")), // inti
+    notify.Via("telegram"), notify.Via("whatsapp"))                                                 // dari paket
+```
+
+- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+- `notify.Via("nama")` memakai saluran yang didaftarkan paket. Kalau paketnya belum dipasang, pengiriman gagal dengan ARV-NTF-001 yang menyebut paket yang perlu dipasang. Paketmu sendiri bisa menambah saluran dengan `notify.Extend("nama", saluran)`.
+- Paket WhatsApp memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu isi `WHATSAPP_TEMPLATE` dengan template yang sudah disetujui.
 - Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.
+- Kode paket ada di [packages/telegram](packages/telegram) dan [packages/whatsapp](packages/whatsapp). `arves remove telegram` melepasnya lagi.
 
 **Storage S3.** `storage.S3` bekerja dengan Amazon S3, Cloudflare R2, MinIO, DigitalOcean Spaces dan layanan lain yang memakai API S3, tanpa SDK.
 
@@ -540,7 +548,8 @@ Lihat [.env.example](.env.example).
 11. **Auth lengkap** (selesai): lupa password, ingat saya, konfirmasi password, kode cadangan 2FA, daftar perangkat dan keluar dari perangkat lain, login Google dan GitHub.
 12. **API** (selesai): `make:api-resource`, `api.Map`/`api.NewPage`, versi API dengan header Deprecation dan Sunset, `api:docs` untuk OpenAPI 3.1.
 13. **Tailwind** (selesai): Tailwind CSS v4 bawaan tanpa Node, unduhan dengan checksum terkunci, watch saat `serve`, minify saat `build`, `--no-tailwind`.
-14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi Telegram, WhatsApp dan webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
+14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
+15. **Paket notifikasi** (selesai): Telegram dan WhatsApp Cloud API keluar dari inti menjadi paket resmi (`arves install telegram`, `arves install whatsapp`), dipakai lewat `notify.Via`.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

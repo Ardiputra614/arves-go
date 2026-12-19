@@ -176,6 +176,22 @@ func TestSessionLoginGateAndTokens(t *testing.T) {
 	if w := call("Bearer " + plain); w.Code != 401 {
 		t.Errorf("revoked token: %d", w.Code)
 	}
+
+	// a password change revokes every token of that user, and only theirs
+	a1, _ := auth.IssueToken(context.Background(), db, 42, "phone", time.Hour)
+	a2, _ := auth.IssueToken(context.Background(), db, 42, "laptop", time.Hour)
+	other, _ := auth.IssueToken(context.Background(), db, 43, "other", time.Hour)
+	if n, err := auth.RevokeTokens(context.Background(), db, 42); err != nil || n != 2 {
+		t.Fatalf("RevokeTokens: %d %v", n, err)
+	}
+	for _, tok := range []string{a1, a2} {
+		if w := call("Bearer " + tok); w.Code != 401 {
+			t.Errorf("token still works after RevokeTokens: %d", w.Code)
+		}
+	}
+	if w := call("Bearer " + other); w.Code != 200 || w.Body.String() != "43" {
+		t.Errorf("another user's token was revoked: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func TestCacheRemember(t *testing.T) {

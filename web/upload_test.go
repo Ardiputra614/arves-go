@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Ardiputra614/arves-go/errs"
 	"github.com/Ardiputra614/arves-go/validate"
 )
 
@@ -122,5 +124,40 @@ func TestSaveUploadConcurrent(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 30 {
 		t.Fatalf("want 30 files, got %d", len(entries))
+	}
+}
+
+func TestUploadOverBodyLimitSaysTooLarge(t *testing.T) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("photo", "a.png")
+	fw.Write(append(pngBytes(t), make([]byte, 64<<10)...))
+	mw.Close()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10) // what middleware.BodyLimit does
+	c := NewContext(&Kernel{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, w, r)
+	if _, err := c.SaveUpload("photo", t.TempDir(), UploadRules{}); fieldError(err) != "is too large" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBindMultipartOverBodyLimitIs413(t *testing.T) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	mw.WriteField("name", strings.Repeat("x", 16<<10))
+	mw.Close()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	c := NewContext(&Kernel{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, w, r)
+	var f struct {
+		Name string `form:"name"`
+	}
+	var e *errs.Error
+	if err := c.Bind(&f); !errors.As(err, &e) || e.Code != "ARV-HTTP-413" {
+		t.Fatalf("got %v", err)
 	}
 }

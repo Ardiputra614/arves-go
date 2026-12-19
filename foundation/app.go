@@ -120,6 +120,9 @@ func New(cfg config.App, opt Options) (*App, error) {
 		}
 	}
 	k := &web.Kernel{Debug: cfg.Debug, API: cfg.API, Logger: log}
+	if cfg.IsProduction() && cfg.Debug {
+		log.Warn("APP_DEBUG=true in production: error details are shown to visitors; set APP_DEBUG=false")
+	}
 	a := &App{Config: cfg, Kernel: k, Logger: log}
 	if opt.Lang != nil {
 		if err := lang.Load(opt.Lang); err != nil {

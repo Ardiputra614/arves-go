@@ -3,11 +3,14 @@
 package storage
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
+	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 )
 
@@ -29,67 +32,124 @@ type Local struct {
 	BaseURL string
 }
 
-func (l Local) path(name string) (string, error) {
-	clean := path.Clean("/" + strings.ReplaceAll(name, "\\", "/"))
-	if strings.Contains(name, "..") || clean == "/" {
+// rel turns name into a clean path inside the disk, or ErrBadName.
+func rel(name string) (string, error) {
+	if strings.Contains(name, "..") || strings.ContainsRune(name, 0) {
 		return "", ErrBadName
 	}
-	return filepath.Join(l.Root, filepath.FromSlash(clean)), nil
+	clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, "\\", "/")), "/")
+	if clean == "" || clean == "." {
+		return "", ErrBadName
+	}
+	return clean, nil
+}
+
+// root opens the disk's folder with os.Root, so no name and no symlink inside
+// the folder can reach a file outside it.
+func (l Local) root() (*os.Root, error) {
+	if err := os.MkdirAll(l.Root, 0o750); err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(l.Root)
 }
 
 // Put writes a file, creating folders as needed. It writes to a temporary
 // file first, so readers never see half a file.
 func (l Local) Put(name string, r io.Reader) error {
-	p, err := l.path(name)
+	p, err := rel(name)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".upload-*")
+	rt, err := l.root()
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(tmp, r); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
+	defer rt.Close()
+	dir := path.Dir(p)
+	if dir != "." {
+		if err := rt.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+	}
+	tmp := path.Join(dir, ".upload-"+randomName())
+	f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
+	_, err = io.Copy(f, r)
+	if err == nil {
+		err = f.Sync()
 	}
-	return os.Rename(tmp.Name(), p)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = rt.Rename(tmp, p)
+	}
+	if err != nil {
+		_ = rt.Remove(tmp)
+	}
+	return err
 }
 
+func randomName() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Open opens a file for reading. The caller closes it.
 func (l Local) Open(name string) (io.ReadCloser, error) {
-	p, err := l.path(name)
+	p, err := rel(name)
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(p)
+	rt, err := l.root()
+	if err != nil {
+		return nil, err
+	}
+	defer rt.Close() // the open file stays usable
+	return rt.Open(p)
 }
 
+// Delete removes a file; a missing file is not an error.
 func (l Local) Delete(name string) error {
-	p, err := l.path(name)
+	p, err := rel(name)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+	rt, err := l.root()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	if err := rt.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
+// Exists reports whether the file is there.
 func (l Local) Exists(name string) bool {
-	p, err := l.path(name)
+	p, err := rel(name)
 	if err != nil {
 		return false
 	}
-	_, err = os.Stat(p)
+	rt, err := l.root()
+	if err != nil {
+		return false
+	}
+	defer rt.Close()
+	_, err = rt.Stat(p)
 	return err == nil
 }
 
+// URL gives the public address of the file under BaseURL. Each part of the
+// name is escaped, so spaces, "?" and "#" make a working link.
 func (l Local) URL(name string) string {
-	return strings.TrimSuffix(l.BaseURL, "/") + "/" + strings.TrimPrefix(path.Clean("/"+name), "/")
+	parts := strings.Split(strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, "\\", "/")), "/"), "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.TrimSuffix(l.BaseURL, "/") + "/" + strings.Join(parts, "/")
 }

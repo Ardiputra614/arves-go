@@ -41,6 +41,10 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 		if errors.Is(err, http.ErrMissingFile) {
 			return "", fail("is required")
 		}
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return "", fail("is too large") // the whole request passed BodyLimit
+		}
 		return "", fail("could not be read")
 	}
 	defer f.Close()

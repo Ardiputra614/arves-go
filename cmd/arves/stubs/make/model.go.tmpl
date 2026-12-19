@@ -1,0 +1,14 @@
+package models
+
+import "github.com/Ardiputra614/arves-go/database"
+
+// [[.Name]] is one row of the [[.Table]] table.
+type [[.Name]] struct {
+	database.Model
+	Name string `db:"name"`
+}
+
+// [[.PluralName]] starts a query on [[.Table]].
+func [[.PluralName]]() *database.Query[[ "[" ]][[.Name]][[ "]" ]] {
+	return database.For[[ "[" ]][[.Name]][[ "]" ]](database.Default())
+}

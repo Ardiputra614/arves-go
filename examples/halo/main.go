@@ -28,7 +28,7 @@ func main() {
 	if err != nil {
 		errs.Exit(err)
 	}
-	errs.Exit(app.Run())
+	errs.Exit(app.Start())
 }
 
 func newApp() (*foundation.App, error) {

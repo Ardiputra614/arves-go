@@ -1,0 +1,15 @@
+package seeders
+
+import (
+	"context"
+
+	"github.com/Ardiputra614/arves-go/database"
+	"github.com/Ardiputra614/arves-go/database/seed"
+)
+
+func init() {
+	seed.Register("[[.Snake]]", func(ctx context.Context, db *database.DB) error {
+		// Contoh: _, err := database.For[models.[[.Name]]](db).CreateMany(ctx, rows)
+		return nil
+	})
+}

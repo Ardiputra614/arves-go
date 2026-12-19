@@ -53,7 +53,7 @@ func New(kernel *web.Kernel) *Router {
 	}
 	kernel.URL = r.URL
 	r.mux.NotFound(kernel.Serve(func(c *web.Context) error {
-		return errs.New("ARV-ROUTE-404", c.Request.Method, c.Request.URL.Path)
+		return errs.New("ARV-ROUTE-404", c.Request.URL.Path)
 	}))
 	r.mux.MethodNotAllowed(kernel.Serve(func(c *web.Context) error {
 		return errs.New("ARV-ROUTE-405", c.Request.Method, c.Request.URL.Path)

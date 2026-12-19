@@ -1,0 +1,9 @@
+// Package controllers holds the request handlers.
+package controllers
+
+import "github.com/Ardiputra614/arves-go/web"
+
+// Ping answers so clients can check the API is up.
+func Ping(c *web.Context) error {
+	return c.JSON(200, web.Map{"message": "pong"})
+}

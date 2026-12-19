@@ -1,0 +1,11 @@
+// Package middleware holds this app's middleware.
+package middleware
+
+import "net/http"
+
+// [[.Name]] runs before the handlers it wraps. Add it with r.Use(middleware.[[.Name]]).
+func [[.Name]](next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})
+}

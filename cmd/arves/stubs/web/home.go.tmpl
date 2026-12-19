@@ -1,0 +1,9 @@
+// Package controllers holds the request handlers.
+package controllers
+
+import "github.com/Ardiputra614/arves-go/web"
+
+// Home shows the start page.
+func Home(c *web.Context) error {
+	return c.View("home", web.Map{"Title": "[[.Title]]"})
+}

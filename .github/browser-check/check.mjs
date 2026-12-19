@@ -19,6 +19,7 @@ const pass = process.env.KATALOG_ADMIN_PASSWORD;
 const pages = ["/admin/", "/admin/products", "/admin/products?q=kopi", "/admin/products/create", "/admin/categories", "/"];
 const sizes = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844, isMobile: true, hasTouch: true } };
 const problems = [];
+const settle = () => new Promise((r) => setTimeout(r, 400)); // let slide animations finish, as a person would
 mkdirSync("shots", { recursive: true });
 
 const browser = await puppeteer.launch({ args: ["--no-sandbox"] });
@@ -58,14 +59,18 @@ for (const [sizeName, viewport] of Object.entries(sizes)) {
     await page.keyboard.press("Escape");
     if (sizeName === "desktop") {
       await page.click("#mini");
+      await settle();
       if (!(await page.evaluate(() => document.body.classList.contains("mini")))) problems.push(`${tag} sidebar did not collapse`);
       await page.click("#mini");
+      await settle();
     } else {
       await page.click("#menu");
+      await settle();
       if (!(await page.evaluate(() => document.body.classList.contains("open")))) problems.push(`${tag} phone menu did not open`);
       await page.screenshot({ path: `shots/${tag}_menu_open.png` });
       await logShot(page, `${tag}_menu_open`);
       await page.click("#shade");
+      await settle();
     }
     const before = await page.evaluate(() => document.documentElement.classList.contains("dark"));
     await page.click("#theme");

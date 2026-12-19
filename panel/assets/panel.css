@@ -66,7 +66,8 @@ h1{font-size:clamp(24px,3vw,32px);line-height:1.1;letter-spacing:-.02em;margin:0
 .empty .ic{width:32px;height:32px;color:rgb(var(--acc))}
 .bar-tools{display:flex;flex-wrap:wrap;gap:10px;padding:14px;border-bottom:1px solid var(--line)}
 .field-search{flex:1;min-width:200px;height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.field-search input{border:0;outline:0;background:none;flex:1;font-size:16px}
+.field-search input{border:0!important;box-shadow:none!important;outline:0;background:none;flex:1;font-size:16px;padding:0}
+.field-search:focus-within{border-color:rgb(var(--acc));box-shadow:0 0 0 4px rgb(var(--acc)/.15)}
 select,input:not([type=checkbox]):not([type=radio]),textarea{height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 12px;font-size:16px}
 textarea{height:auto;padding:10px 12px;resize:vertical}
 select:focus,input:focus,textarea:focus{outline:0;border-color:rgb(var(--acc));box-shadow:0 0 0 4px rgb(var(--acc)/.15)}
@@ -104,7 +105,7 @@ select:focus,input:focus,textarea:focus{outline:0;border-color:rgb(var(--acc));b
 .alert{padding:12px 14px;border-radius:12px;background:rgb(var(--danger)/.1);color:rgb(var(--danger));font-weight:500}
 .money{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:var(--card);padding-left:12px}
 .money em{font-style:normal;color:var(--muted)}
-.money input{border:0;flex:1}
+.money input{border:0!important;box-shadow:none!important;background:none!important;flex:1}
 .money:focus-within{border-color:rgb(var(--acc));box-shadow:0 0 0 4px rgb(var(--acc)/.15)}
 .switch{position:relative;display:inline-block;width:48px;height:28px}
 .switch input[type=checkbox]{opacity:0;position:absolute;inset:0;cursor:pointer;z-index:1}

@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 9 (pelengkap)**, semua tahap rencana sudah dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 9 (pelengkap)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 

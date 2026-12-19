@@ -17,16 +17,16 @@ import (
 //	    Price int64  `db:"price"`
 //	}
 type Model struct {
-	ID        int64     `db:"id"`
-	CreatedAt time.Time `db:"created_at"`
-	UpdatedAt time.Time `db:"updated_at"`
+	ID        int64     `db:"id" json:"id"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // SoftDeletes makes Delete fill deleted_at instead of removing the row.
 // Deleted rows are hidden from every query unless WithTrashed or OnlyTrashed
 // is used. Restore brings them back and ForceDelete removes them for good.
 type SoftDeletes struct {
-	DeletedAt *time.Time `db:"deleted_at"`
+	DeletedAt *time.Time `db:"deleted_at" json:"deleted_at,omitempty"`
 }
 
 // Trashed reports whether the row is soft deleted.

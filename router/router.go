@@ -34,6 +34,18 @@ type registry struct {
 	names map[string]string // name -> full pattern
 	where map[string]string // name -> file:line of first use
 	errs  []error
+	all   []*RouteInfo // every route in the order added, for route:list and api:docs
+}
+
+// RouteInfo describes one route. Summary, Input and Outputs are optional
+// notes for the OpenAPI document (`arves api:docs`).
+type RouteInfo struct {
+	Method  string
+	Pattern string
+	Name    string
+	Summary string
+	Input   any         // a value of the request body type, for example requests.StoreProduct{}
+	Outputs map[int]any // status -> a value of the response type
 }
 
 // Route is one registered route. Call Name to give it a name.
@@ -42,6 +54,7 @@ type Route struct {
 	pattern string
 	file    string
 	line    int
+	info    *RouteInfo
 }
 
 // New makes a router that runs handlers through kernel.
@@ -134,7 +147,38 @@ func (r *Router) Err() error {
 func (r *Router) add(method, pattern string, h web.Handler) *Route {
 	_, file, line, _ := runtime.Caller(2)
 	r.mux.Method(method, pattern, r.kernel.Serve(h))
-	return &Route{r: r, pattern: r.prefix + pattern, file: web.ShortPath(file), line: line}
+	info := &RouteInfo{Method: method, Pattern: r.prefix + pattern}
+	r.reg.mu.Lock()
+	r.reg.all = append(r.reg.all, info)
+	r.reg.mu.Unlock()
+	return &Route{r: r, pattern: r.prefix + pattern, file: web.ShortPath(file), line: line, info: info}
+}
+
+// Describe sets a one-line summary for the API document.
+func (rt *Route) Describe(summary string) *Route { rt.info.Summary = summary; return rt }
+
+// Accepts names the request body type for the API document; validate tags
+// become its rules: r.Post(...).Accepts(requests.StoreProduct{}).
+func (rt *Route) Accepts(body any) *Route { rt.info.Input = body; return rt }
+
+// Returns names a response type for a status: .Returns(201, resources.Product{}).
+func (rt *Route) Returns(status int, body any) *Route {
+	if rt.info.Outputs == nil {
+		rt.info.Outputs = map[int]any{}
+	}
+	rt.info.Outputs[status] = body
+	return rt
+}
+
+// Routes lists every route in the order it was added.
+func (r *Router) Routes() []RouteInfo {
+	r.reg.mu.RLock()
+	defer r.reg.mu.RUnlock()
+	out := make([]RouteInfo, len(r.reg.all))
+	for i, ri := range r.reg.all {
+		out[i] = *ri
+	}
+	return out
 }
 
 // Name gives the route a name, for links: c.Route("products.show", id).
@@ -148,6 +192,7 @@ func (rt *Route) Name(name string) *Route {
 	}
 	reg.names[name] = rt.pattern
 	reg.where[name] = fmt.Sprintf("%s:%d", rt.file, rt.line)
+	rt.info.Name = name
 	return rt
 }
 

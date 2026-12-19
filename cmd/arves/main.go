@@ -30,6 +30,8 @@ Usage:
   arves make:request | make:job | make:mail | make:notification <Name>
   arves make:event | make:channel | make:component | make:widget <Name>
   arves make:view <folder/name>
+  arves make:api-resource <Model>  the JSON shape of a model for the API
+  arves api:docs [--prefix=/api]   write docs/openapi.json from the routes
   arves make:auth                  users, login, register, email check, password reset
   arves migrate                    run new migrations
   arves migrate:rollback [steps]   undo the last batch
@@ -120,6 +122,8 @@ func run(args []string) error {
 		"make:job", "make:mail", "make:notification", "make:event", "make:channel",
 		"make:request", "make:view", "make:component", "make:widget":
 		return makeFile(cmd[len("make:"):], rest)
+	case "make:api-resource":
+		return makeAPIResource(rest)
 	case "explain":
 		return explain(rest)
 	case "doctor:fix", "file:restore", "agents:update":

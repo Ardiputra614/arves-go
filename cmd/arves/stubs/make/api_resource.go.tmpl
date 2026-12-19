@@ -1,0 +1,35 @@
+// Package resources holds the JSON shape of each model. Only the fields
+// listed here leave the server, so new secret columns stay private.
+package resources
+
+import (
+[[- if .Time]]
+	"time"
+
+[[- end]]
+	"[[.Module]]/app/models"
+)
+
+// [[.Name]] is what the API shows of a [[.Snake]].
+type [[.Name]] struct {
+	ID int64 `json:"id"`
+[[- range .Fields]]
+	[[.Name]] [[.Type]] `json:"[[.JSON]]"`
+[[- end]]
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// [[.Name]]From copies the fields to show. Use it with api.Map or api.NewPage:
+//
+//	return c.JSON(200, api.Map(rows, resources.[[.Name]]From))
+func [[.Name]]From(m models.[[.Name]]) [[.Name]] {
+	return [[.Name]]{
+		ID: m.ID,
+[[- range .Fields]]
+		[[.Name]]: m.[[.Name]],
+[[- end]]
+		CreatedAt: m.CreatedAt,
+		UpdatedAt: m.UpdatedAt,
+	}
+}

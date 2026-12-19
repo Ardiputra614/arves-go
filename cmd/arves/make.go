@@ -273,3 +273,50 @@ func makeView(name string) error {
 	}
 	return write("resources/views/"+name+".html", "make/view.html.tmpl", makeData{Name: name})
 }
+
+type resField struct{ Name, Type, JSON string }
+
+// makeAPIResource writes app/resources/<model>.go from the model's fields,
+// leaving out fields tagged json:"-" (such as passwords).
+func makeAPIResource(args []string) error {
+	mod, err := projectModule()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 || !nameRule.MatchString(args[0]) {
+		return errs.New("ARV-CLI-003", strings.Join(args, " "))
+	}
+	name := pascal(args[0])
+	fields := modelFields("app/models", name)
+	if fields == nil {
+		return errs.New("ARV-CLI-011", name)
+	}
+	basic := map[string]bool{"string": true, "int": true, "int64": true, "int32": true, "float64": true, "float32": true, "bool": true, "time.Time": true}
+	var out []resField
+	hasTime := true // CreatedAt and UpdatedAt
+	skipped := []string{}
+	for _, f := range fields {
+		switch {
+		case f.hidden || f.col == "id" || f.col == "created_at" || f.col == "updated_at" || f.col == "deleted_at":
+			continue
+		case !basic[f.typ]:
+			skipped = append(skipped, f.name)
+			continue
+		}
+		t := f.typ
+		if f.ptr {
+			t = "*" + t
+		}
+		out = append(out, resField{Name: f.name, Type: t, JSON: f.col})
+	}
+	d := map[string]any{"Module": mod, "Name": name, "Snake": snakeCase(name), "Fields": out, "Time": hasTime}
+	if err := writeStub("app/resources/"+snakeCase(name)+".go", "make/api_resource.go.tmpl", d); err != nil {
+		return err
+	}
+	exec.Command("gofmt", "-w", "app/resources/"+snakeCase(name)+".go").Run()
+	fmt.Println("Created app/resources/" + snakeCase(name) + ".go")
+	if len(skipped) > 0 {
+		fmt.Println("Left out (not a plain type; add them by hand if the API should show them):", strings.Join(skipped, ", "))
+	}
+	return nil
+}

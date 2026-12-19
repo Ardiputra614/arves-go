@@ -2,7 +2,7 @@
 
 Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mudah ditulis, cepat, aman, dan ramah SEO. Perintah CLI nanti: `arves`.
 
-> Status: **tahap 11 (auth lengkap)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
+> Status: **tahap 12 (API)**. Fitur di README sudah jalan; sebagian isi dokumen rencana (misalnya `api:docs`, Tailwind bawaan, lupa password) belum dibuat. Lihat [Tahapan](#tahapan).
 
 ## Coba dalam 1 menit
 
@@ -48,6 +48,24 @@ errs.Exit(app.Run())
 | `middleware` | Request ID, log per request, header keamanan (CSP, nosniff, HSTS di production), batas ukuran body, CORS. |
 | `foundation` | Merakit semuanya, `/healthz`, timeout server, berhenti dengan rapi saat Ctrl+C. |
 | `errs` | Format error 3 baris dengan kode, file dan baris. |
+
+## API JSON
+
+```go
+r.Group("/api/v2", func(g *router.Router) {
+    g.Use(auth.Bearer(app.DB), auth.Required(""))
+    g.Get("/products", h.list).Name("api.products").Returns(200, api.Page[resources.Product]{})
+    g.Post("/products", h.store).Name("api.products.store").Describe("Create a product").
+        Accepts(requests.StoreProduct{}).Returns(201, resources.Product{})
+})
+r.Group("/api/v1", func(g *router.Router) {
+    g.Use(api.Deprecated(since, sunset, "/api/v2")) // header Deprecation, Sunset, Link
+})
+```
+
+- **Bentuk JSON:** `arves make:api-resource Product` membuat `app/resources/product.go` dari field model, tanpa field `json:"-"` seperti password. Pakai `api.Map(rows, resources.ProductFrom)` atau `api.NewPage(rows, next, resources.ProductFrom)` untuk daftar dengan cursor.
+- **Dokumen OpenAPI:** `arves api:docs` menulis `docs/openapi.json` (OpenAPI 3.1) dari semua rute di bawah `/api`: method, path, parameter, body dan jawaban dari `.Accepts`/`.Returns`, aturan `validate` (required, min, max, email, in), format error problem+json dan keamanan Bearer. Bisa juga disajikan langsung: `r.Get("/api/openapi.json", func(c *web.Context) error { api.Handler(app.Router, api.Info{Title: "Toko API"})(c.Response, c.Request); return nil })`.
+- Field `database.Model` keluar sebagai `id`, `created_at`, `updated_at` (dan `deleted_at` untuk soft delete).
 
 ## Format error 3 baris
 
@@ -210,7 +228,7 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 | `arves make:seeder Product` / `make:middleware Auth` | seeder dan middleware |
 | `arves migrate`, `migrate:rollback [n]`, `migrate:status` | menjalankan migrasi milik app |
 | `arves db:seed [nama...]` | menjalankan seeder |
-| `arves route:list` | daftar rute bernama |
+| `arves route:list` | semua rute: method, path dan nama |
 | `arves key:generate` | APP_KEY baru di `.env` |
 | `arves make:request`, `make:job`, `make:mail`, `make:notification` | input form dengan aturan, job latar belakang, email, notifikasi |
 | `arves make:event`, `make:channel` | event realtime dan aturan siapa yang boleh mendengar channel |
@@ -453,6 +471,7 @@ Lihat [.env.example](.env.example).
 9. **Pelengkap** (selesai): verifikasi email di `make:auth`, WebSocket, update otomatis saat data berubah, upsert SQL Server, cek panel di Chrome.
 10. **CLI lengkap** (selesai): generator job, mail, notifikasi, event, channel, request, view, komponen, widget; migrate:fresh, model:prune, queue:failed/retry, schedule:list/run, backup:verify/clean, log harian dan log:tail, explain, key:rotate, test, doctor --fix, file:restore, agents:update, upgrade.
 11. **Auth lengkap** (selesai): lupa password, ingat saya, konfirmasi password, kode cadangan 2FA, daftar perangkat dan keluar dari perangkat lain, login Google dan GitHub.
+12. **API** (selesai): `make:api-resource`, `api.Map`/`api.NewPage`, versi API dengan header Deprecation dan Sunset, `api:docs` untuk OpenAPI 3.1.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

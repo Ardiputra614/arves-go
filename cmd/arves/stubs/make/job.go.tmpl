@@ -1,0 +1,36 @@
+// Package jobs holds background jobs. Run workers with `arves queue:work`.
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/Ardiputra614/arves-go/queue"
+)
+
+// [[.Name]]Input is what the job needs. Keep it small: IDs, not whole rows.
+type [[.Name]]Input struct {
+	ID int64 `json:"id"`
+}
+
+func init() {
+	queue.Register("[[.Snake]]", func(ctx context.Context, payload []byte) error {
+		var in [[.Name]]Input
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return err
+		}
+		return [[.Name]](ctx, in)
+	})
+}
+
+// [[.Name]] does the work. Return an error to try again later.
+func [[.Name]](ctx context.Context, in [[.Name]]Input) error {
+	return nil
+}
+
+// Dispatch[[.Name]] puts the job on the queue:
+//
+//	jobs.Dispatch[[.Name]](ctx, app.Queue, jobs.[[.Name]]Input{ID: 7})
+func Dispatch[[.Name]](ctx context.Context, q queue.Queue, in [[.Name]]Input) error {
+	return q.Push(ctx, "[[.Snake]]", in, 0)
+}

@@ -1,0 +1,15 @@
+// Package events holds things that happen in the app and are sent to open pages.
+package events
+
+import "github.com/Ardiputra614/arves-go/realtime"
+
+// [[.Name]] happened. Add the fields pages need; they are sent as JSON.
+type [[.Name]] struct {
+	ID int64 `json:"id"`
+}
+
+// Broadcast sends the event on channel to every page listening there.
+// Call it after your database transaction has committed.
+func (e [[.Name]]) Broadcast(hub *realtime.Hub, channel string) {
+	hub.Publish(channel, "[[.Snake]]", e)
+}

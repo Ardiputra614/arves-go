@@ -25,7 +25,6 @@ func makeFile(kind string, args []string) error {
 	if err != nil {
 		return err
 	}
-	_ = mod
 	var name string
 	withMigration, api := false, apiProject()
 	for _, a := range args {
@@ -38,9 +37,18 @@ func makeFile(kind string, args []string) error {
 			name = a
 		}
 	}
+	if kind == "view" {
+		return makeView(name)
+	}
 	if !nameRule.MatchString(name) {
 		return errs.New("ARV-CLI-003", name)
 	}
+	defer func() {
+		switch kind {
+		case "job", "mail", "notification", "event", "channel", "widget":
+			exec.Command("go", "mod", "tidy").Run() // the new file may import more of ARVES GO
+		}
+	}()
 	d := makeData{Name: pascal(name), Snake: snakeCase(name), API: api, Stamp: time.Now().Format("2006_01_02_150405")}
 	d.Plural = pluralize(d.Snake)
 	d.PluralName = pascal(d.Plural)
@@ -73,6 +81,29 @@ func makeFile(kind string, args []string) error {
 		return write("database/seeders/"+d.Snake+".go", "make/seeder.go.tmpl", d)
 	case "middleware":
 		return write("app/middleware/"+d.Snake+".go", "make/middleware.go.tmpl", d)
+	case "job":
+		if err := write("app/jobs/"+d.Snake+".go", "make/job.go.tmpl", d); err != nil {
+			return err
+		}
+		fmt.Printf("\nJobs register themselves; make sure main.go imports them:\n\n\t_ \"%s/app/jobs\"\n\nSet QUEUE_DRIVER=database and run: arves queue:work\n", mod)
+		return nil
+	case "mail":
+		return write("app/mails/"+d.Snake+".go", "make/mail.go.tmpl", d)
+	case "notification":
+		return write("app/notifications/"+d.Snake+".go", "make/notification.go.tmpl", d)
+	case "event":
+		return write("app/events/"+d.Snake+".go", "make/event.go.tmpl", d)
+	case "channel":
+		return write("app/channels/"+d.Snake+".go", "make/channel.go.tmpl", d)
+	case "request":
+		return write("app/requests/"+d.Snake+".go", "make/request.go.tmpl", d)
+	case "component":
+		return write("resources/views/components/"+d.Snake+".html", "make/component.html.tmpl", d)
+	case "widget":
+		if _, err := os.Stat("app/panel"); err != nil {
+			return errs.New("ARV-PKG-004", "panel")
+		}
+		return write("app/panel/"+d.Snake+"_widget.go", "make/widget.go.tmpl", d)
 	}
 	return errs.New("ARV-CLI-001", "make:"+kind)
 }
@@ -214,4 +245,15 @@ func pluralize(s string) string {
 		return s + "es"
 	}
 	return s + "s"
+}
+
+var viewRule = regexp.MustCompile(`^[a-z0-9_-]+(/[a-z0-9_-]+)*$`)
+
+// makeView writes resources/views/<name>.html; name may have folders such as
+// products/index.
+func makeView(name string) error {
+	if !viewRule.MatchString(name) {
+		return errs.New("ARV-CLI-003", name)
+	}
+	return write("resources/views/"+name+".html", "make/view.html.tmpl", makeData{Name: name})
 }

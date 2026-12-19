@@ -26,6 +26,7 @@ type project struct {
 	Name, Title, Module, Replace string
 	API                          bool
 	DB, DSN, DBImport, Key, Lang string
+	Docs                         []string // docs/ files listed in AGENTS.md
 }
 
 var dbDefaults = map[string][2]string{

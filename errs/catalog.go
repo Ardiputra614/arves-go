@@ -517,6 +517,42 @@ var catalog = map[string]entry{
 			Fix:     "pilih nama lain, atau hapus file itu jika ingin dibuat ulang.",
 		},
 	},
+	"ARV-CLI-006": {
+		EN: Text{
+			Message: "%s refused in production",
+			Cause:   "it deletes every table and all their data.",
+			Fix:     "add --force only if you are sure, and make a backup first with backup:run.",
+		},
+		ID: Text{
+			Message: "%s ditolak di production",
+			Cause:   "perintah ini menghapus semua tabel beserta datanya.",
+			Fix:     "tambah --force hanya jika yakin, dan buat backup dulu dengan backup:run.",
+		},
+	},
+	"ARV-CLI-007": {
+		EN: Text{
+			Message: "no log file in storage/logs",
+			Cause:   "the app writes logs to the terminal unless LOG_CHANNEL=daily.",
+			Fix:     "set LOG_CHANNEL=daily in .env, start the app, then run log:tail again.",
+		},
+		ID: Text{
+			Message: "tidak ada file log di storage/logs",
+			Cause:   "app menulis log ke terminal kecuali LOG_CHANNEL=daily.",
+			Fix:     "isi LOG_CHANNEL=daily di .env, jalankan app, lalu ulangi log:tail.",
+		},
+	},
+	"ARV-CLI-008": {
+		EN: Text{Message: "unknown error code %s", Cause: "the code is not in the ARVES GO catalog.", Fix: "run arves explain with no code to list every code."},
+		ID: Text{Message: "kode error %s tidak dikenal", Cause: "kode itu tidak ada di katalog ARVES GO.", Fix: "jalankan arves explain tanpa kode untuk melihat semua kode."},
+	},
+	"ARV-CLI-009": {
+		EN: Text{Message: "%q has no built-in template", Cause: "only files that arves new writes can be restored: %[2]s.", Fix: "restore your own files with git, for example git checkout -- FILE."},
+		ID: Text{Message: "%q tidak punya template bawaan", Cause: "hanya file buatan arves new yang bisa dipulihkan: %[2]s.", Fix: "pulihkan file buatanmu lewat git, misalnya git checkout -- FILE."},
+	},
+	"ARV-CLI-010": {
+		EN: Text{Message: "AGENTS.md has no arves markers", Cause: "it was made by an older arves, so the built-in part cannot be found.", Fix: "run arves file:restore AGENTS.md --force, then copy your notes from AGENTS.md.bak."},
+		ID: Text{Message: "AGENTS.md tidak punya penanda arves", Cause: "file dibuat oleh arves lama, jadi bagian bawaannya tidak bisa ditemukan.", Fix: "jalankan arves file:restore AGENTS.md --force, lalu salin catatanmu dari AGENTS.md.bak."},
+	},
 	"ARV-PKG-001": {
 		EN: Text{
 			Message: "%s is not an official package",

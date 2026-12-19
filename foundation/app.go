@@ -14,12 +14,14 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -103,10 +105,18 @@ func New(cfg config.App, opt Options) (*App, error) {
 			level = slog.LevelDebug
 		}
 		opts := &slog.HandlerOptions{Level: level}
+		var out io.Writer = os.Stderr
+		if os.Getenv("LOG_CHANNEL") == "daily" {
+			keep, _ := strconv.Atoi(os.Getenv("LOG_DAYS"))
+			if keep <= 0 {
+				keep = 14
+			}
+			out = &dailyFile{dir: filepath.Join("storage", "logs"), keep: keep}
+		}
 		if cfg.IsProduction() || os.Getenv("LOG_FORMAT") == "json" {
-			log = slog.New(slog.NewJSONHandler(os.Stderr, opts))
+			log = slog.New(slog.NewJSONHandler(out, opts))
 		} else {
-			log = slog.New(slog.NewTextHandler(os.Stderr, opts))
+			log = slog.New(slog.NewTextHandler(out, opts))
 		}
 	}
 	k := &web.Kernel{Debug: cfg.Debug, API: cfg.API, Logger: log}

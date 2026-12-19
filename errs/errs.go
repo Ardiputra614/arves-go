@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -240,4 +241,14 @@ func clip(s string) string {
 	}
 	r := []rune(s)
 	return string(r[:MaxLine-1]) + "…"
+}
+
+// Codes lists every known error code, sorted.
+func Codes() []string {
+	out := make([]string, 0, len(catalog))
+	for c := range catalog {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
 }

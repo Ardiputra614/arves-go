@@ -1,12 +1,18 @@
 package foundation
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"github.com/Ardiputra614/arves-go/database"
+	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"os/signal"
 	"syscall"
@@ -51,6 +57,30 @@ func (a *App) Start() error {
 			fmt.Println("nothing to migrate")
 		}
 		return err
+	case "migrate:fresh":
+		if err := needDB(); err != nil {
+			return err
+		}
+		if a.Config.IsProduction() && !hasFlag(args, "--force") {
+			return errs.New("ARV-CLI-006", "migrate:fresh")
+		}
+		down, err := migrate.Down(ctx, a.DB, 1<<30)
+		if err != nil {
+			return err
+		}
+		fmt.Println("rolled back", len(down), "migrations")
+		up, err := migrate.Up(ctx, a.DB)
+		for _, n := range up {
+			fmt.Println("migrated  ", n)
+		}
+		if err != nil || !hasFlag(args, "--seed") {
+			return err
+		}
+		if err := seed.Run(ctx, a.DB); err != nil {
+			return err
+		}
+		fmt.Println("seeded")
+		return nil
 	case "migrate:rollback":
 		if err := needDB(); err != nil {
 			return err
@@ -111,6 +141,101 @@ func (a *App) Start() error {
 		}
 		fmt.Println("processing jobs, press Ctrl+C to stop")
 		return dq.Work(ctx)
+	case "queue:failed":
+		dq, ok := a.Queue.(*queue.Database)
+		if !ok {
+			return errs.New("ARV-CFG-001", "QUEUE_DRIVER=database")
+		}
+		jobs, err := dq.Failed(ctx)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tJOB\tFAILED AT\tERROR")
+		for _, j := range jobs {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", j.ID, j.Name, j.FailedAt.Format("2006-01-02 15:04"), firstLine(j.Error, 80))
+		}
+		return w.Flush()
+	case "queue:retry":
+		dq, ok := a.Queue.(*queue.Database)
+		if !ok {
+			return errs.New("ARV-CFG-001", "QUEUE_DRIVER=database")
+		}
+		var ids []int64
+		for _, s := range args[1:] {
+			if s == "all" {
+				ids = nil
+				break
+			}
+			id, err := strconv.ParseInt(s, 10, 64)
+			if err != nil {
+				return errs.New("ARV-CLI-001", "queue:retry "+s)
+			}
+			ids = append(ids, id)
+		}
+		if len(args) < 2 {
+			return errs.New("ARV-CLI-001", "queue:retry needs an id or all")
+		}
+		n, err := dq.Retry(ctx, ids...)
+		if err == nil {
+			fmt.Println("back on the queue:", n)
+		}
+		return err
+	case "schedule:list":
+		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(w, "TASK\tCRON\tNEXT RUN")
+		now := time.Now().In(a.Schedule.Location())
+		for _, t := range a.Schedule.Tasks() {
+			next := "-"
+			if n := t.Next(now); !n.IsZero() {
+				next = n.Format("2006-01-02 15:04 MST")
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\n", t.Name, t.Expr(), next)
+		}
+		return w.Flush()
+	case "schedule:run":
+		if es := a.Schedule.RunDue(ctx); len(es) > 0 {
+			return es[0]
+		}
+		return nil
+	case "model:prune":
+		if err := needDB(); err != nil {
+			return err
+		}
+		res, err := database.Prune(ctx, a.DB)
+		for t, n := range res {
+			fmt.Printf("%s: %d rows removed\n", t, n)
+		}
+		if err == nil && len(res) == 0 {
+			fmt.Println("no model is marked with database.Prunable")
+		}
+		return err
+	case "log:tail":
+		return tailLog(ctx, args[1:])
+	case "backup:verify":
+		if len(args) < 2 {
+			return errs.New("ARV-CLI-001", "backup:verify needs a file")
+		}
+		if err := backup.Verify(args[1]); err != nil {
+			return err
+		}
+		fmt.Println("backup looks complete:", args[1])
+		return nil
+	case "backup:clean":
+		if err := needDB(); err != nil {
+			return err
+		}
+		keep := 14
+		for _, s := range args[1:] {
+			if v, ok := strings.CutPrefix(s, "--keep="); ok {
+				keep, _ = strconv.Atoi(v)
+			}
+		}
+		n, err := backup.Clean("", a.DB.Name, keep)
+		if err == nil {
+			fmt.Printf("removed %d old backups, kept the newest %d\n", n, keep)
+		}
+		return err
 	case "schedule:work":
 		fmt.Println("running scheduled tasks, press Ctrl+C to stop")
 		return a.Schedule.Run(ctx)
@@ -146,4 +271,94 @@ func (a *App) Start() error {
 		return nil
 	}
 	return errs.New("ARV-CLI-001", args[0])
+}
+
+func hasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func firstLine(s string, max int) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len([]rune(s)) > max {
+		s = string([]rune(s)[:max]) + "…"
+	}
+	return s
+}
+
+// tailLog prints the end of the newest daily log and keeps printing new lines
+// until Ctrl+C. Flags: -n 50 (lines), --no-follow.
+func tailLog(ctx context.Context, args []string) error {
+	lines, follow := 50, true
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--no-follow":
+			follow = false
+		case "-n":
+			if i+1 < len(args) {
+				lines, _ = strconv.Atoi(args[i+1])
+				i++
+			}
+		}
+	}
+	file := LatestLog(filepath.Join("storage", "logs"))
+	if file == "" {
+		return errs.New("ARV-CLI-007")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	all, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	rows := strings.Split(strings.TrimRight(string(all), "\n"), "\n")
+	if len(rows) > lines {
+		rows = rows[len(rows)-lines:]
+	}
+	for _, r := range rows {
+		fmt.Println(colorLevel(r))
+	}
+	if !follow {
+		return nil
+	}
+	rd := bufio.NewReader(f)
+	for {
+		line, err := rd.ReadString('\n')
+		if line != "" {
+			fmt.Print(colorLevel(line))
+		}
+		if err == io.EOF {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(500 * time.Millisecond):
+			}
+			if latest := LatestLog(filepath.Join("storage", "logs")); latest != file {
+				return tailLog(ctx, []string{"-n", "0"}) // a new day started
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func colorLevel(s string) string {
+	switch {
+	case strings.Contains(s, "level=ERROR") || strings.Contains(s, `"level":"ERROR"`):
+		return "\033[31m" + s + "\033[0m"
+	case strings.Contains(s, "level=WARN") || strings.Contains(s, `"level":"WARN"`):
+		return "\033[33m" + s + "\033[0m"
+	}
+	return s
 }

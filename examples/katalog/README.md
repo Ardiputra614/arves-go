@@ -36,7 +36,7 @@ Bawaan memakai SQLite (`katalog.db`). Untuk PostgreSQL atau MySQL isi `DB_CONNEC
 - **Login:** rate limit 10 per menit, pesan salah yang sama untuk email dan password, hash palsu supaya waktunya sama.
 - **ARVES Panel:** statistik, grafik produk per kategori, produk (cari, filter status, soft delete, ekspor CSV), kategori. Pilihan kategori di form dimuat dari tabel lewat `OptionsFrom`.
 - **API:** `GET /api/v1/products?after=ID` (cursor, 50 per halaman) dan `POST /api/v1/products/bulk` dengan token.
-- **Realtime:** `/realtime?channel=products` mengirim event saat data massal tersimpan.
+- **Realtime:** setiap perubahan tabel products dikirim otomatis (`BroadcastChanges`) lewat SSE di `/realtime?channel=products` dan WebSocket di `/ws?channel=products`.
 - **Jadwal:** backup database setiap hari 02:30 ke `storage/backups`, dan produk berstok 0 diberi status `habis` setiap jam.
 
 ## Simpan massal lewat API

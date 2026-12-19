@@ -31,6 +31,7 @@ type Query[T any] struct {
 	with    []string
 	trashed int // 0 hide deleted, 1 with deleted, 2 only deleted
 	err     error
+	quiet   bool // Delete and Restore report their own change
 }
 
 // For starts a query for model T on db.
@@ -426,17 +427,24 @@ func (q *Query[T]) Create(ctx context.Context, row *T) error {
 			}
 		}
 		v.FieldByIndex(q.m.pk).SetInt(id)
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		q.db.changed(ctx, Change{Table: q.m.table, Action: "created", IDs: []int64{id}, Count: 1})
+		return nil
 	}
 	res, err := q.db.Exec(ctx, s, args...)
 	if err != nil {
 		return err
 	}
+	c := Change{Table: q.m.table, Action: "created", Count: 1}
 	if hasPK {
 		if id, err := res.LastInsertId(); err == nil {
 			v.FieldByIndex(q.m.pk).SetInt(id)
+			c.IDs = []int64{id}
 		}
 	}
+	q.db.changed(ctx, c)
 	return nil
 }
 
@@ -453,9 +461,6 @@ func (q *Query[T]) CreateMany(ctx context.Context, rows []T) (int64, error) {
 func (q *Query[T]) Upsert(ctx context.Context, rows []T, unique, update []string) (int64, error) {
 	if len(unique) == 0 {
 		return 0, errs.New("ARV-DB-010")
-	}
-	if q.db.Dialect.Name() == "sqlserver" {
-		return 0, errs.New("ARV-DB-011", "upsert", "sqlserver")
 	}
 	for _, c := range append(append([]string{}, unique...), update...) {
 		q.col(c)
@@ -482,7 +487,7 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 	if upsert && q.m.updated != nil && len(update) > 0 {
 		update = append(update, "updated_at")
 	}
-	per := max(d.MaxParams()/len(cols), 1)
+	per := min(max(d.MaxParams()/len(cols), 1), 1000) // SQL Server takes at most 1000 rows per VALUES
 	now := time.Now().UTC()
 	var total int64
 	err := q.db.Transaction(ctx, func(tx *DB) error {
@@ -500,7 +505,9 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 				groups[i] = "(" + marks(len(cols)) + ")"
 			}
 			s := "INSERT INTO " + d.Quote(q.m.table) + " (" + strings.Join(names, ", ") + ") VALUES " + strings.Join(groups, ", ")
-			if upsert {
+			if upsert && d.Name() == "sqlserver" {
+				s = mergeSQL(d, q.m.table, cols, groups, unique, update, q.m.deleted != nil)
+			} else if upsert {
 				s += d.Upsert(unique, update, q.m.deleted != nil)
 			}
 			res, err := tx.Exec(ctx, rebind(d, s), args...)
@@ -512,6 +519,13 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 		}
 		return nil
 	})
+	if err == nil && total > 0 {
+		action := "created"
+		if upsert {
+			action = "saved"
+		}
+		q.db.changed(ctx, Change{Table: q.m.table, Action: action, Count: total})
+	}
 	return total, err
 }
 
@@ -534,8 +548,11 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 	}
 	args = append(args, v.FieldByIndex(q.m.pk).Interface())
 	s := "UPDATE " + q.db.Dialect.Quote(q.m.table) + " SET " + strings.Join(sets, ", ") + " WHERE " + q.db.Dialect.Quote("id") + " = ?"
-	_, err := q.db.Exec(ctx, rebind(q.db.Dialect, s), args...)
-	return err
+	if _, err := q.db.Exec(ctx, rebind(q.db.Dialect, s), args...); err != nil {
+		return err
+	}
+	q.db.changed(ctx, Change{Table: q.m.table, Action: "updated", IDs: []int64{v.FieldByIndex(q.m.pk).Int()}, Count: 1})
+	return nil
 }
 
 // Update changes columns on every matching row, in one query.
@@ -560,7 +577,11 @@ func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, er
 		sets[i] = q.col(k) + " = ?"
 		args = append(args, values[k])
 	}
-	return q.execWhere(ctx, "UPDATE "+q.db.Dialect.Quote(q.m.table)+" SET "+strings.Join(sets, ", "), args)
+	n, err := q.execWhere(ctx, "UPDATE "+q.db.Dialect.Quote(q.m.table)+" SET "+strings.Join(sets, ", "), args)
+	if err == nil && n > 0 && !q.quiet {
+		q.db.changed(ctx, Change{Table: q.m.table, Action: "updated", Count: n})
+	}
+	return n, err
 }
 
 // Delete removes every matching row. For models with SoftDeletes it fills
@@ -573,11 +594,15 @@ func (q *Query[T]) Delete(ctx context.Context) (int64, error) {
 	err := q.db.Transaction(ctx, func(tx *DB) error {
 		c := q.clone()
 		c.db = tx
+		c.quiet = true
 		if err := c.cascade(ctx, time.Now().UTC()); err != nil {
 			return err
 		}
 		var err error
 		n, err = c.Update(ctx, map[string]any{"deleted_at": time.Now().UTC()})
+		if err == nil && n > 0 {
+			tx.changed(ctx, Change{Table: q.m.table, Action: "deleted", Count: n})
+		}
 		return err
 	})
 	return n, err
@@ -590,6 +615,7 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 	}
 	c := q.clone()
 	c.trashed = 2
+	c.quiet = true
 	var n int64
 	err := q.db.Transaction(ctx, func(tx *DB) error {
 		c.db = tx
@@ -598,6 +624,9 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 		}
 		var err error
 		n, err = c.Update(ctx, map[string]any{"deleted_at": nil})
+		if err == nil && n > 0 {
+			tx.changed(ctx, Change{Table: q.m.table, Action: "restored", Count: n})
+		}
 		return err
 	})
 	return n, err
@@ -609,7 +638,11 @@ func (q *Query[T]) ForceDelete(ctx context.Context) (int64, error) {
 	if c.trashed == 0 {
 		c.trashed = 1
 	}
-	return c.execWhere(ctx, "DELETE FROM "+q.db.Dialect.Quote(q.m.table), nil)
+	n, err := c.execWhere(ctx, "DELETE FROM "+q.db.Dialect.Quote(q.m.table), nil)
+	if err == nil && n > 0 {
+		q.db.changed(ctx, Change{Table: q.m.table, Action: "deleted", Count: n})
+	}
+	return n, err
 }
 
 // Destroy deletes rows by id (soft for SoftDeletes models).
@@ -876,4 +909,33 @@ func sortStrings(s []string) {
 			s[j], s[j-1] = s[j-1], s[j]
 		}
 	}
+}
+
+// mergeSQL builds SQL Server's upsert: MERGE matches rows on the unique
+// columns, updates the listed columns and inserts the rest. HOLDLOCK stops two
+// requests from inserting the same key at once.
+func mergeSQL(d Dialect, table string, cols []column, groups, unique, update []string, soft bool) string {
+	names := make([]string, len(cols))
+	src := make([]string, len(cols))
+	for i, c := range cols {
+		names[i] = d.Quote(c.name)
+		src[i] = "s." + d.Quote(c.name)
+	}
+	on := make([]string, len(unique))
+	for i, u := range unique {
+		on[i] = "t." + d.Quote(u) + " = s." + d.Quote(u)
+	}
+	if soft {
+		on = append(on, "t."+d.Quote("deleted_at")+" IS NULL")
+	}
+	s := "MERGE INTO " + d.Quote(table) + " WITH (HOLDLOCK) AS t USING (VALUES " + strings.Join(groups, ", ") +
+		") AS s (" + strings.Join(names, ", ") + ") ON " + strings.Join(on, " AND ")
+	if len(update) > 0 {
+		sets := make([]string, len(update))
+		for i, u := range update {
+			sets[i] = "t." + d.Quote(u) + " = s." + d.Quote(u)
+		}
+		s += " WHEN MATCHED THEN UPDATE SET " + strings.Join(sets, ", ")
+	}
+	return s + " WHEN NOT MATCHED THEN INSERT (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(src, ", ") + ");"
 }

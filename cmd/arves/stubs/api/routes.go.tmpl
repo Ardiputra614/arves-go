@@ -2,13 +2,15 @@
 package routes
 
 import (
+	"github.com/Ardiputra614/arves-go/foundation"
 	"github.com/Ardiputra614/arves-go/router"
 
 	"[[.Module]]/app/controllers"
 )
 
 // API registers the JSON endpoints under /api/v1.
-func API(r *router.Router) {
+func API(app *foundation.App) {
+	r := app.Router
 	r.Group("/api/v1", func(g *router.Router) {
 		g.Get("/ping", controllers.Ping).Name("api.ping")
 	})

@@ -87,6 +87,10 @@ type DB struct {
 	tx      *sql.Tx
 	slow    time.Duration
 	Logger  *slog.Logger
+
+	hooks     *changeHooks
+	pending   *[]Change // set inside Transaction; fired after commit
+	pendingMu *sync.Mutex
 }
 
 // Open connects and pings the database once.
@@ -141,12 +145,12 @@ func Open(name string, c Config) (*DB, error) {
 			return nil, err
 		}
 	}
-	return &DB{Name: name, Dialect: d, write: w, read: r, slow: orDur(c.SlowQuery, 500*time.Millisecond)}, nil
+	return &DB{Name: name, Dialect: d, write: w, read: r, slow: orDur(c.SlowQuery, 500*time.Millisecond), hooks: &changeHooks{}}, nil
 }
 
 // Wrap uses an existing *sql.DB, for tests or custom setups.
 func Wrap(name string, sqldb *sql.DB, d Dialect) *DB {
-	return &DB{Name: name, Dialect: d, write: sqldb, read: sqldb, slow: 500 * time.Millisecond}
+	return &DB{Name: name, Dialect: d, write: sqldb, read: sqldb, slow: 500 * time.Millisecond, hooks: &changeHooks{}}
 }
 
 // SQL returns the write pool for anything the builder does not cover.
@@ -172,6 +176,8 @@ func (db *DB) Transaction(ctx context.Context, fn func(tx *DB) error) (err error
 	}
 	inner := *db
 	inner.tx = tx
+	inner.pending = &[]Change{}
+	inner.pendingMu = &sync.Mutex{}
 	defer func() {
 		if p := recover(); p != nil {
 			tx.Rollback()
@@ -181,7 +187,9 @@ func (db *DB) Transaction(ctx context.Context, fn func(tx *DB) error) (err error
 			tx.Rollback()
 			return
 		}
-		err = tx.Commit()
+		if err = tx.Commit(); err == nil {
+			db.fire(ctx, *inner.pending)
+		}
 	}()
 	return fn(&inner)
 }

@@ -1,0 +1,9 @@
+<h1>Verify your email</h1>
+<div class="card">
+  <p>We sent a link to your email. Open it within an hour to finish signing up.</p>
+  {{with flash . "status"}}<p><strong>{{.}}</strong></p>{{end}}
+  <form method="post" action="/email/verification-notification">
+    {{csrf_field .}}
+    <button class="btn">Send the link again</button>
+  </form>
+</div>

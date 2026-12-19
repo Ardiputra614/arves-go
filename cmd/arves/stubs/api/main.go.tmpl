@@ -32,7 +32,7 @@ func main() {
 	if err != nil {
 		errs.Exit(err)
 	}
-	routes.API(app.Router)
+	routes.API(app)
 	providers.Register(app)
 	errs.Exit(app.Start())
 }

@@ -4,6 +4,7 @@ package middleware
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"log/slog"
 	"math"
@@ -134,9 +135,12 @@ func BodyLimit(max int64) func(http.Handler) http.Handler {
 
 // CORSOptions lists which other sites may call this API from a browser.
 type CORSOptions struct {
-	Origins     []string // for example https://app.example.com; "*" allows any
-	Methods     []string
-	Headers     []string
+	Origins []string // for example https://app.example.com; "*" allows any
+	Methods []string
+	Headers []string
+	// Credentials lets the listed origins send cookies. It is ignored for
+	// "*": letting every site send a user's cookies would let any page act
+	// as that user.
 	Credentials bool
 	MaxAge      time.Duration
 }
@@ -161,22 +165,26 @@ func CORS(o CORSOptions) func(http.Handler) http.Handler {
 		}
 		allowed[strings.TrimSuffix(s, "/")] = true
 	}
+	creds := o.Credentials && !allowAll
 	methods, headers := strings.Join(o.Methods, ", "), strings.Join(o.Headers, ", ")
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
+			if !allowAll {
+				// The answer depends on Origin, so caches must keep one copy per origin.
+				w.Header().Add("Vary", "Origin")
+			}
 			if origin == "" || !(allowAll || allowed[origin]) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			h := w.Header()
-			h.Add("Vary", "Origin")
-			if allowAll && !o.Credentials {
+			if allowAll {
 				h.Set("Access-Control-Allow-Origin", "*")
 			} else {
 				h.Set("Access-Control-Allow-Origin", origin)
 			}
-			if o.Credentials {
+			if creds {
 				h.Set("Access-Control-Allow-Credentials", "true")
 			}
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
@@ -192,54 +200,91 @@ func CORS(o CORSOptions) func(http.Handler) http.Handler {
 }
 
 // RateLimit allows each client limit requests per window, then answers 429
-// with Retry-After. The client is the remote IP unless key says otherwise
-// (for example the logged-in user id). Counts are kept in memory, per app
-// instance.
+// with Retry-After. The client is the remote IP (IPv6 addresses count per
+// /64 network, so one host cannot dodge the limit by changing addresses)
+// unless key says otherwise, for example the logged-in user id.
+//
+// Counts are kept in memory, per app instance: with several servers behind a
+// load balancer each server counts on its own. At most 100,000 clients are
+// tracked; when more arrive at once, the extra ones are refused until old
+// entries expire, so a flood of new addresses cannot use up the memory.
 func RateLimit(limit int, window time.Duration, key func(*http.Request) string) func(http.Handler) http.Handler {
+	return newLimiter(limit, window, key, maxRateKeys).middleware
+}
+
+const maxRateKeys = 100_000
+
+type rateBucket struct {
+	count int
+	reset time.Time
+}
+
+type limiter struct {
+	limit   int
+	window  time.Duration
+	key     func(*http.Request) string
+	max     int
+	mu      sync.Mutex
+	buckets map[string]*rateBucket
+	swept   time.Time
+}
+
+func newLimiter(limit int, window time.Duration, key func(*http.Request) string, max int) *limiter {
 	if key == nil {
-		key = ClientIP
+		key = clientNet
 	}
-	type bucket struct {
-		count int
-		reset time.Time
+	if window <= 0 {
+		window = time.Minute
 	}
-	var mu sync.Mutex
-	buckets := map[string]*bucket{}
-	go func() {
-		for range time.Tick(window) {
-			mu.Lock()
-			now := time.Now()
-			for k, b := range buckets {
-				if now.After(b.reset) {
-					delete(buckets, k)
-				}
+	return &limiter{limit: limit, window: window, key: key, max: max, buckets: map[string]*rateBucket{}}
+}
+
+// allow counts one request. Expired entries are removed while counting, at
+// most once per window, so no background goroutine is needed.
+func (l *limiter) allow(k string, now time.Time) (ok bool, left int, wait time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now.Sub(l.swept) >= l.window || len(l.buckets) >= l.max {
+		for key, b := range l.buckets {
+			if now.After(b.reset) {
+				delete(l.buckets, key)
 			}
-			mu.Unlock()
 		}
-	}()
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			k, now := key(r), time.Now()
-			mu.Lock()
-			b := buckets[k]
-			if b == nil || now.After(b.reset) {
-				b = &bucket{reset: now.Add(window)}
-				buckets[k] = b
-			}
-			b.count++
-			over, wait := b.count > limit, b.reset.Sub(now)
-			left := limit - b.count
-			mu.Unlock()
-			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
-			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(max(left, 0)))
-			if over {
-				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-				http.Error(w, "429 too many requests: please wait and try again", http.StatusTooManyRequests)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
+		l.swept = now
 	}
+	b := l.buckets[k]
+	if b == nil || now.After(b.reset) {
+		if b == nil && len(l.buckets) >= l.max {
+			return false, 0, l.window // too many clients right now
+		}
+		b = &rateBucket{reset: now.Add(l.window)}
+		l.buckets[k] = b
+	}
+	b.count++
+	return b.count <= l.limit, max(l.limit-b.count, 0), b.reset.Sub(now)
+}
+
+func (l *limiter) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ok, left, wait := l.allow(l.key(r), time.Now())
+		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(l.limit))
+		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(left))
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+			http.Error(w, "429 too many requests: please wait and try again", http.StatusTooManyRequests)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clientNet is ClientIP, with IPv6 addresses cut to their /64 network.
+func clientNet(r *http.Request) string {
+	ip := ClientIP(r)
+	if p := net.ParseIP(ip); p != nil && p.To4() == nil {
+		return p.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return ip
 }
 
 // ClientIP returns the remote IP of a request. It does not trust
@@ -276,12 +321,12 @@ func Maintenance(file string) func(http.Handler) http.Handler {
 				return
 			}
 			if sec != "" {
-				if r.URL.Query().Get("secret") == sec {
-					http.SetCookie(w, &http.Cookie{Name: "arves_bypass", Value: sec, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+				if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("secret")), []byte(sec)) == 1 {
+					http.SetCookie(w, &http.Cookie{Name: "arves_bypass", Value: sec, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
 					http.Redirect(w, r, "/", http.StatusSeeOther)
 					return
 				}
-				if c, err := r.Cookie("arves_bypass"); err == nil && c.Value == sec {
+				if c, err := r.Cookie("arves_bypass"); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(sec)) == 1 {
 					next.ServeHTTP(w, r)
 					return
 				}

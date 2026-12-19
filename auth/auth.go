@@ -165,8 +165,13 @@ var ErrBadToken = errors.New("auth: token is invalid or expired")
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			plain, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok || plain == "" {
+			h := r.Header.Get("Authorization")
+			if len(h) < 7 || !strings.EqualFold(h[:7], "bearer ") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			plain := strings.TrimSpace(h[7:])
+			if plain == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -176,8 +181,11 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 				http.Error(w, "401 invalid token", http.StatusUnauthorized)
 				return
 			}
+			// Write last_used_at at most once a minute, not on every request.
 			now := time.Now().UTC()
-			database.For[Token](db).Where("id", t.ID).Update(r.Context(), map[string]any{"last_used_at": now})
+			if t.LastUsedAt == nil || now.Sub(*t.LastUsedAt) > time.Minute {
+				database.For[Token](db).Where("id", t.ID).Update(r.Context(), map[string]any{"last_used_at": now})
+			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenUser{}, t.UserID)))
 		})
 	}

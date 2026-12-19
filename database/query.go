@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +34,10 @@ type Query[T any] struct {
 	trashed int // 0 hide deleted, 1 with deleted, 2 only deleted
 	err     error
 	quiet   bool // Delete and Restore report their own change
+
+	noTenant   bool   // WithoutTenant was called
+	tenantCond string // the tenant condition, once scoped
+	tenantVal  any
 }
 
 // For starts a query for model T on db.
@@ -89,6 +95,17 @@ func (q *Query[T]) where(join, col string, args []any) *Query[T] {
 	if !operators[op] {
 		return c.fail(errs.New("ARV-DB-008", op))
 	}
+	if val == nil {
+		// "= NULL" is never true in SQL; mean what the code says.
+		switch op {
+		case "=":
+			c.add(join, c.col(col)+" IS NULL")
+			return c
+		case "!=", "<>":
+			c.add(join, c.col(col)+" IS NOT NULL")
+			return c
+		}
+	}
 	c.add(join, c.col(col)+" "+strings.ToUpper(op)+" ?", val)
 	return c
 }
@@ -127,17 +144,24 @@ func (q *Query[T]) WhereNotNull(col string) *Query[T] {
 }
 
 // WhereRaw adds a hand-written condition. Put values in args with ? marks,
-// never inside the text.
+// never inside the text: cond is sent to the database as it is, so text
+// from a request (a search box, a sort field) must never be part of it.
+// Column names from users belong in Where or OrderBy, which check them.
 func (q *Query[T]) WhereRaw(cond string, args ...any) *Query[T] {
 	c := q.clone()
 	c.add("AND", "("+cond+")", args...)
 	return c
 }
 
-// Select limits the columns read.
+// Select limits the columns read. Each name must be a plain column name.
 func (q *Query[T]) Select(cols ...string) *Query[T] {
 	c := q.clone()
-	c.cols = cols
+	for _, col := range cols {
+		if !validIdent(col) {
+			return c.fail(errs.New("ARV-DB-006", col))
+		}
+	}
+	c.cols = append([]string(nil), cols...)
 	return c
 }
 
@@ -156,10 +180,10 @@ func (q *Query[T]) OrderBy(col string, dir ...string) *Query[T] {
 }
 
 // Limit reads at most n rows.
-func (q *Query[T]) Limit(n int) *Query[T] { c := q.clone(); c.limit = n; return c }
+func (q *Query[T]) Limit(n int) *Query[T] { c := q.clone(); c.limit = max(n, 0); return c }
 
 // Offset skips n rows.
-func (q *Query[T]) Offset(n int) *Query[T] { c := q.clone(); c.offset = n; return c }
+func (q *Query[T]) Offset(n int) *Query[T] { c := q.clone(); c.offset = max(n, 0); return c }
 
 // With loads related models in one extra query each, which avoids N+1.
 func (q *Query[T]) With(relations ...string) *Query[T] {
@@ -180,28 +204,38 @@ func (q *Query[T]) WithTrashed() *Query[T] { c := q.clone(); c.trashed = 1; retu
 func (q *Query[T]) OnlyTrashed() *Query[T] { c := q.clone(); c.trashed = 2; return c }
 
 func (q *Query[T]) whereSQL() (string, []any) {
-	conds := append([]string{}, q.wheres...)
+	conds := strings.Join(q.wheres, " ")
+	args := q.args
+	var scopes []string
 	if q.m.deleted != nil {
 		dc := q.db.Dialect.Quote("deleted_at")
-		scope := ""
 		switch q.trashed {
 		case 0:
-			scope = dc + " IS NULL"
+			scopes = append(scopes, dc+" IS NULL")
 		case 2:
-			scope = dc + " IS NOT NULL"
-		}
-		if scope != "" {
-			if len(conds) > 0 {
-				conds = []string{"(" + strings.Join(conds, " ") + ") AND " + scope}
-			} else {
-				conds = []string{scope}
-			}
+			scopes = append(scopes, dc+" IS NOT NULL")
 		}
 	}
-	if len(conds) == 0 {
-		return "", q.args
+	if q.tenantCond != "" {
+		// ANDed with everything else in parentheses, so OrWhere can never
+		// reach another tenant's rows.
+		scopes = append(scopes, q.tenantCond)
+		args = append(append([]any{}, q.args...), q.tenantVal)
 	}
-	return " WHERE " + strings.Join(conds, " "), q.args
+	if conds != "" && len(scopes) > 0 {
+		conds = "(" + conds + ")"
+	}
+	for _, sc := range scopes {
+		if conds == "" {
+			conds = sc
+		} else {
+			conds += " AND " + sc
+		}
+	}
+	if conds == "" {
+		return "", args
+	}
+	return " WHERE " + conds, args
 }
 
 func (q *Query[T]) selectSQL(count bool) (string, []any) {
@@ -231,8 +265,9 @@ func (q *Query[T]) ToSQL() (string, []any) { return q.selectSQL(false) }
 
 // Get reads all matching rows.
 func (q *Query[T]) Get(ctx context.Context) ([]T, error) {
-	if q.err != nil {
-		return nil, q.err
+	q, err := q.scoped(ctx)
+	if err != nil {
+		return nil, err
 	}
 	s, args := q.selectSQL(false)
 	vals, err := scanAll(ctx, q.db, q.m, s, args)
@@ -246,7 +281,7 @@ func (q *Query[T]) Get(ctx context.Context) ([]T, error) {
 	if len(q.with) > 0 && len(out) > 0 {
 		rv := reflect.ValueOf(out)
 		for _, name := range q.with {
-			if err := loadRelation(ctx, q.db, q.m, q.m.rels[name], rv); err != nil {
+			if err := loadRelation(ctx, q.db, q.m, q.m.rels[name], rv, q.noTenant); err != nil {
 				return nil, err
 			}
 		}
@@ -280,8 +315,9 @@ func IsNotFound(err error) bool {
 
 // Count returns how many rows match.
 func (q *Query[T]) Count(ctx context.Context) (int64, error) {
-	if q.err != nil {
-		return 0, q.err
+	q, err := q.scoped(ctx)
+	if err != nil {
+		return 0, err
 	}
 	s, args := q.selectSQL(true)
 	rows, err := q.db.Query(ctx, s, args...)
@@ -313,12 +349,11 @@ type Page[T any] struct {
 
 // Paginate reads one page. page starts at 1.
 func (q *Query[T]) Paginate(ctx context.Context, page, perPage int) (Page[T], error) {
-	if page < 1 {
-		page = 1
-	}
 	if perPage < 1 || perPage > 500 {
 		perPage = 20
 	}
+	// page comes from the URL; keep the offset from overflowing.
+	page = min(max(page, 1), math.MaxInt32/perPage)
 	total, err := q.Count(ctx)
 	if err != nil {
 		return Page[T]{}, err
@@ -395,6 +430,9 @@ func (q *Query[T]) Create(ctx context.Context, row *T) error {
 		return q.err
 	}
 	v := reflect.ValueOf(row).Elem()
+	if err := q.stampTenant(ctx, v); err != nil {
+		return err
+	}
 	stamp(q.m, v, time.Now().UTC(), true)
 	cols := q.writable()
 	names := make([]string, len(cols))
@@ -468,6 +506,11 @@ func (q *Query[T]) Upsert(ctx context.Context, rows []T, unique, update []string
 	if update == nil {
 		update = []string{}
 	}
+	if q.m.tenant != nil && !q.noTenant && !slices.Contains(unique, "tenant_id") {
+		// Without tenant_id in the key, a row of another tenant with the same
+		// key would be overwritten.
+		return 0, errs.New("ARV-DB-019", q.m.typ.Name())
+	}
 	return q.insertMany(ctx, rows, unique, update, true)
 }
 
@@ -498,6 +541,9 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 			groups := make([]string, len(batch))
 			for i := range batch {
 				v := reflect.ValueOf(&batch[i]).Elem()
+				if err := q.stampTenant(ctx, v); err != nil {
+					return err
+				}
 				stamp(q.m, v, now, true)
 				for _, c := range cols {
 					args = append(args, v.FieldByIndex(c.index).Interface())
@@ -538,6 +584,17 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 		return errs.New("ARV-DB-012", q.m.typ.Name())
 	}
 	v := reflect.ValueOf(row).Elem()
+	var tenantVal any
+	if q.m.tenant != nil && !q.noTenant {
+		val, err := q.m.tenantValue(ctx)
+		if err != nil {
+			return err
+		}
+		if v.FieldByIndex(q.m.tenant).Interface() != val {
+			return errs.New("ARV-DB-018", q.m.typ.Name())
+		}
+		tenantVal = val
+	}
 	stamp(q.m, v, time.Now().UTC(), false)
 	cols := q.writable()
 	sets := make([]string, len(cols))
@@ -548,6 +605,10 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 	}
 	args = append(args, v.FieldByIndex(q.m.pk).Interface())
 	s := "UPDATE " + q.db.Dialect.Quote(q.m.table) + " SET " + strings.Join(sets, ", ") + " WHERE " + q.db.Dialect.Quote("id") + " = ?"
+	if tenantVal != nil {
+		s += " AND " + q.db.Dialect.Quote("tenant_id") + " = ?"
+		args = append(args, tenantVal)
+	}
 	if _, err := q.db.Exec(ctx, rebind(q.db.Dialect, s), args...); err != nil {
 		return err
 	}
@@ -558,12 +619,25 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 // Update changes columns on every matching row, in one query.
 // It returns how many rows changed.
 func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, error) {
+	q, err := q.scoped(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if _, moves := values["tenant_id"]; moves && q.m.tenant != nil && !q.noTenant {
+		return 0, errs.New("ARV-DB-018", q.m.typ.Name())
+	}
 	if len(values) == 0 {
 		return 0, nil
 	}
 	if q.m.updated != nil {
 		if _, ok := values["updated_at"]; !ok {
-			values["updated_at"] = time.Now().UTC()
+			// a copy, so the caller's map is left as it was
+			withTime := make(map[string]any, len(values)+1)
+			for k, v := range values {
+				withTime[k] = v
+			}
+			withTime["updated_at"] = time.Now().UTC()
+			values = withTime
 		}
 	}
 	keys := make([]string, 0, len(values))
@@ -587,11 +661,15 @@ func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, er
 // Delete removes every matching row. For models with SoftDeletes it fills
 // deleted_at instead, and relations marked cascade_soft follow.
 func (q *Query[T]) Delete(ctx context.Context) (int64, error) {
+	q, err := q.scoped(ctx)
+	if err != nil {
+		return 0, err // never touch related rows for a query that is already wrong
+	}
 	if q.m.deleted == nil {
 		return q.ForceDelete(ctx)
 	}
 	var n int64
-	err := q.db.Transaction(ctx, func(tx *DB) error {
+	err = q.db.Transaction(ctx, func(tx *DB) error {
 		c := q.clone()
 		c.db = tx
 		c.quiet = true
@@ -613,11 +691,15 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 	if q.m.deleted == nil {
 		return 0, errs.New("ARV-DB-013", q.m.typ.Name())
 	}
+	q, err := q.scoped(ctx)
+	if err != nil {
+		return 0, err
+	}
 	c := q.clone()
 	c.trashed = 2
 	c.quiet = true
 	var n int64
-	err := q.db.Transaction(ctx, func(tx *DB) error {
+	err = q.db.Transaction(ctx, func(tx *DB) error {
 		c.db = tx
 		if err := c.cascade(ctx, time.Time{}); err != nil {
 			return err
@@ -634,6 +716,10 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 
 // ForceDelete removes matching rows for good, soft deleted ones included.
 func (q *Query[T]) ForceDelete(ctx context.Context) (int64, error) {
+	q, err := q.scoped(ctx)
+	if err != nil {
+		return 0, err
+	}
 	c := q.clone()
 	if c.trashed == 0 {
 		c.trashed = 1
@@ -672,7 +758,18 @@ func (q *Query[T]) cascade(ctx context.Context, at time.Time) error {
 			val = at
 		}
 		s := "UPDATE " + d.Quote(tm.table) + " SET " + d.Quote("deleted_at") + " = ? WHERE " + cond + " AND " + d.Quote(r.fk) + " IN (" + sub + ")"
-		if _, err := q.db.Exec(ctx, rebind(d, s), append([]any{val}, args...)...); err != nil {
+		all := append([]any{val}, args...)
+		if tm.tenant != nil && !q.noTenant {
+			// The children's own tenant must match too: a child row of
+			// another tenant that points at this parent stays untouched.
+			tv, err := tm.tenantValue(ctx)
+			if err != nil {
+				return err
+			}
+			s += " AND " + d.Quote("tenant_id") + " = ?"
+			all = append(all, tv)
+		}
+		if _, err := q.db.Exec(ctx, rebind(d, s), all...); err != nil {
 			return err
 		}
 	}

@@ -130,7 +130,7 @@ func PasswordConfirmed(confirmPath string, within time.Duration) func(http.Handl
 // password (or fallback), and forgets it.
 func Intended(c *web.Context, fallback string) string {
 	s := c.Session()
-	if v := s.GetString("auth_intended"); v != "" && strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+	if v := s.GetString("auth_intended"); web.IsLocalPath(v) {
 		s.Forget("auth_intended")
 		return v
 	}

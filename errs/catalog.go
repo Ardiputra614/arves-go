@@ -573,6 +573,18 @@ var catalog = map[string]entry{
 		EN: Text{Message: "API projects have no pages to style", Cause: "Tailwind CSS is for views, and APP_API=true projects have none.", Fix: "style your separate frontend there, or start a web project with arves new."},
 		ID: Text{Message: "proyek API tidak punya halaman untuk diberi gaya", Cause: "Tailwind CSS untuk view, dan proyek APP_API=true tidak punya view.", Fix: "atur gaya di frontend terpisahmu, atau buat proyek web dengan arves new."},
 	},
+	"ARV-DB-017": {
+		EN: Text{Message: "%s belongs to a tenant, but this query has none", Cause: "the request has no tenant, so the query would reach every tenant's rows.", Fix: "add tenant.Middleware to the route, or use WithoutTenant() for cross-tenant jobs."},
+		ID: Text{Message: "%s milik satu tenant, tapi query ini tanpa tenant", Cause: "request tidak punya tenant, jadi query akan mengenai data semua tenant.", Fix: "pasang tenant.Middleware di rute, atau WithoutTenant() untuk tugas lintas tenant."},
+	},
+	"ARV-DB-018": {
+		EN: Text{Message: "%s row belongs to another tenant", Cause: "a write may not set or change tenant_id to a tenant other than the request's.", Fix: "leave TenantID empty; the query builder fills it from the request."},
+		ID: Text{Message: "baris %s milik tenant lain", Cause: "penulisan tidak boleh mengisi atau mengubah tenant_id ke tenant selain milik request.", Fix: "biarkan TenantID kosong; query builder mengisinya dari request."},
+	},
+	"ARV-DB-019": {
+		EN: Text{Message: "upsert on %s needs tenant_id in its unique columns", Cause: "without it, a row of another tenant with the same key would be overwritten.", Fix: "add tenant_id to the unique list and to the table's unique index."},
+		ID: Text{Message: "upsert di %s butuh tenant_id di kolom unik", Cause: "tanpa itu, baris tenant lain dengan kunci sama bisa tertimpa.", Fix: "tambahkan tenant_id ke daftar unik dan ke indeks unik tabelnya."},
+	},
 	"ARV-NTF-001": {
 		EN: Text{Message: "notification channel %q is not installed", Cause: "a package adds it with notify.Extend when the app starts; none did.", Fix: "run arves install %[1]s, then restart the app."},
 		ID: Text{Message: "saluran notifikasi %q belum terpasang", Cause: "paket menambahkannya dengan notify.Extend saat app mulai; belum ada.", Fix: "jalankan arves install %[1]s, lalu jalankan ulang app."},

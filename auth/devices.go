@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/database"
@@ -27,7 +28,12 @@ type Device struct {
 func (Device) TableName() string { return "user_sessions" }
 
 // RegisterMigrations adds the user_sessions table used by Track and Devices.
-func RegisterMigrations() {
+// It is safe to call more than once.
+func RegisterMigrations() { registerOnce.Do(registerMigrations) }
+
+var registerOnce sync.Once
+
+func registerMigrations() {
 	migrate.Register("0000_00_00_000050_create_user_sessions_table",
 		func(s *migrate.Schema) error {
 			return s.Create("user_sessions", func(t *migrate.Table) {

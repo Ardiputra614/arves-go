@@ -107,9 +107,13 @@ func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSO
 		}()
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()
+		closing := web.Closing(c.Context())
 		for {
 			select {
 			case <-done:
+				return nil
+			case <-closing:
+				_ = ws.write(opClose, []byte{0x03, 0xe9}) // 1001 going away
 				return nil
 			case <-c.Context().Done():
 				_ = ws.write(opClose, []byte{0x03, 0xe9}) // 1001 going away

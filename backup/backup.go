@@ -72,6 +72,12 @@ func Run(ctx context.Context, db *database.DB, o Options) (string, error) {
 		os.Remove(out)
 		return "", err
 	}
+	// Check the finished file before old backups are pruned, so a broken
+	// backup never replaces good ones.
+	if err := Verify(out); err != nil {
+		os.Remove(out)
+		return "", fmt.Errorf("backup: the new backup failed its check and was removed: %w", err)
+	}
 	return out, prune(o.Dir, db.Name, o.Keep)
 }
 
@@ -116,7 +122,12 @@ func dumpTo(ctx context.Context, out, tool string, args ...string) error {
 		return err
 	}
 	gzErr := gzipTo(out, pipe)
-	if err := cmd.Wait(); err != nil {
+	if gzErr != nil && cmd.Process != nil {
+		// Writing failed (a full disk, for example): stop the dump tool, which
+		// would otherwise wait forever for us to read its output.
+		_ = cmd.Process.Kill()
+	}
+	if err := cmd.Wait(); err != nil && gzErr == nil {
 		return fmt.Errorf("backup: %s failed: %s", tool, strings.TrimSpace(stderr.String()))
 	}
 	return gzErr
@@ -144,21 +155,39 @@ func cleanArgs(args []string) []string {
 	return out
 }
 
+// gzipTo writes r compressed to out. It writes to out.part first and renames
+// it at the end, so a crash or a full disk never leaves a file under the
+// final name that looks like a complete backup.
 func gzipTo(out string, r io.Reader) error {
-	f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if _, err := os.Stat(out); err == nil {
+		return fmt.Errorf("backup: %s already exists", out)
+	}
+	part := out + ".part"
+	os.Remove(part)
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		f.Close()
+		os.Remove(part)
 		return err
 	}
 	zw := gzip.NewWriter(f)
 	if _, err := io.Copy(zw, r); err != nil {
-		f.Close()
-		return err
+		return fail(err)
 	}
 	if err := zw.Close(); err != nil {
-		f.Close()
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(part)
 		return err
 	}
-	return f.Close()
+	return os.Rename(part, out)
 }
 
 // mysqlArgs turns user:pass@tcp(host:3306)/db?x into mysqldump flags.
@@ -215,8 +244,18 @@ func prune(dir, conn string, keep int) error {
 
 // Restore loads a backup file back into the database. For SQLite, target is
 // the database file path (the app must be stopped first).
+//
+// The file is checked with Verify first, so a cut-off or wrong file is
+// refused before anything changes. SQLite: the current database (with its
+// -wal and -shm files) is kept beside it as NAME.before-restore-TIME, and the
+// new file replaces it in one rename. PostgreSQL restores in one transaction,
+// so a failure leaves the database as it was. MySQL and MariaDB load the dump
+// statement by statement; a failure there can leave some tables restored.
 func Restore(ctx context.Context, db *database.DB, file, target string, o Options) error {
 	o.defaults()
+	if err := Verify(file); err != nil {
+		return fmt.Errorf("backup: %s cannot be restored: %w", file, err)
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -232,19 +271,9 @@ func Restore(ctx context.Context, db *database.DB, file, target string, o Option
 		if target == "" {
 			target = sqlitePath(o.DSN)
 		}
-		tmp := target + ".restore"
-		out, err := os.Create(tmp)
-		if err != nil {
-			return err
-		}
-		if _, err := io.Copy(out, zr); err != nil {
-			out.Close()
-			return err
-		}
-		out.Close()
-		return os.Rename(tmp, target)
+		return restoreSQLite(zr, target)
 	case "postgres":
-		return feed(ctx, zr, "pg_restore", "--clean", "--if-exists", "--no-owner", "--dbname="+o.DSN)
+		return feed(ctx, zr, "pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--dbname="+o.DSN)
 	case "mysql", "mariadb":
 		args, err := mysqlArgs(o.DSN)
 		if err != nil {
@@ -253,6 +282,58 @@ func Restore(ctx context.Context, db *database.DB, file, target string, o Option
 		return feed(ctx, zr, "mysql", args...)
 	}
 	return fmt.Errorf("backup: restore for %s is not supported yet", db.Dialect.Name())
+}
+
+// restoreSQLite puts the backup in place of target without ever leaving a
+// half-written database: write beside it, check it, keep the old files, then
+// rename. The old -wal and -shm files must move too; SQLite would otherwise
+// replay the old database's journal into the restored file and corrupt it.
+func restoreSQLite(r io.Reader, target string) error {
+	if target == "" {
+		return errors.New("backup: no SQLite file to restore into (set DB_DSN or pass target)")
+	}
+	tmp := target + ".restore"
+	os.Remove(tmp)
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if _, err := io.Copy(out, r); err != nil {
+		return fail(err)
+	}
+	if err := out.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	head := make([]byte, 16)
+	if f, err := os.Open(tmp); err == nil {
+		_, _ = io.ReadFull(f, head)
+		f.Close()
+	}
+	if !bytes.Equal(head, []byte("SQLite format 3\x00")) {
+		os.Remove(tmp)
+		return errors.New("backup: the restored file is not an SQLite database; nothing was changed")
+	}
+	if _, err := os.Stat(target); err == nil {
+		keep := target + ".before-restore-" + time.Now().UTC().Format("20060102-150405")
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if _, err := os.Stat(target + suffix); err == nil {
+				if err := os.Rename(target+suffix, keep+suffix); err != nil {
+					os.Remove(tmp)
+					return fmt.Errorf("backup: could not set the current database aside: %w", err)
+				}
+			}
+		}
+	}
+	return os.Rename(tmp, target)
 }
 
 func feed(ctx context.Context, r io.Reader, tool string, args ...string) error {

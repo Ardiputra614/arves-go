@@ -213,10 +213,31 @@ func flashedErrors(v any) map[string][]string {
 	return out
 }
 
+// IsLocalPath reports whether p is a path on this site that is safe to
+// redirect to: it starts with one "/" and has no host, so "//evil.test" and
+// "/\\evil.test" (which browsers treat as another site) are refused.
+func IsLocalPath(p string) bool { return isLocalPath(p) }
+
 func isLocalPath(p string) bool {
 	if p == "" || p[0] != '/' || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") {
 		return false
 	}
 	u, err := url.Parse(p)
 	return err == nil && u.Host == "" && u.Scheme == ""
+}
+
+type closingKey struct{}
+
+// WithClosing marks ctx with a channel that is closed when the server starts
+// to shut down. foundation sets it on every request.
+func WithClosing(ctx context.Context, ch <-chan struct{}) context.Context {
+	return context.WithValue(ctx, closingKey{}, ch)
+}
+
+// Closing returns a channel that is closed when the server starts to shut
+// down, so long-lived handlers such as streams can end early. Without a
+// server that sets it, the channel never closes.
+func Closing(ctx context.Context) <-chan struct{} {
+	ch, _ := ctx.Value(closingKey{}).(<-chan struct{})
+	return ch
 }

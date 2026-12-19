@@ -224,6 +224,23 @@ func (t *Table) ForeignID(name string) *Column {
 	return t.add(name, database.ColumnSpec{Kind: "foreign"})
 }
 
+// TenantID adds a numeric tenant_id column with an index, for models that
+// embed database.BelongsToTenant. Put it in your unique indexes too, for
+// example t.Unique("tenant_id", "sku"), so each tenant has its own keys.
+func (t *Table) TenantID() *Column {
+	c := t.BigInteger("tenant_id")
+	t.Index("tenant_id")
+	return c
+}
+
+// TenantKey adds a text tenant_id column (64 characters) with an index, for
+// models that embed database.BelongsToTenantKey.
+func (t *Table) TenantKey() *Column {
+	c := t.String("tenant_id", 64)
+	t.Index("tenant_id")
+	return c
+}
+
 // Timestamps adds created_at and updated_at.
 func (t *Table) Timestamps() {
 	t.DateTime("created_at").Nullable()

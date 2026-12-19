@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"html"
+	"sync"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/database"
@@ -94,7 +95,12 @@ func MarkRead(ctx context.Context, db *database.DB, userID int64, ids ...any) er
 }
 
 // RegisterMigrations adds the notifications table.
-func RegisterMigrations() {
+// It is safe to call more than once.
+func RegisterMigrations() { registerOnce.Do(registerMigrations) }
+
+var registerOnce sync.Once
+
+func registerMigrations() {
 	migrate.Register("0000_00_00_000020_create_notifications_table",
 		func(s *migrate.Schema) error {
 			return s.Create("notifications", func(t *migrate.Table) {

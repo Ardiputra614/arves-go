@@ -64,6 +64,7 @@ type meta struct {
 	created []int
 	updated []int
 	deleted []int
+	tenant  []int // tenant_id field, for models that embed BelongsToTenant
 	rels    map[string]*relation
 }
 
@@ -106,6 +107,9 @@ func walk(t reflect.Type, prefix []int, m *meta) {
 		}
 		if f.Anonymous && tag == "" && f.Type.Kind() == reflect.Struct && f.Type != timeType {
 			walk(f.Type, idx, m)
+			if f.Type == tenantIntType || f.Type == tenantKeyType {
+				m.tenant = m.byName["tenant_id"].index
+			}
 			continue
 		}
 		name := tag

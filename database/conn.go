@@ -119,13 +119,21 @@ func Open(name string, c Config) (*DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		if c.MaxOpen > 0 {
-			db.SetMaxOpenConns(c.MaxOpen)
+		// Bounded by default: an unlimited pool can use up the database's
+		// connections (PostgreSQL allows 100) when traffic spikes on a small
+		// server. DB_MAX_OPEN changes it.
+		maxOpen := c.MaxOpen
+		if maxOpen <= 0 {
+			maxOpen = 10
 		}
-		if c.MaxIdle > 0 {
-			db.SetMaxIdleConns(c.MaxIdle)
+		db.SetMaxOpenConns(maxOpen)
+		maxIdle := c.MaxIdle
+		if maxIdle <= 0 {
+			maxIdle = min(5, maxOpen)
 		}
+		db.SetMaxIdleConns(maxIdle)
 		db.SetConnMaxLifetime(orDur(c.MaxLife, 30*time.Minute))
+		db.SetConnMaxIdleTime(5 * time.Minute) // give memory back when quiet
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {

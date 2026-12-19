@@ -9,6 +9,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Jalankan `gofmt -l .`, `go vet ./...` dan `go test ./...` sebelum commit.
 - Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi, godotenv dan golang.org/x/crypto (bcrypt). Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
 - Nilai query selalu lewat parameter `?`; nama kolom wajib lolos `validIdent`.
+- Perbaikan keamanan atau bug wajib punya tes yang gagal di kode lama. Laporan audit: docs/audit-2026-12.md.
 - Jangan menulis atribusi alat AI di commit, branch, atau PR.
 
 ## Peta paket
@@ -35,6 +36,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
+- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped` dan `stampTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx)` dan dapat tes di `database/tenant_test.go`.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
@@ -60,4 +62,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 13 (Tailwind tanpa Node): selesai, PR #13. Kode di `cmd/arves/tailwind.go`. Naik versi Tailwind: ubah `tailwindVersion`, kosongkan `tailwindSums`, jalankan job CI "tailwind css" (ARVES_TAILWIND_NET=1), salin baris `PIN` dari log.
 - Tahap 14 (realtime privat/presence, Redis, arves.js, notifikasi Telegram/WhatsApp/webhook, S3, llms.txt): selesai, PR #14. Tes Redis butuh `REDIS_ADDR` (CI memasang Redis).
 - Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai, PR #15.
-- Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai di branch `tahap-16-situs-dokumen`.
+- Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai, PR #16.
+- Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): branch `audit-1-keamanan`, laporan di docs/audit-2026-12.md.

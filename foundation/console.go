@@ -142,10 +142,19 @@ func (a *App) Start() error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		// The file stays inside the project folder, whatever --out says.
+		if !filepath.IsLocal(out) {
+			return fmt.Errorf("api:docs: --out must be a path inside the project, got %q", out)
+		}
+		root, err := os.OpenRoot(".")
+		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(out, append(b, '\n'), 0o644); err != nil {
+		defer root.Close()
+		if err := root.MkdirAll(filepath.Dir(out), 0o750); err != nil {
+			return err
+		}
+		if err := root.WriteFile(out, append(b, '\n'), 0o644); err != nil {
 			return err
 		}
 		fmt.Println("OpenAPI written:", out)

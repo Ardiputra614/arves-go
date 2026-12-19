@@ -445,6 +445,18 @@ var catalog = map[string]entry{
 			Fix:     "cek namanya, atau panggil seed.Register di database/seeders.",
 		},
 	},
+	"ARV-CHECK-001": {
+		EN: Text{
+			Message: "arves check found %d problem(s) to fix",
+			Cause:   "each ERROR line above can break or expose the app in production.",
+			Fix:     "fix the ERROR lines, then run arves check again.",
+		},
+		ID: Text{
+			Message: "arves check menemukan %d masalah",
+			Cause:   "setiap baris ERROR di atas bisa merusak atau membuka celah app di production.",
+			Fix:     "perbaiki baris ERROR, lalu jalankan arves check lagi.",
+		},
+	},
 	"ARV-CLI-001": {
 		EN: Text{
 			Message: "command %q is not known",

@@ -1,0 +1,9 @@
+<script setup>
+import { ref } from "vue";
+const props = defineProps({ start: { type: Number, default: 0 } });
+const n = ref(props.start);
+</script>
+
+<template>
+  <button class="btn" @click="n++">Diklik {{ n }} kali</button>
+</template>

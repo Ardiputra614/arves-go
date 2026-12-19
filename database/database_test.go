@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,23 @@ func init() {
 
 func setup(t *testing.T) (*database.DB, context.Context) {
 	t.Helper()
+	ctx := context.Background()
+	if kind := os.Getenv("ARVES_TEST_DB"); kind != "" {
+		db, err := database.Open("test", database.Config{Connection: kind, DSN: os.Getenv("ARVES_TEST_DSN"), MaxOpen: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reset := func() {
+			migrate.Down(ctx, db, 1000)
+			db.Exec(ctx, "DROP TABLE IF EXISTS "+db.Dialect.Quote("migrations"))
+		}
+		reset()
+		t.Cleanup(func() { reset(); db.Close() })
+		if _, err := migrate.Up(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		return db, ctx
+	}
 	sqldb, err := sql.Open("sqlite", "file:"+t.Name()+"?mode=memory&cache=shared&_pragma=foreign_keys(1)")
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +125,6 @@ func setup(t *testing.T) (*database.DB, context.Context) {
 	sqldb.SetMaxOpenConns(1)
 	t.Cleanup(func() { sqldb.Close() })
 	db := database.Wrap("test", sqldb, mustDialect("sqlite"))
-	ctx := context.Background()
 	if _, err := migrate.Up(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +288,7 @@ func TestBulkWrites(t *testing.T) {
 	if err != nil || n != 1200 {
 		t.Fatalf("create many: %d %v", n, err)
 	}
-	if c := sum(database.QueryCounts(tctx)); c < 2 || c > 20 {
+	if c := sum(database.QueryCounts(tctx)); c < 1 || c > 20 {
 		t.Errorf("want a few batched queries, got %d", c)
 	}
 

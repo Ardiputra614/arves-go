@@ -107,6 +107,11 @@ func newProject(args []string) error {
 		"app/models/models.go":       "common/models.go.tmpl",
 		"database/migrations/doc.go": "common/migrations.go.tmpl",
 		"database/seeders/doc.go":    "common/seeders.go.tmpl",
+		"CLAUDE.md":                  "common/CLAUDE.md.tmpl",
+		"docs/ai/README.md":          "common/ai-readme.md.tmpl",
+		"Dockerfile":                 "deploy/Dockerfile.tmpl",
+		".dockerignore":              "deploy/dockerignore.tmpl",
+		".github/workflows/ci.yml":   "deploy/ci.yml.tmpl",
 	}
 	if p.API {
 		files["main.go"] = "api/main.go.tmpl"

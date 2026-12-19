@@ -162,3 +162,5 @@ func TestSecureHeadersAndHealth(t *testing.T) {
 		t.Error("no HSTS outside production")
 	}
 }
+
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

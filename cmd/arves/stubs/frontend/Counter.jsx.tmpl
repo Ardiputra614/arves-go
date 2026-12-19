@@ -1,0 +1,6 @@
+import { useState } from "react";
+
+export default function Counter({ start = 0 }) {
+  const [n, setN] = useState(start);
+  return <button className="btn" onClick={() => setN(n + 1)}>Diklik {n} kali</button>;
+}

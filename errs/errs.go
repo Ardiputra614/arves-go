@@ -97,12 +97,12 @@ func (e *Error) Format(l string) string {
 		first += "  " + place
 	}
 	first += "  " + t.Message
-	lines := []string{clip(first)}
+	lines := []string{clip(noBreaks(first))}
 	if t.Cause != "" {
-		lines = append(lines, clip(label(l, "cause")+t.Cause))
+		lines = append(lines, clip(noBreaks(label(l, "cause")+t.Cause)))
 	}
 	if t.Fix != "" {
-		lines = append(lines, clip(label(l, "fix")+t.Fix))
+		lines = append(lines, clip(noBreaks(label(l, "fix")+t.Fix)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -221,6 +221,11 @@ var missing = regexp.MustCompile(`%!\w\(MISSING\)`)
 
 func stripVerbs(s string) string {
 	return verb.ReplaceAllString(s, "…")
+}
+
+// noBreaks turns line breaks into spaces, so each part stays on its line.
+func noBreaks(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
 }
 
 func oneLine(s string) string {

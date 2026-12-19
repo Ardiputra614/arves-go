@@ -1,0 +1,100 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: test (sqlite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l .)"
+      - run: go test -race ./...
+      - name: core size target (one app binary under 20 MB)
+        run: |
+          cd examples/halo && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/halo .
+          size=$(stat -c%s /tmp/halo); echo "binary: $size bytes"; test "$size" -lt 20000000
+
+  databases:
+    name: test (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: postgres
+            dsn: postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable
+          - db: mysql
+            dsn: root:root@tcp(127.0.0.1:3306)/arves?parseTime=true
+          - db: mariadb
+            dsn: root:root@tcp(127.0.0.1:3307)/arves?parseTime=true
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: arves }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env: { MYSQL_ROOT_PASSWORD: root, MYSQL_DATABASE: arves }
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -proot" --health-interval 5s --health-retries 20
+      mariadb:
+        image: mariadb:11
+        env: { MARIADB_ROOT_PASSWORD: root, MARIADB_DATABASE: arves }
+        ports: ["3307:3306"]
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - run: go test -count=1 ./database
+        env:
+          ARVES_TEST_DB: ${{ matrix.db }}
+          ARVES_TEST_DSN: ${{ matrix.dsn }}
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: gosec framework (high severity, all rules)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd ./...
+      # The arves CLI writes files and runs go/npm from the developer's own
+      # arguments in their own project, so the taint rules for paths (G703) and
+      # commands (G702) always fire there. Every other rule still applies.
+      - name: gosec CLI (high severity)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude G702,G703 ./cmd/...
+      - name: fuzz (short)
+        run: |
+          go test -fuzz FuzzFormat -fuzztime 20s ./errs
+          go test -fuzz FuzzLocalPath -fuzztime 20s ./web
+
+  zap:
+    name: zap baseline scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: start example app
+        run: |
+          cd examples/halo && go build -o /tmp/halo . && (APP_KEY=base64:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= /tmp/halo &)
+          sleep 2 && curl -sf http://localhost:8080/healthz
+      - uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:8080
+          allow_issue_writing: false
+          fail_action: false

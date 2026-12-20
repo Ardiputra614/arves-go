@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strings"
@@ -53,15 +54,40 @@ func TrustProxies(cidrs ...string) func(http.Handler) http.Handler {
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if peer := ClientIP(r); trusted(peer) {
-				if client := forwardedClient(r, trusted); client != "" {
+				client := forwardedClient(r, trusted)
+				https := strings.EqualFold(strings.TrimSpace(firstValue(r.Header.Get("X-Forwarded-Proto"))), "https")
+				if client != "" || https {
 					r2 := r.Clone(r.Context())
-					r2.RemoteAddr = net.JoinHostPort(client, "0")
+					if client != "" {
+						r2.RemoteAddr = net.JoinHostPort(client, "0")
+					}
+					if https {
+						r2 = r2.WithContext(context.WithValue(r2.Context(), httpsKey{}, true))
+					}
 					r = r2
 				}
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+type httpsKey struct{}
+
+// IsHTTPS reports whether the visitor reached the site over HTTPS: either
+// TLS ends in this app, or a trusted proxy (TrustProxies) said so with
+// X-Forwarded-Proto. Use it to mark cookies Secure.
+func IsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	v, _ := r.Context().Value(httpsKey{}).(bool)
+	return v
+}
+
+func firstValue(s string) string {
+	v, _, _ := strings.Cut(s, ",")
+	return v
 }
 
 // forwardedClient walks X-Forwarded-For from the right and returns the first

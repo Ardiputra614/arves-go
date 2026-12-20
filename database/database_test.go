@@ -410,11 +410,11 @@ func TestFactoryAndSeeder(t *testing.T) {
 func TestMigrateDown(t *testing.T) {
 	db, ctx := setup(t)
 	st, _ := migrate.StatusOf(ctx, db)
-	if len(st) != 3 || st[0].Batch != 1 {
+	if len(st) != 4 || st[0].Batch != 1 {
 		t.Fatalf("status: %+v", st)
 	}
 	undone, err := migrate.Down(ctx, db, 1)
-	if err != nil || len(undone) != 3 {
+	if err != nil || len(undone) != 4 {
 		t.Fatalf("down: %v %v", undone, err)
 	}
 	if _, err := database.For[Product](db).Count(ctx); err == nil {

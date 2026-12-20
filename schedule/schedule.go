@@ -5,6 +5,11 @@
 //	s.Call("bersihkan sesi", cleanup).Hourly()
 //	s.Call("backup", runBackup).Cron("30 2 * * *")
 //	go s.Run(ctx)   // or the command: arves schedule:work
+//
+// On several servers, share a lock so each run happens once:
+//
+//	s.UseLock(schedule.DatabaseLock{DB: app.DB}) // or schedule.RedisLock
+//	s.Call("tagihan", kirimTagihan).DailyAt("08:00").OnOneServer()
 package schedule
 
 import (
@@ -14,18 +19,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 // Task is one scheduled job.
 type Task struct {
-	Name    string
-	fn      func(ctx context.Context) error
-	spec    *cronSpec
-	expr    string
-	running atomic.Bool
-	overlap bool
+	Name      string
+	fn        func(ctx context.Context) error
+	spec      *cronSpec
+	expr      string
+	overlap   bool
+	oneServer bool
+	lockFor   time.Duration
 }
 
 // Scheduler holds tasks and runs them on time.
@@ -34,6 +39,17 @@ type Scheduler struct {
 	log   *slog.Logger
 	mu    sync.Mutex
 	tasks []*Task
+	lock  Locker
+	wg    sync.WaitGroup
+}
+
+// UseLock shares the scheduler's locks with other processes and servers
+// (DatabaseLock or RedisLock). Without it, locks hold inside this process only.
+func (s *Scheduler) UseLock(l Locker) *Scheduler {
+	if l != nil {
+		s.lock = l
+	}
+	return s
 }
 
 // New makes a scheduler that reads times in loc (APP_TIMEZONE).
@@ -44,7 +60,7 @@ func New(loc *time.Location, log *slog.Logger) *Scheduler {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Scheduler{loc: loc, log: log}
+	return &Scheduler{loc: loc, log: log, lock: &MemoryLock{}}
 }
 
 // Call adds a task. Set its timing with one of the methods on Task.
@@ -121,12 +137,20 @@ func (s *Scheduler) Tasks() []*Task {
 func (s *Scheduler) Location() *time.Location { return s.loc }
 
 // RunDue runs, and waits for, the tasks due this minute. Use it with a system
-// cron line `* * * * * /app/toko schedule:run` instead of schedule:work.
+// cron line `* * * * * /app/toko schedule:run` instead of schedule:work. Set
+// UseLock so a task still running from the last minute is not started again
+// by the next cron call.
 func (s *Scheduler) RunDue(ctx context.Context) []error {
+	minute := time.Now().In(s.loc).Truncate(time.Minute)
 	var errs []error
-	for _, t := range s.Due(time.Now().In(s.loc)) {
-		if err := t.fn(ctx); err != nil {
-			s.log.Error("scheduled task failed", "task", t.Name, "error", err)
+	for _, t := range s.Due(minute) {
+		release, ok := s.claim(ctx, t, minute)
+		if !ok {
+			continue
+		}
+		err := s.call(ctx, t)
+		release()
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", t.Name, err))
 		}
 	}
@@ -136,6 +160,66 @@ func (s *Scheduler) RunDue(ctx context.Context) []error {
 // AllowOverlap lets a new run start while the last one is still running.
 // By default a run is skipped when the previous one has not finished.
 func (t *Task) AllowOverlap() *Task { t.overlap = true; return t }
+
+// OnOneServer runs the task on only one server each time it is due, when
+// several servers run the scheduler with a shared lock (UseLock).
+func (t *Task) OnOneServer() *Task { t.oneServer = true; return t }
+
+// LockFor is the longest the task is expected to run (default 1 hour). Its
+// "still running" lock ends by itself after this, in case the server dies.
+func (t *Task) LockFor(d time.Duration) *Task { t.lockFor = d; return t }
+
+// claim takes the locks the task needs for this minute. release is never nil.
+func (s *Scheduler) claim(ctx context.Context, t *Task, minute time.Time) (release func(), ok bool) {
+	release = func() {}
+	if t.oneServer {
+		key := "schedule:" + t.Name + ":" + minute.UTC().Format("200601021504")
+		// kept until it expires, so a server whose clock is a little behind
+		// does not run the same minute again
+		_, got, err := s.lock.Acquire(ctx, key, 10*time.Minute)
+		if err != nil {
+			s.log.Error("task lock failed, not running", "task", t.Name, "error", err)
+			return release, false
+		}
+		if !got {
+			return release, false // another server has this minute
+		}
+	}
+	if !t.overlap {
+		ttl := t.lockFor
+		if ttl <= 0 {
+			ttl = time.Hour
+		}
+		rel, got, err := s.lock.Acquire(ctx, "schedule:"+t.Name+":running", ttl)
+		if err != nil {
+			s.log.Error("task lock failed, not running", "task", t.Name, "error", err)
+			return release, false
+		}
+		if !got {
+			s.log.Warn("task skipped, previous run still going", "task", t.Name)
+			return release, false
+		}
+		release = rel
+	}
+	return release, true
+}
+
+// call runs the task once, turning a panic into an error.
+func (s *Scheduler) call(ctx context.Context, t *Task) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+		if err != nil {
+			s.log.Error("task failed", "task", t.Name, "error", err)
+		}
+	}()
+	start := time.Now()
+	if err = t.fn(ctx); err == nil {
+		s.log.Info("task done", "task", t.Name, "ms", time.Since(start).Milliseconds())
+	}
+	return err
+}
 
 // Due lists the tasks that should run at minute now.
 func (s *Scheduler) Due(now time.Time) []*Task {
@@ -151,40 +235,39 @@ func (s *Scheduler) Due(now time.Time) []*Task {
 	return out
 }
 
-// Run checks the tasks at the start of every minute until ctx ends.
+// Run checks the tasks at the start of every minute until ctx ends. When ctx
+// ends, running tasks see it cancelled and Run waits for them to return.
 func (s *Scheduler) Run(ctx context.Context) error {
+	defer s.wg.Wait()
 	for {
 		next := time.Now().Truncate(time.Minute).Add(time.Minute)
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil
-		case now := <-time.After(time.Until(next)):
-			for _, t := range s.Due(now) {
-				s.start(ctx, t)
-			}
+		case <-timer.C:
+			// use the minute we waited for, not the clock: a timer that fires a
+			// hair early or a clock that steps back must not repeat a minute
+			s.tick(ctx, next)
 		}
 	}
 }
 
-func (s *Scheduler) start(ctx context.Context, t *Task) {
-	if !t.overlap && !t.running.CompareAndSwap(false, true) {
-		s.log.Warn("task skipped, previous run still going", "task", t.Name)
-		return
-	}
-	go func() {
-		defer t.running.Store(false)
-		defer func() {
-			if p := recover(); p != nil {
-				s.log.Error("task panicked", "task", t.Name, "panic", p)
-			}
-		}()
-		start := time.Now()
-		if err := t.fn(ctx); err != nil {
-			s.log.Error("task failed", "task", t.Name, "error", err)
-			return
+// tick starts the tasks due at minute.
+func (s *Scheduler) tick(ctx context.Context, minute time.Time) {
+	for _, t := range s.Due(minute) {
+		release, ok := s.claim(ctx, t, minute)
+		if !ok {
+			continue
 		}
-		s.log.Info("task done", "task", t.Name, "ms", time.Since(start).Milliseconds())
-	}()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer release()
+			_ = s.call(ctx, t)
+		}()
+	}
 }
 
 // ---- cron ----

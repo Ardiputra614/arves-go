@@ -36,7 +36,10 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
-- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped` dan `stampTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx)` dan dapat tes di `database/tenant_test.go`.
+- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
+- `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `Track`/`TrackWith`, `RotateSession`; `Login`/`Logout` memakai tracking dari context.
+- `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
+- `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
@@ -45,6 +48,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
 - `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
 - `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
+- `examples/saas` contoh API multi-tenant (tenant + keanggotaan, scope token, LockAccount) dengan tes;
 - `examples/halo` contoh terkecil; `examples/katalog` contoh nyata lengkap (web, panel, API bulk, realtime, jadwal) dengan tes di `katalog_test.go`. Ubah framework? Pastikan tes katalog tetap lulus.
 
 ## Progres
@@ -67,6 +71,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
+- Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): branch `audit-8-produksi`.
 - Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
 - Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`. PR #22 (`audit-6-produksi`).

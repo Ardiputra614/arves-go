@@ -28,3 +28,20 @@ Perubahan perilaku yang perlu dicek. Semua API lama tetap ada.
 | Fitur baru opsional: `tenant`, `BelongsToTenant`, `VerifyTOTPStep`, `RevokeTokens`, `Schedule.UseLock`. | Tidak ada sampai dipakai. | Lihat README. |
 
 Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
+
+## Production hardening (Desember 2026, putaran 6)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Production menolak start dengan `APP_DEBUG=true` (ARV-CFG-008). | App yang sengaja debug di production berhenti saat start. | `APP_DEBUG=false`, atau `APP_DEBUG_IN_PRODUCTION=true` kalau memang sengaja. |
+| Production menolak `APP_KEY` lemah (ARV-CFG-007). | Kunci pendek atau berulang tidak diterima. | `arves key:generate`; kunci lama ke `APP_PREVIOUS_KEYS`. |
+| `WhereRaw` menolak kondisi tidak utuh (ARV-DB-020): kurung/kutip tidak tertutup, `--`, `/*`, `;`, dan `#` di MySQL. | Kondisi mentah yang memakai komentar atau `;` gagal. | Tulis satu kondisi utuh dengan `?`. Operator `#` PostgreSQL tetap boleh. |
+| Restore MySQL/MariaDB memakai database staging dan `RENAME TABLE`. | Butuh hak CREATE/DROP database; database dengan view, trigger, procedure atau event ditolak. Tabel lama disimpan di `NAMA_old_WAKTU`. | Beri hak, atau `backup.Options{Direct: true}` untuk cara lama (tidak atomik). Hapus `NAMA_old_WAKTU` setelah yakin. |
+| Nama file backup memuat mikrodetik dan bagian acak (`default_2026-12-20_021500.123456-ab12cd.sql.gz`). | Skrip luar yang mengurai nama file harus menyesuaikan. | `backup.List` tetap mengurutkan dari yang terbaru. |
+| Job queue selalu dibungkus amplop (`_arves_tenant`, `_arves_payload`). | Worker versi lama yang membaca job dari versi baru menerima amplopnya. Job lama tetap dibaca versi baru. | Saat deploy rolling, perbarui worker dulu atau kosongkan antrean. |
+| `/healthz` tetap; ada `/livez` dan `/readyz` baru. | Rute `/livez`, `/readyz` (dan `/metrics` kalau dinyalakan) terpakai. | Pindahkan rute app sendiri dengan nama itu. |
+| `auth.Login`/`auth.Logout` di bawah `auth.Track` langsung mencatat dan menghapus perangkat. | Salinan cookie lama tidak berlaku lagi setelah logout. | Tidak ada. |
+| `auth.Track` tidak lagi mencatat request yang login lewat token API sebagai perangkat. | Baris `user_sessions` untuk klien API berhenti bertambah. | Tidak ada. |
+| Kolom baru opsional `api_tokens.scopes` dan `api_tokens.tenant`. | Hanya untuk `IssueTokenWith`. `IssueToken` dan `Bearer` jalan tanpa kolom ini. | Migrasi dengan `auth.AddTokenScopes` (lihat [api-token-scopes.md](api-token-scopes.md)). |
+| `hub.UseRedis` juga membagi daftar anggota presence lewat Redis. | `Members` dan `presence:here` sekarang memuat anggota semua server; ada satu goroutine heartbeat per hub. | Tidak ada. |
+| Fitur baru opsional: `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant`/`TenantChannel`, `DB.OnCrossTenant`, `WithoutTenant("alasan")`, `middleware.RateLimitWith`/`RedisRateStore`, `auth.RequireScopes`/`ResourceScopes`/`RateKey`, `auth.TrackWith`/`RotateSession`/`PruneDevices`, `app.HealthCheck`, `METRICS_ENABLED`. | Tidak ada sampai dipakai. | Lihat [production-hardening.md](production-hardening.md). |

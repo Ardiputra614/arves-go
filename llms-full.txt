@@ -569,16 +569,17 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Relasi, soft delete bertingkat, `Count`, `Delete`, `Restore`, `ForceDelete` ikut dibatasi.
 - `WithoutTenant()` membuka semua tenant, khusus untuk admin pusat atau laporan.
 - Job queue membawa tenant pembuatnya, jadi handler job membaca data tenant yang sama.
-- `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah.
+- `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah. Lebih aman lagi: `cache.ForTenant(store)` dan `storage.ForTenant(ctx, disk)` memisahkan sendiri dan menolak bekerja tanpa tenant.
+- `WithoutTenant("alasan")` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
 - `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403.
 
 **Perubahan dari audit.** Laporan lengkap ada di [docs/audit-2026-12.md](docs/audit-2026-12.md). Dokumen pendukung: [arsitektur](docs/arsitektur.md), [checklist keamanan](docs/keamanan.md), [performa dan benchmark](docs/performa.md), [panduan upgrade](docs/upgrade.md). Yang perlu diketahui saat memakai:
 - CORS `Origins: ["*"]` tidak pernah mengirim credentials. Butuh cookie lintas domain? Tulis origin satu per satu.
-- `middleware.RateLimit` tidak lagi membuat goroutine, memegang paling banyak 100.000 klien, dan menghitung IPv6 per /64. Batasnya per server; untuk batas global pakai proxy.
+- `middleware.RateLimit` tidak lagi membuat goroutine, memegang paling banyak 100.000 klien, dan menghitung IPv6 per /64. Batasnya per server; untuk batas bersama banyak server pakai `middleware.RateLimitWith` dengan `RedisRateStore` ([docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)).
 - `queue.Options` punya `Timeout` (bawaan 5 menit, context job dibatalkan) dan `Grace` (bawaan 25 detik, waktu job selesai saat worker berhenti). Percobaan ulang menunggu paling lama 1 jam.
 - Pool koneksi database punya batas bawaan: 10 koneksi terbuka, 5 menganggur. Ubah lewat `MaxOpen` dan `MaxIdle`.
 - Saat server berhenti, koneksi SSE dan WebSocket ditutup rapi dan koneksi database ditutup.
-- `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
+- `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL/MariaDB memakai database staging lalu satu `RENAME TABLE` atomik ([docs/backup-restore.md](docs/backup-restore.md)).
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
@@ -587,8 +588,21 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
 - Kerja di repo framework: `make check`, `make race`, `make bench`, `make docs`, `make newapp`.
-- `APP_DEBUG=true` di production memberi peringatan saat app jalan (dan `arves check` menganggapnya error), karena detail error terlihat pengunjung.
+- `APP_DEBUG=true` di production menghentikan app saat start (ARV-CFG-008), kecuali `APP_DEBUG_IN_PRODUCTION=true`; `APP_KEY` yang lemah juga ditolak (ARV-CFG-007).
 - Body form multipart yang melewati `BodyLimit` dijawab 413; `SaveUpload` memberi pesan "is too large". File sementara multipart dihapus otomatis oleh server Go setelah request.
+
+## Production hardening (Desember 2026)
+
+Ringkasan: [docs/production-hardening.md](docs/production-hardening.md). Laporan: bagian "Putaran 6" di [docs/audit-2026-12.md](docs/audit-2026-12.md).
+
+- **Token API dengan scope:** `auth.IssueTokenWith(ctx, db, userID, auth.TokenOptions{Scopes: []string{"products:read"}, TTL: ..., Tenant: "acme"})`, lalu `auth.RequireScopes("products:read")` atau `auth.ResourceScopes("products")`. Token tanpa scope tidak mendapat izin. [docs/api-token-scopes.md](docs/api-token-scopes.md)
+- **Sesi yang bisa dicabut:** dengan `auth.Track`/`auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})`, logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
+- **Rate limit Redis** untuk banyak server, atomik, dengan kebijakan gagal `RateFailClosed` (bawaan), `RateFailOpen` atau `RateFailLocal`; kunci per pengguna/token lewat `auth.RateKey`. [docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)
+- **Presence lintas server:** `hub.UseRedis` membagi daftar anggota, dengan heartbeat dan TTL; `realtime.InTenant` dan `realtime.TenantChannel` untuk channel per tenant. [docs/realtime-presence.md](docs/realtime-presence.md)
+- **Health:** `/livez`, `/readyz` (cek database otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
+- **Queue:** payload dari input pengguna tidak bisa lagi memilih tenant job-nya.
+- **Benchmark nyata** dengan kondisi pengukuran: [docs/performa.md](docs/performa.md).
+- **Contoh SaaS** yang dikompilasi dan dites: `examples/saas` (tenant dari header dengan cek keanggotaan, produk per tenant, token ber-scope yang diikat tenant, kunci akun, rate limit yang bisa lewat Redis).
 
 ## Pengaturan `.env`
 
@@ -660,7 +674,10 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
-- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped` dan `stampTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx)` dan dapat tes di `database/tenant_test.go`.
+- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
+- `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `Track`/`TrackWith`, `RotateSession`; `Login`/`Logout` memakai tracking dari context.
+- `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
+- `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
@@ -669,6 +686,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
 - `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
 - `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
+- `examples/saas` contoh API multi-tenant (tenant + keanggotaan, scope token, LockAccount) dengan tes;
 - `examples/halo` contoh terkecil; `examples/katalog` contoh nyata lengkap (web, panel, API bulk, realtime, jadwal) dengan tes di `katalog_test.go`. Ubah framework? Pastikan tes katalog tetap lulus.
 
 ## Progres
@@ -691,11 +709,82 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
+- Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): branch `audit-8-produksi`.
 - Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
 - Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`. PR #22 (`audit-6-produksi`).
 - Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
 - Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
+
+<!-- docs/api-token-scopes.md -->
+
+# Scope token API
+
+Token API (`auth.Bearer`) bisa diberi izin terbatas, masa berlaku, dan diikat ke satu tenant. Hanya hash SHA-256 token yang disimpan; token asli ditampilkan sekali saat dibuat.
+
+## Membuat token
+
+```go
+plain, err := auth.IssueTokenWith(ctx, app.DB, user.ID, auth.TokenOptions{
+    Name:   "kasir toko A",
+    TTL:    90 * 24 * time.Hour,             // 0 = tidak kedaluwarsa
+    Scopes: []string{"products:read", "transactions:write"},
+    Tenant: "toko-a",                         // opsional
+})
+```
+
+Nama scope: huruf kecil, angka, `_ . -`, dengan bagian aksi opsional (`products:read`). `products:*` mencakup semua scope `products`, dan `*` mencakup semuanya; berikan dua bentuk itu hanya dengan sengaja. Nama yang salah ditolak dengan `auth.ErrBadScope`.
+
+**Token tanpa scope tidak mendapat izin apa pun** di rute yang memakai `RequireScopes`. Ini berlaku juga untuk token lama dari `auth.IssueToken`.
+
+## Menjaga rute
+
+```go
+api.Use(tenant.Middleware(...), auth.Bearer(app.DB), auth.Required(""))
+api.Group("/products", func(g *router.Router) {
+    g.Use(auth.ResourceScopes("products")) // GET/HEAD/OPTIONS butuh products:read, lainnya products:write
+    g.Get("/", list)
+    g.Post("/", create)
+})
+api.Group("/users", func(g *router.Router) {
+    g.Use(auth.RequireScopes("users:manage"))
+    g.Get("/", users)
+})
+```
+
+Di handler: `auth.TokenCan(c, "settings:manage")`.
+
+- Pengunjung tanpa login: 401.
+- Token tanpa scope yang diminta: 403 dengan `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."`.
+- Login lewat sesi browser tidak dibatasi scope (pengguna bertindak langsung); pakai gate (`auth.Authorize`) untuk izin per peran.
+- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`. Kalau sesudahnya (karena cek keanggotaan tenant butuh pengguna yang login, seperti di `examples/saas`), penolakan terjadi di `RequireScopes`, `ResourceScopes` dan `TokenCan`; jadi rute untuk token yang diikat tenant harus memakai salah satunya.
+
+## Mengelola token
+
+| Fungsi | Guna |
+|---|---|
+| `auth.Tokens(ctx, db, userID)` | daftar token pengguna (hash tidak pernah masuk JSON) |
+| `auth.RevokeTokenID(ctx, db, userID, id)` | cabut satu token milik pengguna itu |
+| `auth.RevokeToken(ctx, db, plain)` | cabut dengan token asli |
+| `auth.RevokeTokens(ctx, db, userID)` | cabut semua token pengguna (saat ganti password) |
+| `auth.ViaToken(c)` | id token request ini |
+| `auth.RateKey` | kunci rate limit per token, per pengguna, lalu per IP |
+
+## Keamanan
+
+- Token dicari lewat hash SHA-256 dan dibandingkan lagi dengan `subtle.ConstantTimeCompare`.
+- Token tidak pernah ditulis ke log (log hanya mencatat path) atau ke jawaban error.
+- `last_used_at` ditulis paling sering sekali per menit.
+
+## Migrasi untuk app lama
+
+Kolom baru: `scopes` (teks) dan `tenant` (64). App baru dari `arves make:auth` sudah punya. App lama:
+
+```go
+migrate.Register("2026_12_20_000001_add_scopes_to_api_tokens", auth.AddTokenScopes, auth.DropTokenScopes)
+```
+
+lalu `arves migrate`. Tanpa migrasi ini, `IssueToken` dan `Bearer` tetap jalan seperti sebelumnya; hanya `IssueTokenWith` yang butuh kolom baru.
 
 <!-- docs/arsitektur.md -->
 
@@ -922,6 +1011,71 @@ Cookie bypass maintenance di belakang proxy TLS: diperbaiki di putaran 5.
 
 Diperiksa dan sudah benar (VERIFIED): paket telegram dan whatsapp (token tidak masuk pesan error; error hanya menyebut host), tampilan panel memakai `html/template` dan export CSV menetralkan rumus, nama proyek `arves new` divalidasi, nama view divalidasi.
 
+## Putaran 6: production hardening
+
+Branch `improve/production-hardening`, mulai dari main a9c8b12. Ringkasan pemakaian: [production-hardening.md](production-hardening.md).
+
+### P0: multi-tenant
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Job queue yang di-push tanpa tenant menyimpan payload apa adanya. Payload dari input pengguna (body request yang diteruskan sebagai `json.RawMessage`) yang diawali `{"_arves_tenant":"korban",...}` membuat job berjalan sebagai tenant korban, sehingga query tenant di job membaca dan menulis data tenant lain. | `queue/queue.go` encode/decode | FIXED: setiap job dibungkus amplop, tenant hanya dari context saat Push; job lama tetap dibaca. | `queue/audit_test.go` TestPayloadCannotChooseItsTenant (gagal di kode lama: job berjalan sebagai `victim`) |
+| 2 | `WhereRaw` bisa menutup tanda kurung builder: `WhereRaw("1=1)) OR ((1=1")` menghasilkan cabang OR tanpa kondisi tenant; komentar `--` atau `;` bisa memotong scope. | `database/query.go` WhereRaw | FIXED: kondisi harus utuh (kurung dan kutip seimbang, tanpa komentar dan `;`), ARV-DB-020. | `database/tenant_hardening_test.go` TestWhereRawCannotEscapeTheTenantScope |
+| 3 | `model:prune` pada model tenant selalu gagal ARV-DB-017 karena perintah tidak punya tenant; baris lama tidak pernah dihapus. | `database/prune.go` | FIXED: `WithoutTenant("model:prune")`. | TestPruneWorksForTenantModels |
+| 4 | Tidak ada jejak audit untuk akses lintas tenant. | `database/tenant.go` | FIXED: `WithoutTenant(alasan)`, `DB.OnCrossTenant`, log Info bawaan. | TestCrossTenantQueriesAreAudited |
+| 5 | Cache dan storage hanya punya helper kunci/path; lupa memakainya berarti data bersama. | `cache`, `storage` | IMPROVED: `cache.ForTenant`, `storage.ForTenant` yang menolak bekerja tanpa tenant dan menolak `..`. | `cache/tenant_test.go`, `storage/tenant_test.go` |
+| 6 | Channel realtime tidak punya cara bawaan untuk membatasi tenant. | `realtime` | IMPROVED: `InTenant`, `TenantChannel`. | TestTenantChannels |
+
+VERIFIED dengan tes baru: transaksi, `CreateMany`/`Bulk`, `Restore`, `Chunk` tetap di dalam tenant (`tenant_hardening_test.go`, lulus di SQLite dan MariaDB 10.11 lokal). SQL mentah (`db.Exec`/`db.Query`) tidak dibatasi; dicatat sebagai batasan di [multi-tenant-security.md](multi-tenant-security.md).
+
+### P1
+
+| # | Temuan | Status | Tes |
+|---|---|---|---|
+| 1 | Dengan `auth.Track`, `auth.Logout` hanya mengganti cookie browser; baris perangkat tetap ada, jadi salinan cookie lama (dicuri sebelum logout) tetap login. | FIXED: Logout menghapus perangkat; Login mencatat perangkat seketika. | `tests/hardening_test.go` TestLogoutRevokesCopiedCookie |
+| 2 | Tidak ada rotasi sesi setelah perubahan hak. | FIXED: `auth.RotateSession` (token CSRF dan kunci perangkat baru). | TestRotateSessionRevokesOldCookie |
+| 3 | Tidak ada batas jumlah perangkat dan idle timeout di server. | FIXED: `TrackWith(MaxSessions, IdleTimeout)`, `PruneDevices`. | TestMaxSessionsAndIdleTimeout, TestConcurrentRequestsOnOneSession |
+| 4 | `Track` mencatat request token API sebagai perangkat. | FIXED | dibaca dari kode |
+| 5 | Token API tanpa scope, tenant, daftar, cabut per id. | FIXED: `IssueTokenWith`, `RequireScopes`, `ResourceScopes`, `Tokens`, `RevokeTokenID`; token tanpa scope ditolak; hash tidak di JSON; perbandingan konstan. | TestTokenScopes, TestLegacyTokenTableStillWorks |
+| 6 | Rate limit hanya per server. | FIXED: `RateLimitWith` + `RedisRateStore` (Lua atomik, TTL, kunci di-hash, timeout, fail-closed/open/local). | `middleware/ratelimit_test.go` (Redis 7 lokal) |
+| 7 | Klien Redis mengabaikan deadline context. | FIXED: `Do` memakai deadline context yang lebih pendek dan tidak mengirim apa pun kalau context sudah selesai. | TestRedisRateStoreDown |
+| 8 | Daftar presence per server. | FIXED: presence Redis dengan heartbeat/TTL, multi perangkat, server mati. | `realtime/presence_test.go` |
+
+### P2
+
+| # | Temuan | Status | Tes |
+|---|---|---|---|
+| 1 | Dua backup yang mulai di detik yang sama memakai nama file dan file sementara yang sama; yang kedua menghapus file sementara yang pertama dan keduanya bisa gagal atau rusak. | FIXED: nama dengan mikrodetik dan bagian acak, file sementara unik, nama akhir lewat hard link. | `backup/staged_test.go` TestConcurrentBackups (gagal di kode lama) |
+| 2 | Restore MySQL/MariaDB tidak atomik. | IMPROVED: database staging + satu `RENAME TABLE`; gagal sebelum penukaran tidak mengubah apa pun; view/trigger/routine/event ditolak; `Direct` untuk cara lama. | TestStagedMySQLRestore (MariaDB 10.11 lokal); di CI juga MySQL 8.4 dan MariaDB 11 |
+| 3 | Restore SQLite yang terputus di tengah. | VERIFIED: database tidak berubah, file sementara dihapus. | TestInterruptedSQLiteRestoreKeepsTheDatabase |
+| 4 | Tidak ada readiness/liveness terpisah; `/healthz` tidak mengecek apa pun. | FIXED: `/livez`, `/readyz` dengan pemeriksaan paralel, batas 2 detik, tanpa isi error, 503 saat berhenti. | `foundation/health_test.go` |
+| 5 | Tidak ada metrics. | IMPROVED: `middleware.Metrics`, opsional, label tetap, token atau loopback. | `middleware/metrics_test.go`, TestMetricsAreOffByDefaultAndPrivate |
+| 6 | Production menerima `APP_KEY` lemah dan `APP_DEBUG=true` (hanya peringatan). | FIXED: ARV-CFG-007, ARV-CFG-008. | TestProductionConfigIsChecked, TestDebugInProductionIsWarned |
+| 7 | Apakah error koneksi database memuat password dari DSN? | VERIFIED: tidak, untuk PostgreSQL, MySQL dan MariaDB, di seluruh rantai error. | `database/dsn_secret_test.go` |
+| 8 | Benchmark untuk rate limit store/Redis, metrics, query tenant, hub realtime belum ada. | IMPROVED: ditambah, angka nyata di [performa.md](performa.md). | `make bench` |
+| 9 | CI: govulncheck dijalankan dua kali untuk inti; tes backup staging dan benchmark realtime belum di CI. | IMPROVED | `.github/workflows/ci.yml` |
+
+### Hasil validasi putaran 6
+
+Dijalankan di lingkungan pengembangan (Go 1.27.5, linux/amd64):
+- `gofmt -l .` kosong; `go vet ./...` bersih.
+- `go test ./...` dan `go test -race ./...` lulus dengan `REDIS_ADDR` (Redis 7.0.15 lokal).
+- `ARVES_TEST_DB=mariadb go test ./database ./backup` lulus di MariaDB 10.11.14 lokal (termasuk tes tenant dan restore staging dengan `mysqldump`/`mysql` asli).
+- `ARVES_TEST_DB=postgres go test ./database ./backup` lulus di PostgreSQL 16.16 lokal.
+- Paket telegram dan whatsapp lulus; `make newapp` (app baru + `make:auth`) dibangun dan lolos `go vet`.
+- gosec v2.30.0 dengan aturan CI: tanpa temuan.
+- MySQL 8.4, MariaDB 11, SQL Server, MinIO dan Chrome: NOT VERIFIED di sini (tidak ada docker); dijalankan oleh CI.
+- govulncheck: NOT VERIFIED di sini (jaringan memblokir vuln.go.dev); dijalankan oleh CI.
+
+### Sisa risiko
+
+- SQL mentah tidak dibatasi tenant.
+- Tanpa `auth.Track`, salinan cookie berlaku sampai kedaluwarsa.
+- Restore MySQL staging butuh hak CREATE/DROP database dan menolak view/trigger/routine/event; data yang ditulis selama restore ikut ke database `_old_`.
+- Presence: event leave dari server yang mati bisa terlambat sampai `PresenceTTL`; join ganda mungkin saat dua server menerima pengguna yang sama di saat yang sama.
+- Disk penuh saat backup/restore belum disimulasikan dalam tes otomatis.
+- Belum ada pengukuran RAM di VPS sungguhan.
+
 ## Laporan hasil
 
 **Hasil tes (lokal, branch terakhir):** `gofmt -l .` kosong; `go vet ./...` bersih; `go test -race -count=1 ./...` lulus dengan Redis lokal; tes `database` lulus di SQLite dan PostgreSQL 16; paket telegram dan whatsapp lulus; gosec dengan aturan CI tanpa temuan; app baru (web dan API) dengan `make:auth`, `make:model`, `make:controller` lolos `go vet` dan `go build`.
@@ -940,14 +1094,16 @@ Diperiksa dan sudah benar (VERIFIED): paket telegram dan whatsapp (token tidak m
 
 ## Belum diperbaiki
 
+Status per putaran 6 (lihat di bawah).
+
 | Temuan | Tingkat | Catatan |
 |---|---|---|
-| Sesi cookie tidak bisa dicabut dari server tanpa `auth.Track` (daftar perangkat). | Sedang | Pakai `auth.Track` untuk aplikasi yang butuh "keluar dari semua perangkat". |
-| Sesi lebih dari 4 KB dibuang browser tanpa peringatan. | Rendah | Simpan data besar di database, bukan sesi. |
-| Token API belum punya scope (hak terbatas). | Rendah | Pakai `auth` gate di handler. |
-| Anggota presence realtime dihitung per server. | Rendah | Pesan sudah lintas server lewat Redis; daftar anggota belum. |
-| Restore MySQL tidak atomik. | Rendah | Dicatat di dokumentasi `backup.Restore`. |
-| Rate limit disimpan di memori per server. | Rendah | Di banyak server, batasnya per server; pakai batas di proxy untuk batas global. |
+| Sesi cookie tidak bisa dicabut dari server tanpa `auth.Track` (daftar perangkat). | Sedang | Tetap begitu secara desain (cookie tanpa penyimpanan server). Dengan `auth.Track`, logout dan rotasi sekarang benar-benar mencabut (putaran 6). |
+| Sesi lebih dari 4 KB dibuang browser tanpa peringatan. | Rendah | Diperbaiki di putaran 2 (cookie lama dipertahankan, error di log). |
+| Token API belum punya scope (hak terbatas). | Rendah | FIXED di putaran 6. |
+| Anggota presence realtime dihitung per server. | Rendah | FIXED di putaran 6. |
+| Restore MySQL tidak atomik. | Rendah | IMPROVED di putaran 6: staging + `RENAME TABLE` atomik; `Direct` tetap tidak atomik. |
+| Rate limit disimpan di memori per server. | Rendah | FIXED di putaran 6: `RedisRateStore`. |
 
 ## Nilai per modul
 
@@ -978,6 +1134,59 @@ Dijalankan di branch perbaikan:
 - `go test` paket telegram dan whatsapp lulus.
 - gosec (aturan CI) tanpa temuan.
 - MySQL, MariaDB, SQL Server, MinIO, Chrome, dan govulncheck dijalankan di CI.
+
+<!-- docs/backup-restore.md -->
+
+# Backup dan restore
+
+`backup.Run` menulis satu file `.gz` dan `backup.Restore` memulihkannya. Jangan pernah menguji restore di database production; pakai salinan.
+
+## Backup
+
+```go
+s.Call("backup", func(ctx context.Context) error {
+    _, err := backup.Run(ctx, app.DB, backup.Options{Dir: "storage/backups", Keep: 14})
+    return err
+}).DailyAt("02:30").OnOneServer()
+```
+
+- SQLite: `VACUUM INTO`, tanpa alat luar. PostgreSQL: `pg_dump --format=custom`. MySQL/MariaDB: `mysqldump --single-transaction --routines --triggers`.
+- Ditulis ke file sementara dengan nama unik, di-`fsync`, lalu diberi nama akhir. Proses yang mati di tengah tidak meninggalkan file yang terlihat lengkap.
+- Nama file memuat waktu sampai mikrodetik dan bagian acak, jadi dua backup yang mulai bersamaan (dua server, cron tumpang tindih) tidak saling menimpa. Sebelumnya mereka bisa saling merusak; sudah diperbaiki dan dites.
+- Setiap backup dicek (`backup.Verify`) sebelum backup lama dihapus (`Keep`), jadi backup rusak tidak pernah menggantikan yang bagus.
+- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`).
+- Disk penuh saat menulis: penulisan gagal, alat dump dihentikan, file sementara dihapus.
+
+## Restore
+
+```go
+err := backup.Restore(ctx, app.DB, "storage/backups/default_....sql.gz", "", backup.Options{})
+```
+
+File selalu dicek dulu; file terpotong atau salah jenis ditolak sebelum apa pun berubah.
+
+| Database | Cara | Kalau gagal di tengah |
+|---|---|---|
+| SQLite | Ditulis di samping, dicek, file lama (termasuk `-wal`/`-shm`) disimpan sebagai `NAMA.before-restore-WAKTU`, lalu satu rename. | Database tidak berubah. Hentikan app dulu. |
+| PostgreSQL | `pg_restore --single-transaction` (atau lewat `psql` dalam satu transaksi kalau klien lebih baru dari server). | Rollback; database tidak berubah. |
+| MySQL / MariaDB | **Staging:** dump dimuat ke database baru `NAMA_rs_WAKTU`, lalu semua tabel ditukar dengan satu `RENAME TABLE`, yang dijalankan MySQL sebagai satu langkah atomik. Tabel lama dipindah ke `NAMA_old_WAKTU`. | Sebelum penukaran: database live tidak berubah dan database staging dihapus. Penukaran sendiri semua atau tidak sama sekali. |
+
+### Batasan MySQL dan MariaDB
+
+- Butuh hak `CREATE` dan `DROP` database untuk user aplikasi. Tanpa hak itu restore berhenti sebelum mengubah apa pun, dengan pesan yang menjelaskan.
+- `RENAME TABLE` tidak bisa memindahkan view, trigger, procedure atau event. Database live atau backup yang punya salah satunya ditolak sebelum apa pun berubah.
+- `backup.Options{Direct: true}` memuat dump langsung ke database live, pernyataan demi pernyataan, seperti versi sebelumnya. Cara ini **tidak atomik**: kegagalan di tengah bisa meninggalkan sebagian tabel sudah dipulihkan.
+- Selama restore staging, data yang ditulis ke database live setelah backup dibuat akan berpindah ke `NAMA_old_WAKTU` bersama tabel lama. Hentikan penulisan (maintenance mode) saat restore.
+- `NAMA_old_WAKTU` disimpan supaya bisa kembali; hapus dengan `DROP DATABASE` kalau sudah tidak perlu. Ini memakai ruang disk sebesar database lama.
+- Foreign key antar tabel ikut pindah bersama tabelnya (dites di MariaDB 10.11).
+
+## Tes
+
+- `backup/staged_test.go`: restore staging MySQL/MariaDB (sukses, dump rusak di tengah, data sebelum restore, foreign key, view ditolak, `Direct`), backup bersamaan, restore SQLite yang terputus.
+- `backup/live_test.go`: backup dan restore dengan alat asli PostgreSQL, MySQL dan MariaDB.
+- `backup/verify_test.go`: file terpotong, kosong, salah jenis.
+
+Simulasi disk penuh sungguhan belum dites otomatis; jalurnya (error tulis menghentikan dump dan menghapus file sementara) dibaca dari kode.
 
 <!-- docs/deploy.md -->
 
@@ -1060,6 +1269,68 @@ the same machine). When the proxy runs elsewhere, for example in another
 Docker container, list its network: `TRUSTED_PROXIES=172.17.0.0/16`. Set it
 empty to believe no one.
 
+<!-- docs/distributed-rate-limit.md -->
+
+# Rate limit di banyak server
+
+Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
+
+## Dengan Redis
+
+```go
+r := redis.New(redis.Options{Addr: os.Getenv("REDIS_ADDR")})
+store := middleware.RedisRateStore(r, "toko") // awalan kunci per app
+
+app.Router.Group("/login", func(g *router.Router) {
+    g.Use(middleware.RateLimitWith(middleware.RateOptions{
+        Name:   "login",        // wajib dengan Store: memisahkan hitungan antar batas
+        Limit:  10,
+        Window: time.Minute,
+        Store:  store,
+        OnStoreError: middleware.RateFailClosed, // bawaan
+    }))
+    g.Post("/", login)
+})
+```
+
+- **Atomik:** satu skrip Lua per request (`INCR` dan `PEXPIRE` bersama). 40 request bersamaan dari dua instance dengan batas 10 meloloskan tepat 10 (dites).
+- **Jendela tetap:** dimulai pada request pertama, sama di semua server.
+- **TTL otomatis:** setiap kunci kedaluwarsa bersama jendelanya, termasuk kunci yang sempat kehilangan TTL. Memori Redis terbatas pada klien dalam satu jendela.
+- **Kunci aman:** kunci klien di-hash (SHA-256), jadi kunci panjang atau aneh dari request tidak menjadi kunci Redis yang panjang.
+- **Retry-After** dari sisa TTL di Redis; header `X-RateLimit-Limit` dan `X-RateLimit-Remaining`.
+- **Batas waktu:** setiap panggilan ke Redis paling lama `Timeout` (bawaan 250 ms) atau deadline request, mana yang lebih cepat.
+- **Tanpa goroutine atau timer** tambahan per limiter.
+
+## Saat Redis gagal
+
+| `OnStoreError` | Perilaku |
+|---|---|
+| `RateFailClosed` (bawaan) | 503 dengan `Retry-After: 5`. Batas tidak pernah hilang diam-diam. Cocok untuk login, reset password, OTP. |
+| `RateFailOpen` | Request lolos tanpa batas. Hanya untuk rute yang lebih penting tetap jalan daripada dibatasi. |
+| `RateFailLocal` | Dihitung di memori server ini selama Redis gagal; batasnya jadi per server. |
+
+Setiap kegagalan ditulis ke log dengan nama batas dan kebijakannya.
+
+## Kunci per klien
+
+- Bawaan: IP pengunjung (`middleware.ClientKey`), IPv6 per jaringan /64.
+- IP dibaca dari `X-Forwarded-For` hanya kalau request datang dari `TRUSTED_PROXIES`; klien lain tidak bisa memalsukan IP lewat header (dites).
+- `auth.RateKey`: per token API, lalu per pengguna yang login, lalu per IP. Pasang setelah `auth.Bearer` dan sesi.
+
+```go
+api.Use(auth.Bearer(app.DB), middleware.RateLimitWith(middleware.RateOptions{
+    Name: "api", Limit: 600, Window: time.Minute, Store: store, Key: auth.RateKey,
+}))
+```
+
+## Biaya
+
+Diukur di mesin pengembangan (lihat [performa.md](performa.md)): memori sekitar 0,8 µs per request, lewat Redis lokal sekitar 47 µs per request (satu round trip).
+
+## Tes
+
+`middleware/ratelimit_test.go`: store palsu, kebijakan gagal, IP palsu, tanpa goroutine bocor; dengan `REDIS_ADDR`: berbagi batas antar dua instance, atomik, TTL, jendela habis, Redis mati.
+
 <!-- docs/keamanan.md -->
 
 # Checklist keamanan
@@ -1114,6 +1385,95 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 - [ ] Log request hanya berisi path, tanpa query string. Jangan menulis password atau token ke log sendiri.
 
+<!-- docs/multi-tenant-security.md -->
+
+# Keamanan multi-tenant
+
+Halaman ini menjelaskan apa yang dijaga framework untuk aplikasi SaaS dengan banyak tenant, apa yang tetap tanggung jawab aplikasi, dan cara memakainya. Semua yang disebut di sini ada di kode dan punya tes.
+
+## Dari mana tenant datang
+
+`tenant.Middleware(resolver, allow)` membaca tenant dari request (subdomain dengan `tenant.FromSubdomain("toko.app")` atau header dengan `tenant.FromHeader("X-Tenant")`) dan menaruhnya di context. Id tenant hanya boleh huruf, angka, `_` dan `-` (maksimal 64), jadi tidak bisa membawa `../` atau `:`.
+
+Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. Jangan biarkan `allow` nil di rute yang membaca data tenant:
+
+```go
+r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, id string) bool {
+    return members.Has(r.Context(), auth.ID(web.NewContext(nil, nil, r)), id)
+}))
+```
+
+Jangan pernah mengambil `tenant_id` dari body, query atau form. Query builder mengisinya sendiri dari context.
+
+## Yang dijaga query builder
+
+Model yang menanam `database.BelongsToTenant` (id angka) atau `database.BelongsToTenantKey` (id teks):
+
+| Operasi | Perilaku |
+|---|---|
+| `Get`, `First`, `Find`, `Count`, `Paginate`, `Chunk`, `CursorPaginate` | Hanya baris tenant di context. `OrWhere` dan `WhereRaw` tetap di dalam tanda kurung yang di-AND dengan kondisi tenant. |
+| `Create`, `CreateMany`, `Bulk` | `tenant_id` diisi dari context; baris yang menyebut tenant lain ditolak (ARV-DB-018). |
+| `Save` | Ditolak kalau baris milik tenant lain; `WHERE` juga memuat `tenant_id`. |
+| `Update`, `Delete`, `ForceDelete`, `Restore` | Hanya baris tenant itu; `Update` yang mengubah `tenant_id` ditolak. |
+| `Upsert` | Wajib `tenant_id` di kolom unik (ARV-DB-019). |
+| `With(...)` (eager loading) | Relasi milik model tenant juga dibatasi tenant, walau foreign key menunjuk ke tenant lain. |
+| Soft delete bertingkat | Anak dari tenant lain tidak ikut terhapus. |
+| `Transaction` | Sama; scope datang dari context, bukan dari koneksi. |
+| Tanpa tenant di context | Semua operasi gagal dengan ARV-DB-017, tidak pernah mengenai semua tenant. |
+
+`WhereRaw` menolak kondisi yang tidak utuh: kurung atau kutip yang tidak tertutup, komentar (`--`, `/*`, dan `#` di MySQL) dan `;` (ARV-DB-020). Tanpa ini, `WhereRaw("1=1)) OR ((1=1")` bisa keluar dari scope tenant.
+
+## Akses lintas tenant dan jejak audit
+
+`WithoutTenant("alasan")` mematikan scope untuk satu query, misalnya laporan admin atau perintah pemeliharaan. Setiap query seperti itu pada model tenant dicatat:
+
+```go
+app.DB.OnCrossTenant(func(ctx context.Context, c database.CrossTenant) {
+    // c.Table, c.Action (read, count, create, update, delete, restore, save), c.Reason, c.Tenant
+    auditLog.Write(ctx, c)
+})
+```
+
+Tanpa `OnCrossTenant`, query ini dicatat di log level Info. `model:prune` memakai `WithoutTenant("model:prune")`, jadi pruning model tenant sekarang jalan (sebelumnya gagal ARV-DB-017).
+
+## SQL mentah
+
+`db.Exec` dan `db.Query` **tidak** dibatasi tenant; framework tidak bisa membaca SQL tulisanmu. Tulis `tenant_id` sendiri sebagai parameter:
+
+```go
+id, _ := tenant.ID(ctx)
+rows, err := db.Query(ctx, "SELECT SUM(total) FROM invoices WHERE tenant_id = ?", id)
+```
+
+Sebisa mungkin pakai query builder.
+
+## Cache, file, job dan realtime
+
+- **Cache:** `cache.ForTenant(store)` menaruh kunci di `tenant:<id>:...`. Tanpa tenant di context, Get/Set/Delete gagal dengan `cache.ErrNoTenant`, tidak jatuh ke kunci bersama.
+- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). URL publik bisa dibuka siapa pun yang punya linknya; sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
+- **Queue:** job membawa tenant dari context saat `Push` dan berjalan dengan tenant yang sama. Setiap job dibungkus, jadi payload dari input pengguna (misalnya body request yang diteruskan apa adanya) tidak bisa memilih tenant job-nya. Celah ini ada di versi sebelumnya dan sudah diperbaiki.
+- **Realtime:** beri nama channel dengan tenant dan pakai `realtime.InTenant(rule)`:
+
+```go
+allow := realtime.Channels{
+    "tenant.{tenant}.orders":        realtime.InTenant(realtime.Public),
+    "presence-tenant.{tenant}.room": realtime.InTenant(loggedIn),
+}.Allow
+app.Hub.Publish(realtime.TenantChannel(ctx, "orders"), "created", order)
+```
+
+- **Token API:** token bisa diikat ke satu tenant (lihat [api-token-scopes.md](api-token-scopes.md)).
+- **Panel admin dan export:** memakai query builder, jadi ikut dibatasi tenant di context; tanpa tenant mereka gagal ARV-DB-017.
+
+## Tes yang membuktikan
+
+`database/tenant_test.go` dan `database/tenant_hardening_test.go` (baca, tulis, hapus, restore, chunk, bulk, transaksi, `WhereRaw`, eager loading, cascade, audit, prune), `queue/audit_test.go` (`TestPayloadCannotChooseItsTenant`), `cache/tenant_test.go`, `storage/tenant_test.go`, `realtime/presence_test.go` (`TestTenantChannels`), `tests/hardening_test.go` (token per tenant). Tes database juga jalan di PostgreSQL, MySQL, MariaDB dan SQL Server di CI.
+
+## Batasan
+
+- SQL mentah tidak dibatasi (lihat di atas).
+- Isolasi ada di aplikasi, bukan di database (bukan row-level security PostgreSQL atau database per tenant). Bug di kode yang memakai `WithoutTenant` atau SQL mentah tetap bisa membocorkan data; jejak audit membantu menemukannya.
+
 <!-- docs/performa.md -->
 
 # Performa dan pengaturan untuk VPS kecil
@@ -1123,7 +1483,10 @@ ARVES GO tidak butuh Redis atau layanan lain untuk jalan. Satu binary, satu data
 ## Bawaan yang sudah hemat
 
 - Pool database: 10 koneksi terbuka, 5 menganggur, koneksi menganggur ditutup setelah 5 menit. Ubah dengan `DB_MAX_OPEN` atau `database.Config{MaxOpen, MaxIdle}`. Untuk SQLite, 1 sampai 4 koneksi sudah cukup.
-- Rate limiter tidak memakai goroutine dan memegang paling banyak 100.000 klien.
+- Rate limiter tidak memakai goroutine dan memegang paling banyak 100.000 klien. Rate limiter Redis juga tanpa goroutine; kuncinya kedaluwarsa sendiri.
+- Metadata model (reflection) dihitung sekali per tipe dan disimpan.
+- Hub realtime menghapus channel kosong; presence Redis memakai satu goroutine heartbeat per hub.
+- Metrics (opsional) hanya counter atomik dengan label tetap (method dan kelas status), jadi memorinya tidak bertambah.
 - Queue memori tidak butuh tabel; queue database hanya mengecek tabel tiap detik saat kosong.
 - Template di-parse sekali saat pertama dipakai lalu disimpan (kecuali mode reload saat coding).
 - Binary contoh `examples/halo` dicek di CI tetap di bawah 20 MB.
@@ -1135,10 +1498,37 @@ Benchmark terpisah dari tes dan tidak jalan saat `go test`. Jalankan sendiri di 
 ```bash
 make bench
 # atau
-go test -run '^$' -bench . -benchmem ./foundation ./middleware ./database
+go test -run '^$' -bench . -benchmem ./foundation ./middleware ./database ./realtime
+# dengan Redis untuk benchmark rate limit Redis:
+REDIS_ADDR=127.0.0.1:6379 make bench
 ```
 
-Yang diukur: render halaman dengan layout, jawaban JSON, middleware bawaan, rate limiter, satu halaman query 20 baris, dan ambil satu baris per id. CI hanya menjalankan masing-masing sekali supaya kodenya tetap valid; angka dari CI tidak dipakai. Belum ada angka pemakaian RAM resmi; ukur di server sendiri dengan `ps` atau `/proc/<pid>/status` sebelum memakai angka apa pun.
+Yang diukur: render halaman dengan layout, jawaban JSON, middleware bawaan, rate limiter (memori, lewat store, lewat Redis), metrics, satu halaman query 20 baris (biasa dan model tenant), ambil satu baris per id, publish realtime ke 100 pendengar, dan subscribe/berhenti. CI hanya menjalankan masing-masing sekali supaya kodenya tetap valid; angka dari CI tidak dipakai.
+
+### Hasil pengukuran
+
+Kondisi: 20 Desember 2026, branch `improve/production-hardening`, Go 1.27.5, linux/amd64, Intel Xeon 2.10 GHz, 4 vCPU, RAM 15 GB, `-count=3`, mesin pengembangan bersama (bukan VPS produksi). SQLite memori untuk database, Redis 7 lokal di mesin yang sama. Angka di bawah adalah median dari tiga kali jalan; satu request handler `httptest` di satu goroutine, jadi throughput per inti kira-kira 1 detik dibagi ns/op.
+
+| Benchmark | ns/op | B/op | allocs/op | Kira-kira per inti |
+|---|---|---|---|---|
+| PageRender (layout + komponen) | 18.801 | 9.434 | 129 | 53.000/detik |
+| JSON | 13.126 | 7.405 | 69 | 76.000/detik |
+| DefaultStack (request id, log, header, batas body) | 3.909 | 1.864 | 29 | 255.000/detik |
+| RateLimit (memori) | 808 | 624 | 10 | |
+| RateLimitWith (store di proses) | 1.255 | 912 | 15 | |
+| RateLimitWith (Redis lokal) | 47.114 | 2.120 | 32 | 21.000/detik per koneksi |
+| Metrics | 238 | 192 | 4 | |
+| QueryPage (20 baris dari 1.000) | 413.132 | 17.006 | 470 | |
+| TenantQueryPage (sama, model tenant) | 458.992 | 19.407 | 543 | |
+| FirstByID | 11.706 | 2.152 | 59 | |
+| HubPublish (100 pendengar) | 19.320 | 48 | 5 | |
+| HubSubscribe | 891 | 1.270 | 6 | |
+
+Catatan membaca angka:
+- Scope tenant menambah sekitar 11% pada query halaman di SQLite (kondisi `tenant_id` dan argumen tambahan).
+- Redis rate limit dibatasi round trip jaringan; di server yang berbeda mesin angkanya lebih besar.
+- Belum ada pengukuran RAM proses di VPS sungguhan; ukur di server sendiri dengan `ps` atau `/proc/<pid>/status` sebelum memakai angka apa pun.
+- Tidak ada klaim "lebih cepat" dari versi lain: belum ada perbandingan sebelum/sesudah dengan kondisi sama, kecuali yang tertulis di tabel ini.
 
 ## Tips
 
@@ -1148,6 +1538,186 @@ Yang diukur: render halaman dengan layout, jawaban JSON, middleware bawaan, rate
 - Cache hasil yang mahal dengan `cache.Remember`; di banyak server pakai Redis.
 - Satu server: jalankan `queue:work` dan `schedule:work` di proses yang sama mesinnya. Banyak server: queue database dan `schedule.DatabaseLock`.
 - `LOG_FORMAT=json` di production sudah otomatis; log harian (`LOG_CHANNEL=daily`) dibatasi `LOG_DAYS`.
+
+<!-- docs/production-hardening.md -->
+
+# Production hardening
+
+Ringkasan pengaturan dan pemeriksaan untuk menjalankan app ARVES GO di production, dari putaran hardening Desember 2026 (branch `improve/production-hardening`). Detail per fitur ada di halaman masing-masing.
+
+## Konfigurasi yang dicek saat start
+
+App tidak mau start di `APP_ENV=production` kalau:
+
+| Kondisi | Kode |
+|---|---|
+| `APP_KEY` kosong | ARV-CFG-001 |
+| `APP_KEY` kurang dari 32 byte atau hanya beberapa karakter berulang (`aaaa...`, `abab...`) | ARV-CFG-007 |
+| `APP_KEY` atau `APP_PREVIOUS_KEYS` tidak bisa dibaca | ARV-CFG-006 |
+| `APP_DEBUG=true` tanpa `APP_DEBUG_IN_PRODUCTION=true` | ARV-CFG-008 |
+
+Yang sudah benar dan dicek ulang (VERIFIED):
+- Cookie sesi `Secure`, `HttpOnly`, `SameSite=Lax` di production; di belakang proxy TLS, `middleware.IsHTTPS` percaya `X-Forwarded-Proto` hanya dari `TRUSTED_PROXIES`.
+- CORS `"*"` tidak pernah mengirim credentials.
+- Pool database dibatasi (bawaan 10 terbuka, 5 menganggur).
+- Timeout server HTTP: header 10 detik, baca 30, tulis 60, idle 120; shutdown menunggu request selesai sampai 10 detik, stream realtime ditutup lebih dulu, koneksi database ditutup.
+- Batas body 10 MB bawaan (`Options.BodyLimit`), upload melebihi batas dijawab 413.
+- Jawaban error tidak menampilkan stack trace saat `APP_DEBUG=false`.
+- Log request hanya mencatat path (tanpa query string); token API tidak pernah masuk log; error koneksi database tidak memuat password dari `DB_DSN` (dites untuk PostgreSQL, MySQL dan MariaDB).
+
+## Health, readiness dan liveness
+
+| Rute | Arti | Menyentuh database? |
+|---|---|---|
+| `/livez`, `/healthz` | proses hidup dan menjawab | tidak |
+| `/readyz` | siap menerima trafik: semua pemeriksaan lulus | ya |
+
+`/readyz` menjalankan semua pemeriksaan bersamaan, masing-masing paling lama 2 detik, dan menjawab:
+
+```json
+{"status":"ok","checks":{"database":"ok","redis":"ok"}}
+```
+
+atau 503 dengan `"fail"` pada pemeriksaan yang gagal. Isi error tidak pernah ditampilkan, hanya dicatat di log. Saat server mulai berhenti, `/readyz` menjawab 503 `"stopping"` supaya load balancer berhenti mengirim trafik.
+
+`database` ditambahkan otomatis kalau `DB_CONNECTION` diisi. Tambahkan yang lain:
+
+```go
+app.HealthCheck("redis", redisClient.Ping)
+app.HealthCheck("queue", app.Queue.(*queue.Database).Check(10*time.Minute)) // job menunggu > 10 menit
+app.HealthCheck("scheduler", app.Schedule.Check(3*time.Minute))             // hanya di proses schedule:work
+```
+
+Queue memori punya `(*queue.Memory).Check` (gagal kalau antrean lebih dari 90% penuh).
+
+## Metrics (opsional)
+
+Mati secara bawaan dan bukan dependensi. Nyalakan dengan `METRICS_ENABLED=true`; app menyajikan `/metrics` dalam format teks Prometheus:
+
+- `arves_http_requests_total{method,code}` (kelas status 2xx/4xx/5xx, tanpa path, jadi jumlah label tetap)
+- `arves_http_errors_total`, `arves_http_request_duration_seconds` (histogram), `arves_http_in_flight`
+- `arves_goroutines`, `arves_heap_bytes`, `arves_uptime_seconds`
+
+Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Tanpa token, hanya request dari mesin itu sendiri (loopback) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
+
+## Structured logging dan request id
+
+Log JSON otomatis di production, satu baris per request dengan `request_id` (header `X-Request-ID`). Pakai `c.Logger()` di handler supaya baris log membawa request id.
+
+## Checklist deploy
+
+1. `arves key:generate`, `APP_ENV=production`, `APP_DEBUG=false`.
+2. `TRUSTED_PROXIES` sesuai proxy (Nginx/Caddy/load balancer).
+3. Arahkan health check load balancer ke `/readyz`, liveness container ke `/livez`.
+4. Banyak instance: `QUEUE_DRIVER=database`, `schedule.DatabaseLock` atau `RedisLock`, `hub.UseRedis`, `middleware.RedisRateStore`, `auth.Track` untuk sesi yang bisa dicabut.
+5. Multi-tenant: lihat [multi-tenant-security.md](multi-tenant-security.md).
+6. Backup terjadwal dan uji restore di salinan: [backup-restore.md](backup-restore.md).
+7. `arves check` sebelum rilis.
+
+Halaman terkait: [api-token-scopes.md](api-token-scopes.md), [session-management.md](session-management.md), [distributed-rate-limit.md](distributed-rate-limit.md), [realtime-presence.md](realtime-presence.md), [performa.md](performa.md), [upgrade.md](upgrade.md).
+
+<!-- docs/realtime-presence.md -->
+
+# Presence realtime lintas server
+
+Channel `presence-*` menunjukkan siapa yang sedang membuka halaman. `hub.Identify` memberi id dan info publik pengguna.
+
+## Satu server
+
+Tanpa Redis, daftar anggota dan event `presence:join` / `presence:leave` berlaku di server itu saja. Beberapa tab dari pengguna yang sama dihitung satu anggota: tab pertama mengumumkan join, tab terakhir yang ditutup mengumumkan leave.
+
+## Banyak server
+
+```go
+app.Hub.PresenceTTL = time.Minute // bawaan
+app.Hub.UseRedis(ctx, redis.New(redis.Options{Addr: os.Getenv("REDIS_ADDR")}), "toko")
+```
+
+`UseRedis` membuat event dan daftar anggota bersama:
+
+- Setiap server menulis satu field per (channel, pengguna) di hash Redis `<prefix>:pr:<channel>`, berisi waktu kedaluwarsa dan info.
+- **Join dan leave konsisten:** join diumumkan hanya kalau pengguna belum ada di server lain; leave hanya kalau tab terakhir di semua server tertutup. Setiap langkah adalah satu skrip Lua, jadi tidak ada kunci terdistribusi.
+- **Multi perangkat:** menutup satu perangkat tidak menghapus status perangkat lain, di server mana pun.
+- **Reconnect:** pengguna yang pindah server (reconnect ke instance lain) tidak memicu join atau leave palsu selama koneksinya tumpang tindih.
+- **Heartbeat dan TTL:** setiap server memperbarui fieldnya tiap `PresenceTTL/3`. Server yang mati tanpa sempat leave berhenti diperbarui; server lain yang punya anggota di channel itu menghapus field kedaluwarsa dan mengumumkan leave. `Members` juga mengabaikan field kedaluwarsa.
+- **Satu goroutine** heartbeat per hub, berhenti saat `ctx` selesai.
+- Kalau Redis gagal, `Members` kembali ke daftar server ini dan error dicatat.
+
+## Channel privat dan tenant
+
+Channel `private-*` dan `presence-*` selalu butuh fungsi `allow`. Untuk SaaS, masukkan tenant di nama channel dan pakai `realtime.InTenant`, sehingga daftar anggota tidak pernah memperlihatkan pengguna tenant lain:
+
+```go
+allow := realtime.Channels{
+    "presence-tenant.{tenant}.room": realtime.InTenant(func(c *web.Context, p map[string]string) bool { return auth.LoggedIn(c) }),
+}.Allow
+app.Router.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
+// di browser: channel = "presence-tenant.<id>.room"; di server: realtime.TenantChannel(ctx, "presence-room")
+```
+
+## Batasan
+
+- Event bisa terlambat sampai `PresenceTTL` untuk server yang mati mendadak.
+- Dua server yang menerima pengguna sama pada milidetik yang sama bisa sama-sama mengumumkan join; klien sebaiknya memperlakukan join sebagai "pastikan ada di daftar".
+
+## Tes
+
+`realtime/presence_test.go` dengan `REDIS_ADDR`: dua server, satu pengguna di dua server, tab ditutup satu per satu, server mati, dan `TestTenantChannels`.
+
+<!-- docs/session-management.md -->
+
+# Manajemen sesi
+
+Sesi ARVES GO disimpan di cookie terenkripsi (AES-GCM), jadi tidak butuh penyimpanan di server dan jalan di banyak instance. Kelemahannya: cookie saja tidak bisa dicabut dari server. `auth.Track` menambahkan tabel `user_sessions` (satu baris per perangkat) supaya sesi bisa dicabut sungguhan.
+
+## Memasang
+
+```go
+auth.RegisterMigrations() // tabel user_sessions
+r.Use(auth.TrackWith(app.DB, auth.TrackOptions{
+    MaxSessions: 5,             // opsional: perangkat ke-6 mengeluarkan yang paling lama tidak aktif
+    IdleTimeout: 7 * 24 * time.Hour, // opsional: tidak aktif selama ini = keluar, di server
+}))
+```
+
+`auth.Track(db)` sama dengan tanpa batas. Pasang setelah `Sessions` (foundation memasangnya otomatis) dan sebelum handler.
+
+## Yang terjadi
+
+| Aksi | Dengan Track |
+|---|---|
+| `auth.Login(c, id)` | Sesi diganti (anti session fixation) dan perangkat langsung dicatat. |
+| `auth.Logout(c)` | Baris perangkat dihapus; salinan cookie lama tidak bisa dipakai lagi. |
+| `auth.RotateSession(c)` | Token CSRF baru dan kunci perangkat baru, login tetap. Panggil setelah perubahan hak (peran baru, 2FA dinyalakan, password dikonfirmasi). Salinan cookie sebelumnya tidak berlaku. |
+| `auth.Devices(c, db)` | Daftar perangkat: user agent, IP, terakhir aktif, `current`. Kunci sesi tidak pernah masuk JSON. |
+| `auth.LogoutDevice(c, db, id)` | Keluarkan satu perangkat milik pengguna itu. |
+| `auth.LogoutOthers(c, db)` | Keluarkan semua kecuali perangkat ini. |
+| `auth.LogoutEverywhere(ctx, db, userID)` | Keluarkan semua perangkat (misalnya admin mengunci akun). |
+| `auth.PruneDevices(ctx, db, umur)` | Hapus baris perangkat yang lama tidak aktif; jadwalkan harian. |
+
+Request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama. Request yang login lewat token API tidak dicatat sebagai perangkat.
+
+Aktivitas (`last_seen_at`) ditulis paling sering tiap 5 menit, jadi `IdleTimeout` sebaiknya jauh di atas itu. Tabel ada di database, jadi berlaku sama di semua instance.
+
+## Tanpa Track
+
+`auth.Logout` dan `auth.RotateSession` tetap mengganti sesi dan token CSRF di browser itu, tapi salinan cookie yang dicuri sebelumnya tetap berlaku sampai kedaluwarsa (bawaan 2 jam, atau masa "ingat saya"). Framework sengaja tidak membuat pencabutan palsu. Pakai Track kalau butuh "keluar dari semua perangkat".
+
+## Contoh: keluar dari semua perangkat setelah ganti password
+
+```go
+func updatePassword(c *web.Context) error {
+    // ... simpan hash baru ...
+    auth.RevokeTokens(c.Context(), app.DB, auth.ID(c)) // token API juga
+    auth.LogoutOthers(c, app.DB)
+    auth.RotateSession(c)
+    return c.Redirect("/akun")
+}
+```
+
+## Tes
+
+`tests/hardening_test.go`: salinan cookie setelah logout (replay), rotasi, keluar satu dan semua perangkat, `MaxSessions`, `IdleTimeout`, dan 20 request bersamaan pada satu sesi (dengan `-race`).
 
 <!-- docs/uji-layanan.md -->
 
@@ -1312,3 +1882,20 @@ Perubahan perilaku yang perlu dicek. Semua API lama tetap ada.
 | Fitur baru opsional: `tenant`, `BelongsToTenant`, `VerifyTOTPStep`, `RevokeTokens`, `Schedule.UseLock`. | Tidak ada sampai dipakai. | Lihat README. |
 
 Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
+
+## Production hardening (Desember 2026, putaran 6)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Production menolak start dengan `APP_DEBUG=true` (ARV-CFG-008). | App yang sengaja debug di production berhenti saat start. | `APP_DEBUG=false`, atau `APP_DEBUG_IN_PRODUCTION=true` kalau memang sengaja. |
+| Production menolak `APP_KEY` lemah (ARV-CFG-007). | Kunci pendek atau berulang tidak diterima. | `arves key:generate`; kunci lama ke `APP_PREVIOUS_KEYS`. |
+| `WhereRaw` menolak kondisi tidak utuh (ARV-DB-020): kurung/kutip tidak tertutup, `--`, `/*`, `;`, dan `#` di MySQL. | Kondisi mentah yang memakai komentar atau `;` gagal. | Tulis satu kondisi utuh dengan `?`. Operator `#` PostgreSQL tetap boleh. |
+| Restore MySQL/MariaDB memakai database staging dan `RENAME TABLE`. | Butuh hak CREATE/DROP database; database dengan view, trigger, procedure atau event ditolak. Tabel lama disimpan di `NAMA_old_WAKTU`. | Beri hak, atau `backup.Options{Direct: true}` untuk cara lama (tidak atomik). Hapus `NAMA_old_WAKTU` setelah yakin. |
+| Nama file backup memuat mikrodetik dan bagian acak (`default_2026-12-20_021500.123456-ab12cd.sql.gz`). | Skrip luar yang mengurai nama file harus menyesuaikan. | `backup.List` tetap mengurutkan dari yang terbaru. |
+| Job queue selalu dibungkus amplop (`_arves_tenant`, `_arves_payload`). | Worker versi lama yang membaca job dari versi baru menerima amplopnya. Job lama tetap dibaca versi baru. | Saat deploy rolling, perbarui worker dulu atau kosongkan antrean. |
+| `/healthz` tetap; ada `/livez` dan `/readyz` baru. | Rute `/livez`, `/readyz` (dan `/metrics` kalau dinyalakan) terpakai. | Pindahkan rute app sendiri dengan nama itu. |
+| `auth.Login`/`auth.Logout` di bawah `auth.Track` langsung mencatat dan menghapus perangkat. | Salinan cookie lama tidak berlaku lagi setelah logout. | Tidak ada. |
+| `auth.Track` tidak lagi mencatat request yang login lewat token API sebagai perangkat. | Baris `user_sessions` untuk klien API berhenti bertambah. | Tidak ada. |
+| Kolom baru opsional `api_tokens.scopes` dan `api_tokens.tenant`. | Hanya untuk `IssueTokenWith`. `IssueToken` dan `Bearer` jalan tanpa kolom ini. | Migrasi dengan `auth.AddTokenScopes` (lihat [api-token-scopes.md](api-token-scopes.md)). |
+| `hub.UseRedis` juga membagi daftar anggota presence lewat Redis. | `Members` dan `presence:here` sekarang memuat anggota semua server; ada satu goroutine heartbeat per hub. | Tidak ada. |
+| Fitur baru opsional: `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant`/`TenantChannel`, `DB.OnCrossTenant`, `WithoutTenant("alasan")`, `middleware.RateLimitWith`/`RedisRateStore`, `auth.RequireScopes`/`ResourceScopes`/`RateKey`, `auth.TrackWith`/`RotateSession`/`PruneDevices`, `app.HealthCheck`, `METRICS_ENABLED`. | Tidak ada sampai dipakai. | Lihat [production-hardening.md](production-hardening.md). |

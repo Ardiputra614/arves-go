@@ -563,16 +563,17 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Relasi, soft delete bertingkat, `Count`, `Delete`, `Restore`, `ForceDelete` ikut dibatasi.
 - `WithoutTenant()` membuka semua tenant, khusus untuk admin pusat atau laporan.
 - Job queue membawa tenant pembuatnya, jadi handler job membaca data tenant yang sama.
-- `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah.
+- `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah. Lebih aman lagi: `cache.ForTenant(store)` dan `storage.ForTenant(ctx, disk)` memisahkan sendiri dan menolak bekerja tanpa tenant.
+- `WithoutTenant("alasan")` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
 - `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403.
 
 **Perubahan dari audit.** Laporan lengkap ada di [docs/audit-2026-12.md](docs/audit-2026-12.md). Dokumen pendukung: [arsitektur](docs/arsitektur.md), [checklist keamanan](docs/keamanan.md), [performa dan benchmark](docs/performa.md), [panduan upgrade](docs/upgrade.md). Yang perlu diketahui saat memakai:
 - CORS `Origins: ["*"]` tidak pernah mengirim credentials. Butuh cookie lintas domain? Tulis origin satu per satu.
-- `middleware.RateLimit` tidak lagi membuat goroutine, memegang paling banyak 100.000 klien, dan menghitung IPv6 per /64. Batasnya per server; untuk batas global pakai proxy.
+- `middleware.RateLimit` tidak lagi membuat goroutine, memegang paling banyak 100.000 klien, dan menghitung IPv6 per /64. Batasnya per server; untuk batas bersama banyak server pakai `middleware.RateLimitWith` dengan `RedisRateStore` ([docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)).
 - `queue.Options` punya `Timeout` (bawaan 5 menit, context job dibatalkan) dan `Grace` (bawaan 25 detik, waktu job selesai saat worker berhenti). Percobaan ulang menunggu paling lama 1 jam.
 - Pool koneksi database punya batas bawaan: 10 koneksi terbuka, 5 menganggur. Ubah lewat `MaxOpen` dan `MaxIdle`.
 - Saat server berhenti, koneksi SSE dan WebSocket ditutup rapi dan koneksi database ditutup.
-- `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
+- `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL/MariaDB memakai database staging lalu satu `RENAME TABLE` atomik ([docs/backup-restore.md](docs/backup-restore.md)).
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
@@ -581,8 +582,21 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
 - Kerja di repo framework: `make check`, `make race`, `make bench`, `make docs`, `make newapp`.
-- `APP_DEBUG=true` di production memberi peringatan saat app jalan (dan `arves check` menganggapnya error), karena detail error terlihat pengunjung.
+- `APP_DEBUG=true` di production menghentikan app saat start (ARV-CFG-008), kecuali `APP_DEBUG_IN_PRODUCTION=true`; `APP_KEY` yang lemah juga ditolak (ARV-CFG-007).
 - Body form multipart yang melewati `BodyLimit` dijawab 413; `SaveUpload` memberi pesan "is too large". File sementara multipart dihapus otomatis oleh server Go setelah request.
+
+## Production hardening (Desember 2026)
+
+Ringkasan: [docs/production-hardening.md](docs/production-hardening.md). Laporan: bagian "Putaran 6" di [docs/audit-2026-12.md](docs/audit-2026-12.md).
+
+- **Token API dengan scope:** `auth.IssueTokenWith(ctx, db, userID, auth.TokenOptions{Scopes: []string{"products:read"}, TTL: ..., Tenant: "acme"})`, lalu `auth.RequireScopes("products:read")` atau `auth.ResourceScopes("products")`. Token tanpa scope tidak mendapat izin. [docs/api-token-scopes.md](docs/api-token-scopes.md)
+- **Sesi yang bisa dicabut:** dengan `auth.Track`/`auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})`, logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
+- **Rate limit Redis** untuk banyak server, atomik, dengan kebijakan gagal `RateFailClosed` (bawaan), `RateFailOpen` atau `RateFailLocal`; kunci per pengguna/token lewat `auth.RateKey`. [docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)
+- **Presence lintas server:** `hub.UseRedis` membagi daftar anggota, dengan heartbeat dan TTL; `realtime.InTenant` dan `realtime.TenantChannel` untuk channel per tenant. [docs/realtime-presence.md](docs/realtime-presence.md)
+- **Health:** `/livez`, `/readyz` (cek database otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
+- **Queue:** payload dari input pengguna tidak bisa lagi memilih tenant job-nya.
+- **Benchmark nyata** dengan kondisi pengukuran: [docs/performa.md](docs/performa.md).
+- **Contoh SaaS** yang dikompilasi dan dites: `examples/saas` (tenant dari header dengan cek keanggotaan, produk per tenant, token ber-scope yang diikat tenant, kunci akun, rate limit yang bisa lewat Redis).
 
 ## Pengaturan `.env`
 

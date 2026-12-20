@@ -86,8 +86,14 @@ func scopeCovers(granted, want string) bool {
 // with a token needs the scope on that token; a browser session is the user
 // acting directly, so scopes do not limit it (use the gate for that). Nobody
 // logged in may do nothing.
+//
+// A token bound to a tenant can do nothing on a request of another tenant,
+// or of no tenant.
 func TokenCan(c *web.Context, scope string) bool {
 	if info, ok := c.Request.Context().Value(tokenKey{}).(*tokenInfo); ok {
+		if !tokenTenantOK(c, info) {
+			return false
+		}
 		for _, g := range info.scopes {
 			if scopeCovers(g, scope) {
 				return true
@@ -96,6 +102,14 @@ func TokenCan(c *web.Context, scope string) bool {
 		return false
 	}
 	return ID(c) != 0
+}
+
+func tokenTenantOK(c *web.Context, info *tokenInfo) bool {
+	if info.tenant == "" {
+		return true
+	}
+	id, ok := tenant.ID(c.Request.Context())
+	return ok && id == info.tenant
 }
 
 // ViaToken reports whether the request was logged in with an API token, and
@@ -123,6 +137,10 @@ func RequireScopes(scopes ...string) func(http.Handler) http.Handler {
 			if ID(c) == 0 {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				http.Error(w, "401 unauthenticated", http.StatusUnauthorized)
+				return
+			}
+			if info, ok := r.Context().Value(tokenKey{}).(*tokenInfo); ok && !tokenTenantOK(c, info) {
+				http.Error(w, "403 this token belongs to another tenant", http.StatusForbidden)
 				return
 			}
 			for _, s := range scopes {

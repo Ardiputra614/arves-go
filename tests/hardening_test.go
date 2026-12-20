@@ -117,6 +117,7 @@ func TestTokenScopes(t *testing.T) {
 		{"resource wildcard stays in its resource", "GET", "/products/", wild, "acme", 403},
 		{"tenant token in its tenant", "GET", "/products/", bound, "acme", 200},
 		{"tenant token in another tenant", "GET", "/products/", bound, "beta", 403},
+		{"tenant token without a tenant", "GET", "/products/", bound, "", 404},
 		{"expired token", "GET", "/products/", expired, "acme", 401},
 		{"unknown token", "GET", "/products/", "arv_nope", "acme", 401},
 	}
@@ -159,6 +160,32 @@ func TestTokenScopes(t *testing.T) {
 	}
 	if w := call("GET", "/products/", reader, "acme"); w.Code != 401 {
 		t.Fatalf("revoked token still works: %d", w.Code)
+	}
+
+	// tenant.Middleware after Bearer (the membership check needs the user):
+	// RequireScopes still refuses a token of another tenant or no tenant.
+	late := router.New(a.Kernel)
+	late.Use(auth.Bearer(db), auth.Required(""))
+	late.Group("/t", func(g *router.Router) {
+		g.Use(tenant.Middleware(tenant.FromHeader("X-Tenant"), nil), auth.RequireScopes("products:read"))
+		g.Get("/", ok)
+	})
+	late.Group("/none", func(g *router.Router) {
+		g.Use(auth.RequireScopes("products:read"))
+		g.Get("/", ok)
+	})
+	for _, c := range []struct {
+		path, tenant string
+		want         int
+	}{{"/t/", "acme", 200}, {"/t/", "beta", 403}, {"/none/", "", 403}} {
+		req := httptest.NewRequest("GET", c.path, nil)
+		req.Header.Set("Authorization", "Bearer "+bound)
+		req.Header.Set("X-Tenant", c.tenant)
+		w := httptest.NewRecorder()
+		late.ServeHTTP(w, req)
+		if w.Code != c.want {
+			t.Errorf("tenant checked after Bearer, %s %q: %d want %d", c.path, c.tenant, w.Code, c.want)
+		}
 	}
 
 	// RateKey counts per token, not per IP.

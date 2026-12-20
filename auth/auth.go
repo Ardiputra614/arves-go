@@ -206,6 +206,7 @@ var ErrBadToken = errors.New("auth: token is invalid or expired")
 type tokenInfo struct {
 	id     int64
 	scopes []string
+	tenant string // the tenant the token is bound to, or ""
 }
 
 type tokenKey struct{}
@@ -215,8 +216,10 @@ type tokenKey struct{}
 // and RequireScopes on routes that need a scope.
 //
 // A token bound to a tenant (TokenOptions.Tenant) works only on requests of
-// that tenant, so put tenant.Middleware before Bearer. The token is never
-// written to a log or an error response.
+// that tenant. When tenant.Middleware runs before Bearer, a token of another
+// tenant is refused here; when it runs after (because the tenant check
+// needs the user), RequireScopes, ResourceScopes and TokenCan refuse it.
+// The token is never written to a log or an error response.
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +242,7 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 				return
 			}
 			if t.Tenant != "" {
-				if id, ok := tenant.ID(r.Context()); !ok || id != t.Tenant {
+				if id, ok := tenant.ID(r.Context()); ok && id != t.Tenant {
 					w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 					http.Error(w, "403 this token belongs to another tenant", http.StatusForbidden)
 					return
@@ -251,7 +254,7 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 				database.For[Token](db).Where("id", t.ID).Update(r.Context(), map[string]any{"last_used_at": now})
 			}
 			ctx := context.WithValue(r.Context(), tokenUser{}, t.UserID)
-			ctx = context.WithValue(ctx, tokenKey{}, &tokenInfo{id: t.ID, scopes: strings.Fields(t.Scopes)})
+			ctx = context.WithValue(ctx, tokenKey{}, &tokenInfo{id: t.ID, scopes: strings.Fields(t.Scopes), tenant: t.Tenant})
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

@@ -154,7 +154,11 @@ func New(cfg config.App, opt Options) (*App, error) {
 		ws := "ws" + strings.TrimPrefix(dev, "http")
 		csp = middleware.DefaultCSP + "; script-src 'self' " + dev + "; style-src 'self' 'unsafe-inline' " + dev + "; connect-src 'self' " + dev + " " + ws
 	}
-	r.Use(middleware.RequestID, middleware.Logger(log),
+	proxies := "127.0.0.1/8,::1/128" // a proxy on this machine
+	if v, ok := os.LookupEnv("TRUSTED_PROXIES"); ok {
+		proxies = v
+	}
+	r.Use(middleware.TrustProxies(strings.Split(proxies, ",")...), middleware.RequestID, middleware.Logger(log),
 		middleware.SecureHeaders(cfg.IsProduction(), csp), middleware.BodyLimit(limit),
 		middleware.Maintenance(MaintenanceFile))
 	key := cfg.Key

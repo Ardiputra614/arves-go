@@ -60,6 +60,9 @@ func (h *Hub) Subscribe(channel string) (<-chan Event, func()) {
 	return ch, func() {
 		h.mu.Lock()
 		delete(h.subs[channel], ch)
+		if len(h.subs[channel]) == 0 {
+			delete(h.subs, channel) // per-user channels would otherwise pile up
+		}
 		h.mu.Unlock()
 	}
 }

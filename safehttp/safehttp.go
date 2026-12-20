@@ -72,11 +72,74 @@ func New(o Options) *http.Client {
 }
 
 // Blocked reports whether ip is private, loopback, link-local (which includes
-// cloud metadata at 169.254.169.254), multicast or unspecified.
+// cloud metadata at 169.254.169.254), multicast, unspecified or reserved. An
+// IPv6 address that carries an IPv4 one (NAT64, 6to4) is judged by the IPv4
+// address inside, because the network turns it back into that address.
 func Blocked(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() ||
-		(ip.To4() != nil && ip.To4()[0] == 0) || isCGNAT(ip)
+	if v4 := embeddedV4(ip); v4 != nil {
+		return blocked(v4)
+	}
+	return blocked(ip)
+}
+
+func blocked(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() || isCGNAT(ip) {
+		return true
+	}
+	for _, n := range reserved {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// reserved holds ranges that are not on the public internet but that the
+// net.IP helpers do not cover.
+var reserved = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{
+		"0.0.0.0/8",       // "this network"
+		"192.0.0.0/24",    // IETF protocol assignments
+		"192.0.2.0/24",    // documentation
+		"198.18.0.0/15",   // benchmarking
+		"198.51.100.0/24", // documentation
+		"203.0.113.0/24",  // documentation
+		"240.0.0.0/4",     // reserved, and broadcast
+		"100::/64",        // discard
+		"64:ff9b:1::/48",  // local-use NAT64
+		"2001:db8::/32",   // documentation
+	} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
+	}
+	return out
+}()
+
+// embeddedV4 returns the IPv4 address inside a NAT64 (64:ff9b::/96) or 6to4
+// (2002::/16) address, or nil. Local-use NAT64 (64:ff9b:1::/48) is blocked
+// as a whole in reserved.
+func embeddedV4(ip net.IP) net.IP {
+	if ip.To4() != nil || len(ip) != net.IPv6len {
+		return nil
+	}
+	switch {
+	case ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b && isZero(ip[4:12]):
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	case ip[0] == 0x20 && ip[1] == 0x02:
+		return net.IPv4(ip[2], ip[3], ip[4], ip[5])
+	}
+	return nil
+}
+
+func isZero(b []byte) bool {
+	for _, x := range b {
+		if x != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func isCGNAT(ip net.IP) bool {

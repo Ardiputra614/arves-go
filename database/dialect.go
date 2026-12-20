@@ -249,7 +249,7 @@ type sqlserver struct{}
 func (sqlserver) Name() string             { return "sqlserver" }
 func (sqlserver) Placeholder(n int) string { return fmt.Sprintf("@p%d", n) }
 func (sqlserver) Quote(s string) string    { return quoteWith("[", "]", s) }
-func (sqlserver) MaxParams() int           { return 2100 }
+func (sqlserver) MaxParams() int           { return 2000 } // 2100 is the server limit; sp_executesql uses some
 func (sqlserver) Returning() bool          { return false }
 func (sqlserver) Limit(l, o int, ordered bool) string {
 	if l <= 0 && o <= 0 {

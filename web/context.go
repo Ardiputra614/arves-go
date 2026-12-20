@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,6 +34,14 @@ type Context struct {
 
 	kernel *Kernel
 	status int
+}
+
+// Logger is the app's logger, or slog's default one outside an app.
+func (c *Context) Logger() *slog.Logger {
+	if c.kernel != nil && c.kernel.Logger != nil {
+		return c.kernel.Logger
+	}
+	return slog.Default()
 }
 
 // NewContext wraps a request. The router does this for you.

@@ -60,3 +60,18 @@ docker run -p 8080:8080 --env-file .env.production toko
 Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
 the app in production. For Server-Sent Events, turn response buffering off
 (the app sends `X-Accel-Buffering: no` for Nginx).
+
+The proxy must pass the visitor's address, or every visitor looks like the
+proxy: one rate-limit bucket for all of them (one person could lock everyone
+out of the login page) and the proxy's address in the device list.
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Real-IP $remote_addr;
+```
+
+Caddy sends `X-Forwarded-For` on its own. The app believes these headers only
+from addresses in `TRUSTED_PROXIES` (default `127.0.0.1/8,::1/128`, a proxy on
+the same machine). When the proxy runs elsewhere, for example in another
+Docker container, list its network: `TRUSTED_PROXIES=172.17.0.0/16`. Set it
+empty to believe no one.

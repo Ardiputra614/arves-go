@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Ardiputra614/arves-go/redis"
+	"github.com/Ardiputra614/arves-go/tenant"
 	"github.com/Ardiputra614/arves-go/web"
 )
 
@@ -188,4 +189,46 @@ func (h *Hub) UseRedis(ctx context.Context, r *redis.Client, prefix string) {
 			}
 		}
 	}()
+}
+
+// InTenant limits a channel rule to the request's own tenant. Put the tenant
+// in the channel name as {tenant}; a user of tenant acme can then listen to
+// tenant.acme.orders but never to tenant.beta.orders, and presence lists
+// never show members of another tenant. Requests without a tenant are
+// refused.
+//
+//	allow := realtime.Channels{
+//	    "tenant.{tenant}.orders":        realtime.InTenant(realtime.Public),
+//	    "presence-tenant.{tenant}.room": realtime.InTenant(loggedIn),
+//	}.Allow
+//
+// Publish with TenantChannel so the name matches:
+//
+//	hub.Publish(realtime.TenantChannel(ctx, "orders"), "created", order)
+func InTenant(rule Rule) Rule {
+	return func(c *web.Context, params map[string]string) bool {
+		id, ok := tenant.ID(c.Context())
+		if !ok || params["tenant"] != id || rule == nil {
+			return false
+		}
+		return rule(c, params)
+	}
+}
+
+// TenantChannel names a channel of the context's tenant:
+// TenantChannel(ctx, "orders") is "tenant.acme.orders", and a presence or
+// private prefix stays in front ("presence-room" becomes
+// "presence-tenant.acme.room"). Without a tenant it returns "", which no
+// rule allows.
+func TenantChannel(ctx context.Context, name string) string {
+	id, ok := tenant.ID(ctx)
+	if !ok {
+		return ""
+	}
+	for _, p := range []string{"presence-", "private-"} {
+		if rest, found := strings.CutPrefix(name, p); found {
+			return p + "tenant." + id + "." + rest
+		}
+	}
+	return "tenant." + id + "." + name
 }

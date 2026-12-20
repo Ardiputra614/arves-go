@@ -51,15 +51,49 @@ func registerMigrations() {
 
 const deviceKey = "auth_device"
 
+// TrackOptions changes Track.
+type TrackOptions struct {
+	// MaxSessions keeps at most this many devices per user; logging in on
+	// one more logs out the device seen longest ago. 0 means no limit.
+	MaxSessions int
+	// IdleTimeout logs a device out when it has not been seen for this
+	// long, on the server, whatever its cookie says. 0 means only the
+	// session cookie's own lifetime counts. Activity is written at most
+	// every 5 minutes, so keep it above that.
+	IdleTimeout time.Duration
+}
+
+// tracking lets Login, Logout and RotateSession reach the device table of
+// the request they run in.
+type tracking struct {
+	db  *database.DB
+	opt TrackOptions
+}
+
+type trackingKey struct{}
+
 // Track records each logged-in browser in user_sessions, so users can see
-// their devices and log the others out. A session whose row was removed is
-// logged out on its next request. Put it after Sessions, before handlers.
+// their devices and log the others out. Put it after Sessions, before
+// handlers. A session whose row was removed is logged out on its next
+// request, even when someone kept a copy of its cookie: the cookie alone
+// is no longer enough.
+//
+// With Track, Login records the device at once, Logout removes it (so a
+// copied cookie cannot be replayed after logout), and RotateSession gives it
+// a new key.
 func Track(db *database.DB) func(http.Handler) http.Handler {
+	return TrackWith(db, TrackOptions{})
+}
+
+// TrackWith is Track with a limit on devices per user and an idle timeout.
+func TrackWith(db *database.DB, opt TrackOptions) func(http.Handler) http.Handler {
+	tr := &tracking{db: db, opt: opt}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(context.WithValue(r.Context(), trackingKey{}, tr))
 			c := web.NewContext(nil, w, r)
 			uid := ID(c)
-			if uid == 0 {
+			if uid == 0 || isTokenLogin(c) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -68,16 +102,18 @@ func Track(db *database.DB) func(http.Handler) http.Handler {
 			key := s.GetString(deviceKey)
 			devices := database.For[Device](db)
 			if key == "" {
-				d := Device{UserID: uid, Key: secure.RandomToken(24), UserAgent: clip(r.UserAgent(), 255), IP: clientIP(r), LastSeen: time.Now().UTC()}
-				if err := devices.Create(ctx, &d); err == nil {
-					s.Put(deviceKey, d.Key)
-				}
+				// logged in before Track was added: record the device now
+				tr.add(c, uid)
 				next.ServeHTTP(w, r)
 				return
 			}
 			d, err := devices.Where("session_key", key).Where("user_id", uid).First(ctx)
-			if database.IsNotFound(err) {
-				Logout(c) // logged out from another device
+			expired := err == nil && opt.IdleTimeout > 0 && time.Since(d.LastSeen) > opt.IdleTimeout
+			if database.IsNotFound(err) || expired {
+				if expired {
+					devices.Where("id", d.ID).ForceDelete(ctx)
+				}
+				s.Regenerate() // logged out from another device, or idle too long
 				http.Redirect(w, r, r.URL.RequestURI(), http.StatusSeeOther)
 				return
 			}
@@ -86,6 +122,73 @@ func Track(db *database.DB) func(http.Handler) http.Handler {
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+func isTokenLogin(c *web.Context) bool {
+	_, ok := ViaToken(c)
+	return ok
+}
+
+func trackingOf(c *web.Context) *tracking {
+	tr, _ := c.Request.Context().Value(trackingKey{}).(*tracking)
+	return tr
+}
+
+// add records a new device for the session and keeps the user within
+// MaxSessions.
+func (tr *tracking) add(c *web.Context, uid int64) {
+	r := c.Request
+	ctx := r.Context()
+	d := Device{UserID: uid, Key: secure.RandomToken(24), UserAgent: clip(r.UserAgent(), 255), IP: clientIP(r), LastSeen: time.Now().UTC()}
+	if err := database.For[Device](tr.db).Create(ctx, &d); err != nil {
+		return
+	}
+	c.Session().Put(deviceKey, d.Key)
+	if tr.opt.MaxSessions > 0 {
+		list, err := database.For[Device](tr.db).Where("user_id", uid).OrderBy("last_seen_at", "desc").OrderBy("id", "desc").Get(ctx)
+		if err != nil || len(list) <= tr.opt.MaxSessions {
+			return
+		}
+		var old []any
+		for _, x := range list[tr.opt.MaxSessions:] {
+			if x.ID != d.ID {
+				old = append(old, x.ID)
+			}
+		}
+		if len(old) > 0 {
+			database.For[Device](tr.db).WhereIn("id", old...).ForceDelete(ctx)
+		}
+	}
+}
+
+// forget removes the device of the current session, if any.
+func (tr *tracking) forget(c *web.Context) {
+	if key := c.Session().GetString(deviceKey); key != "" {
+		database.For[Device](tr.db).Where("session_key", key).ForceDelete(c.Context())
+	}
+}
+
+// RotateSession gives the session a new CSRF token and, with Track, a new
+// device key, keeping the login and other values. Call it after a privilege
+// change (a role granted, a password confirmed, 2FA turned on): copies of
+// the cookie taken before stop working. Without Track only the CSRF token
+// changes, because a cookie session cannot be revoked on the server alone.
+func RotateSession(c *web.Context) {
+	s := c.Session()
+	s.RenewToken()
+	tr := trackingOf(c)
+	if tr == nil {
+		return
+	}
+	old := s.GetString(deviceKey)
+	if old == "" {
+		return
+	}
+	key := secure.RandomToken(24)
+	n, err := database.For[Device](tr.db).Where("session_key", old).Update(c.Context(), map[string]any{"session_key": key})
+	if err == nil && n == 1 {
+		s.Put(deviceKey, key)
 	}
 }
 
@@ -117,6 +220,12 @@ func LogoutDevice(c *web.Context, db *database.DB, id int64) error {
 func LogoutEverywhere(ctx context.Context, db *database.DB, userID int64) error {
 	_, err := database.For[Device](db).Where("user_id", userID).ForceDelete(ctx)
 	return err
+}
+
+// PruneDevices removes devices not seen for olderThan, so user_sessions
+// does not keep rows of browsers that never came back. Schedule it daily.
+func PruneDevices(ctx context.Context, db *database.DB, olderThan time.Duration) (int64, error) {
+	return database.For[Device](db).Where("last_seen_at", "<", time.Now().UTC().Add(-olderThan)).ForceDelete(ctx)
 }
 
 func clip(s string, n int) string {

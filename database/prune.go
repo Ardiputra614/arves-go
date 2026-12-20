@@ -30,7 +30,9 @@ func Prunable[T any](days int) {
 	defer pruneMu.Unlock()
 	prunables = append(prunables, prunable{table: m.table, run: func(ctx context.Context, db *DB) (int64, error) {
 		cutoff := time.Now().UTC().AddDate(0, 0, -days)
-		return For[T](db).OnlyTrashed().Where("deleted_at", "<", cutoff).ForceDelete(ctx)
+		// Pruning is maintenance across every tenant; with a tenant model it
+		// used to fail with ARV-DB-017 because the command has no tenant.
+		return For[T](db).WithoutTenant("model:prune").OnlyTrashed().Where("deleted_at", "<", cutoff).ForceDelete(ctx)
 	}})
 }
 

@@ -585,6 +585,10 @@ var catalog = map[string]entry{
 		EN: Text{Message: "upsert on %s needs tenant_id in its unique columns", Cause: "without it, a row of another tenant with the same key would be overwritten.", Fix: "add tenant_id to the unique list and to the table's unique index."},
 		ID: Text{Message: "upsert di %s butuh tenant_id di kolom unik", Cause: "tanpa itu, baris tenant lain dengan kunci sama bisa tertimpa.", Fix: "tambahkan tenant_id ke daftar unik dan ke indeks unik tabelnya."},
 	},
+	"ARV-DB-020": {
+		EN: Text{Message: "WhereRaw condition %q is not one complete condition", Cause: "its parentheses or quotes do not close, or it has a comment (--, /*, #) or \";\" that could cut off the tenant or soft delete scope.", Fix: "write one condition with ? marks for values, or use Where, WhereIn and WhereContains."},
+		ID: Text{Message: "kondisi WhereRaw %q bukan satu kondisi utuh", Cause: "kurung atau tanda kutipnya tidak tertutup, atau ada komentar (--, /*, #) atau \";\" yang bisa memotong batas tenant atau soft delete.", Fix: "tulis satu kondisi dengan tanda ? untuk nilai, atau pakai Where, WhereIn dan WhereContains."},
+	},
 	"ARV-NTF-001": {
 		EN: Text{Message: "notification channel %q is not installed", Cause: "a package adds it with notify.Extend when the app starts; none did.", Fix: "run arves install %[1]s, then restart the app."},
 		ID: Text{Message: "saluran notifikasi %q belum terpasang", Cause: "paket menambahkannya dengan notify.Extend saat app mulai; belum ada.", Fix: "jalankan arves install %[1]s, lalu jalankan ulang app."},

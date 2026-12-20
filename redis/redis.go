@@ -1,6 +1,7 @@
 // Package redis is a small Redis client with no outside library. It covers
-// what the framework needs: GET/SET/DEL for the cache and PUBLISH/SUBSCRIBE
-// for realtime across several servers.
+// what the framework needs: GET/SET/DEL for the cache, PUBLISH/SUBSCRIBE for
+// realtime across several servers, and EVAL for the shared rate limiter and
+// presence lists.
 //
 //	r := redis.New(redis.Options{Addr: "127.0.0.1:6379"})
 //	_ = r.Set(ctx, "key", []byte("value"), time.Minute)
@@ -121,13 +122,23 @@ func (c *Client) put(cn *conn) {
 // with a closed-connection error, the command is sent again once on a new
 // connection, so callers do not see an error for a connection they never
 // chose.
+//
+// The command gives up at Options.Timeout, or earlier when ctx has an
+// earlier deadline; a ctx that has already ended sends nothing.
 func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for attempt := 0; ; attempt++ {
 		cn, pooled, err := c.get(ctx)
 		if err != nil {
 			return nil, err
 		}
-		v, err := cn.do(c.opt.Timeout, args...)
+		timeout := c.opt.Timeout
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < timeout {
+			timeout = max(time.Until(dl), time.Millisecond)
+		}
+		v, err := cn.do(timeout, args...)
 		var re Error
 		if err != nil && !errors.As(err, &re) {
 			cn.nc.Close() // the connection may be out of step; do not reuse it
@@ -174,6 +185,17 @@ func (c *Client) Set(ctx context.Context, key string, value []byte, ttl time.Dur
 func (c *Client) Del(ctx context.Context, keys ...string) error {
 	_, err := c.Do(ctx, append([]string{"DEL"}, keys...)...)
 	return err
+}
+
+// Eval runs a Lua script atomically on the server with keys and args, and
+// returns its reply. Scripts let several commands happen as one step, which
+// the rate limiter and presence use.
+func (c *Client) Eval(ctx context.Context, script string, keys []string, args ...string) (any, error) {
+	cmd := make([]string, 0, 3+len(keys)+len(args))
+	cmd = append(cmd, "EVAL", script, strconv.Itoa(len(keys)))
+	cmd = append(cmd, keys...)
+	cmd = append(cmd, args...)
+	return c.Do(ctx, cmd...)
 }
 
 // Publish sends a message to a channel.

@@ -14,6 +14,7 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/secure"
+	"github.com/Ardiputra614/arves-go/tenant"
 	"github.com/Ardiputra614/arves-go/web"
 )
 
@@ -46,15 +48,28 @@ func Check(hash, password string) bool {
 var DummyHash, _ = Hash("arves-dummy-password")
 
 // Login stores the user id in the session and renews the session, which
-// stops session fixation attacks.
+// stops session fixation attacks. Under Track the device is recorded at
+// once (and an older one dropped when MaxSessions is reached).
 func Login(c *web.Context, userID int64) {
 	s := c.Session()
+	if tr := trackingOf(c); tr != nil {
+		tr.forget(c) // the device of a user logged in before, if any
+	}
 	s.Regenerate()
 	s.Put(sessionKey, float64(userID)) // JSON keeps numbers as float64
+	if tr := trackingOf(c); tr != nil {
+		tr.add(c, userID)
+	}
 }
 
-// Logout clears the session.
-func Logout(c *web.Context) { c.Session().Regenerate() }
+// Logout clears the session. Under Track it also removes the device on the
+// server, so a copy of the old cookie no longer logs anyone in.
+func Logout(c *web.Context) {
+	if tr := trackingOf(c); tr != nil {
+		tr.forget(c)
+	}
+	c.Session().Regenerate()
+}
 
 // ID returns the logged-in user's id, or 0. It works for both session and
 // token logins.
@@ -120,17 +135,35 @@ func Guest(home string) func(http.Handler) http.Handler {
 // ---- API tokens ----
 
 // Token is a personal access token. Only its SHA-256 hash is stored.
+//
+// Scopes and Tenant limit what a token may do (see IssueTokenWith and
+// RequireScopes). They need the scopes and tenant columns; apps made before
+// these existed add them with AddTokenScopes in a new migration.
 type Token struct {
 	database.Model
-	UserID     int64      `db:"user_id"`
-	Name       string     `db:"name"`
-	Hash       string     `db:"token_hash"`
-	LastUsedAt *time.Time `db:"last_used_at"`
-	ExpiresAt  *time.Time `db:"expires_at"`
+	UserID     int64      `db:"user_id" json:"user_id"`
+	Name       string     `db:"name" json:"name"`
+	Hash       string     `db:"token_hash" json:"-"`
+	Scopes     string     `db:"scopes" json:"scopes"` // space separated, e.g. "products:read orders:write"
+	Tenant     string     `db:"tenant" json:"tenant,omitempty"`
+	LastUsedAt *time.Time `db:"last_used_at" json:"last_used_at"`
+	ExpiresAt  *time.Time `db:"expires_at" json:"expires_at"`
 }
 
 // TableName keeps tokens in api_tokens.
 func (Token) TableName() string { return "api_tokens" }
+
+// legacyToken is Token without scopes and tenant, so IssueToken keeps
+// working on api_tokens tables made before those columns existed.
+type legacyToken struct {
+	database.Model
+	UserID    int64      `db:"user_id"`
+	Name      string     `db:"name"`
+	Hash      string     `db:"token_hash"`
+	ExpiresAt *time.Time `db:"expires_at"`
+}
+
+func (legacyToken) TableName() string { return "api_tokens" }
 
 type tokenUser struct{}
 
@@ -141,14 +174,17 @@ func hashToken(t string) string {
 
 // IssueToken makes a new token for a user and returns it in plain text.
 // Show it to the user once; it cannot be read again.
+//
+// The token has no scopes, so routes guarded by RequireScopes refuse it;
+// use IssueTokenWith to give scopes.
 func IssueToken(ctx context.Context, db *database.DB, userID int64, name string, ttl time.Duration) (string, error) {
 	plain := "arv_" + secure.RandomToken(32)
-	t := Token{UserID: userID, Name: name, Hash: hashToken(plain)}
+	t := legacyToken{UserID: userID, Name: name, Hash: hashToken(plain)}
 	if ttl > 0 {
 		exp := time.Now().Add(ttl).UTC()
 		t.ExpiresAt = &exp
 	}
-	return plain, database.For[Token](db).Create(ctx, &t)
+	return plain, database.For[legacyToken](db).Create(ctx, &t)
 }
 
 // RevokeToken deletes a token.
@@ -166,8 +202,21 @@ func RevokeTokens(ctx context.Context, db *database.DB, userID int64) (int64, er
 // ErrBadToken means the token is unknown or expired.
 var ErrBadToken = errors.New("auth: token is invalid or expired")
 
+// tokenInfo is what Bearer learned about the token of a request.
+type tokenInfo struct {
+	id     int64
+	scopes []string
+}
+
+type tokenKey struct{}
+
 // Bearer reads "Authorization: Bearer arv_..." and logs the user in for this
-// request when the token is valid. Pair it with Required("") on API routes.
+// request when the token is valid. Pair it with Required("") on API routes,
+// and RequireScopes on routes that need a scope.
+//
+// A token bound to a tenant (TokenOptions.Tenant) works only on requests of
+// that tenant, so put tenant.Middleware before Bearer. The token is never
+// written to a log or an error response.
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,18 +230,29 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			t, err := database.For[Token](db).Where("token_hash", hashToken(strings.TrimSpace(plain))).First(r.Context())
-			if err != nil || (t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt)) {
+			want := hashToken(plain)
+			t, err := database.For[Token](db).Where("token_hash", want).First(r.Context())
+			if err != nil || subtle.ConstantTimeCompare([]byte(t.Hash), []byte(want)) != 1 ||
+				(t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt)) {
 				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 				http.Error(w, "401 invalid token", http.StatusUnauthorized)
 				return
+			}
+			if t.Tenant != "" {
+				if id, ok := tenant.ID(r.Context()); !ok || id != t.Tenant {
+					w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+					http.Error(w, "403 this token belongs to another tenant", http.StatusForbidden)
+					return
+				}
 			}
 			// Write last_used_at at most once a minute, not on every request.
 			now := time.Now().UTC()
 			if t.LastUsedAt == nil || now.Sub(*t.LastUsedAt) > time.Minute {
 				database.For[Token](db).Where("id", t.ID).Update(r.Context(), map[string]any{"last_used_at": now})
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenUser{}, t.UserID)))
+			ctx := context.WithValue(r.Context(), tokenUser{}, t.UserID)
+			ctx = context.WithValue(ctx, tokenKey{}, &tokenInfo{id: t.ID, scopes: strings.Fields(t.Scopes)})
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

@@ -89,7 +89,8 @@ type DB struct {
 	Logger  *slog.Logger
 
 	hooks     *changeHooks
-	pending   *[]Change // set inside Transaction; fired after commit
+	cross     *crossHooks // OnCrossTenant
+	pending   *[]Change   // set inside Transaction; fired after commit
 	pendingMu *sync.Mutex
 }
 

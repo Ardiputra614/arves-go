@@ -33,6 +33,10 @@ func (c *Context) Bind(v any) error {
 	}
 	if ct == "multipart/form-data" {
 		if err := c.Request.ParseMultipartForm(8 << 20); err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				return errs.New("ARV-HTTP-413")
+			}
 			return Abort(http.StatusBadRequest, "the form could not be read")
 		}
 	} else if err := c.Request.ParseForm(); err != nil {

@@ -325,9 +325,9 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 ```
 
 - **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama.
-- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API.
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password).
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
-- **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR, `auth.VerifyTOTP`. Simpan secret di kolom `secure.Encrypted`.
+- **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR. Untuk login pakai `step, ok := auth.VerifyTOTPStep(secret, kode, u.TOTPLastStep)` lalu simpan `step` (kolom BIGINT, mulai 0), sehingga kode yang sudah dipakai tidak bisa dipakai lagi. `auth.VerifyTOTP` tetap ada untuk cek sekali tanpa riwayat. Simpan secret di kolom `secure.Encrypted`.
 
 ### Keamanan akun lainnya
 
@@ -359,7 +359,7 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 ### Lainnya
 
 - **SEO:** `web.Map{"SEO": seo.Meta{Title, Description, Canonical, Image}}` dan `{{seo_tags .}}` di layout; `seo.Sitemap(...)` dan `seo.Robots(...)` (robots menolak semua crawler di luar production).
-- **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak.
+- **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak, termasuk lewat symlink di dalam folder (memakai `os.Root`). File ditulis lengkap dulu baru dipindah, izinnya 0640, dan `URL` meng-escape nama.
 - **Notifikasi:** `notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Database(app.DB))`, daftar belum dibaca dengan `notify.Unread`.
 - **Backup:** `arves backup:run`, `backup:list`, `backup:restore <file>`. SQLite memakai `VACUUM INTO`; PostgreSQL dan MySQL memakai `pg_dump` dan `mysqldump` (password lewat environment, tidak terlihat di daftar proses). Simpan 14 file terbaru. Jadwalkan dengan `app.Schedule`.
 - **Mode maintenance:** `arves down rahasia` lalu `arves up`. Pengunjung dapat 503, kecuali yang membuka `/?secret=rahasia`. `/healthz` tetap jalan.
@@ -583,6 +583,8 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
 - Scheduler mencegah job dobel di satu proses saja. Jalankan `schedule` di satu server.
 - CI menjalankan `govulncheck` untuk dependensi.
+- `APP_DEBUG=true` di production memberi peringatan saat app jalan (dan `arves check` menganggapnya error), karena detail error terlihat pengunjung.
+- Body form multipart yang melewati `BodyLimit` dijawab 413; `SaveUpload` memberi pesan "is too large". File sementara multipart dihapus otomatis oleh server Go setelah request.
 
 ## Pengaturan `.env`
 
@@ -655,6 +657,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped` dan `stampTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx)` dan dapat tes di `database/tenant_test.go`.
+- `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
@@ -681,7 +684,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 14 (realtime privat/presence, Redis, arves.js, notifikasi Telegram/WhatsApp/webhook, S3, llms.txt): selesai, PR #14. Tes Redis butuh `REDIS_ADDR` (CI memasang Redis).
 - Tahap 15 (Telegram dan WhatsApp jadi paket terpisah, `notify.Extend`/`Via`/`Text`/`PostJSON`, ARV-NTF-001): selesai, PR #15.
 - Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai, PR #16.
-- Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): branch `audit-1-keamanan`, laporan di docs/audit-2026-12.md.
+- Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
+- Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): branch `audit-2-keamanan`.
 
 <!-- docs/audit-2026-12.md -->
 
@@ -761,14 +765,32 @@ Benchmark berat tidak dijalankan, sesuai batasan audit.
 - README: bagian multi-tenant, CORS, rate limit, queue `Timeout`/`Grace`, pool koneksi, dan restore. IMPROVED.
 - AGENTS.md: peta paket `tenant` dan aturan tenant. IMPROVED.
 
+## Lanjutan: keamanan tahap 2
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Kode 2FA (TOTP) bisa dipakai ulang selama sekitar 90 detik (jendela waktu ditambah selisih jam). | `auth/totp.go` | FIXED: `VerifyTOTPStep` mengembalikan langkah waktu yang cocok dan menolak langkah yang sama atau lebih lama. `VerifyTOTP` tetap ada (API lama). | `auth/totp_test.go` TestTOTPCodeCannotBeUsedTwice |
+| 2 | Token API tetap berlaku setelah password diganti. | `auth/auth.go`, stub `make:auth` | FIXED: `auth.RevokeTokens(ctx, db, userID)`; reset password di `make:auth` memanggilnya. | `tests/services_test.go` TestSessionLoginGateAndTokens; app hasil `make:auth` (web dan API) dibangun dan lolos `go vet` |
+| 3 | Disk lokal mengikuti symlink di dalam folder storage: `Open`, `Put` dan `Delete` bisa membaca, menulis dan menghapus file di luar folder. Byte NUL di nama meninggalkan file sementara. | `storage/storage.go` | FIXED: semua operasi lewat `os.Root`; nama dengan NUL ditolak; file sementara dibuang di setiap error; izin file 0640; `URL` meng-escape nama. | `storage/local_test.go` (gagal di kode lama: file di luar folder terhapus) |
+| 4 | Form multipart yang melewati `BodyLimit` dijawab 400 "could not be read", bukan 413; `SaveUpload` juga memberi pesan yang salah. | `web/bind.go`, `web/upload.go` | FIXED | `web/upload_test.go` TestUploadOverBodyLimitSaysTooLarge, TestBindMultipartOverBodyLimitIs413 |
+| 5 | `APP_DEBUG=true` di production menampilkan detail error ke pengunjung tanpa peringatan saat app jalan. | `foundation/app.go` | IMPROVED: peringatan di log saat start; bawaan tetap mati di production; `arves check` sudah menganggapnya error. | `foundation/app_test.go` TestDebugInProductionIsWarned |
+
+Diperiksa dan sudah benar (VERIFIED):
+- XSS: view memakai `html/template`. Semua `template.HTML` buatan framework (SEO, CSRF field, judul, Vite, ikon panel) meng-escape isinya atau isinya tetap. Tes escaping ada di `foundation/app_test.go`.
+- Kebocoran info: log request hanya mencatat path tanpa query string; detail error hanya tampil saat debug.
+- WebSocket: origin dicek (situs sendiri atau daftar `Origins`), dites di `realtime/websocket_test.go`.
+- Batas jumlah part multipart: server Go membatasi 1000 part secara bawaan, dan seluruh body dibatasi `BodyLimit`.
+- Sesi diganti (regenerate) saat login dan logout.
+- Transaksi rollback dites di `database/database_test.go` TestTransactionRollsBack.
+- Storage S3: nama dicek sama seperti disk lokal, ukuran dan checksum dikirim sehingga S3 menolak file yang berubah di jalan, file sementara dihapus, error S3 dibatasi 400 byte.
+
 ## Belum diperbaiki
 
 | Temuan | Tingkat | Catatan |
 |---|---|---|
-| Kode 2FA (TOTP) bisa dipakai ulang dalam jendela 30 detik yang sama. | Sedang | Perlu menyimpan langkah waktu terakhir per pengguna. |
 | Sesi cookie tidak bisa dicabut dari server tanpa `auth.Track` (daftar perangkat). | Sedang | Pakai `auth.Track` untuk aplikasi yang butuh "keluar dari semua perangkat". |
 | Sesi lebih dari 4 KB dibuang browser tanpa peringatan. | Rendah | Simpan data besar di database, bukan sesi. |
-| Token API tetap berlaku setelah password diganti, dan belum punya scope. | Sedang | Hapus token saat ganti password di aplikasi. |
+| Token API belum punya scope (hak terbatas). | Rendah | Pakai `auth` gate di handler. |
 | Anggota presence realtime dihitung per server. | Rendah | Pesan sudah lintas server lewat Redis; daftar anggota belum. |
 | Restore MySQL tidak atomik. | Rendah | Dicatat di dokumentasi `backup.Restore`. |
 | Rate limit disimpan di memori per server. | Rendah | Di banyak server, batasnya per server; pakai batas di proxy untuk batas global. |
@@ -782,13 +804,13 @@ Skala 1 sampai 10, setelah perbaikan di atas.
 | web, router, view, middleware | 8 | READY |
 | database (ORM, migrasi, seeder) | 8 | READY |
 | multi-tenant (`tenant`, `BelongsToTenant`) | 7 | READY (baru) |
-| auth, 2FA, oauth | 7 | NEEDS IMPROVEMENT (replay TOTP, token setelah ganti password) |
+| auth, 2FA, oauth | 8 | READY |
 | secure, validate, safehttp | 8 | READY |
 | queue | 8 | READY |
 | schedule | 6 | NEEDS IMPROVEMENT (kunci lintas server) |
 | backup | 7 | READY |
 | realtime | 7 | READY |
-| storage, cache, notify, mail | 7 | READY |
+| storage, cache, notify, mail | 8 | READY |
 | panel | 7 | READY |
 | CLI `arves` | 8 | READY |
 | dokumentasi | 8 | READY |

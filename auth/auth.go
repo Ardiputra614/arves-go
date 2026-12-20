@@ -157,6 +157,12 @@ func RevokeToken(ctx context.Context, db *database.DB, plain string) error {
 	return err
 }
 
+// RevokeTokens deletes every API token of a user. Call it when the password
+// changes or the account is locked, so a stolen token stops working too.
+func RevokeTokens(ctx context.Context, db *database.DB, userID int64) (int64, error) {
+	return database.For[Token](db).Where("user_id", userID).Delete(ctx)
+}
+
 // ErrBadToken means the token is unknown or expired.
 var ErrBadToken = errors.New("auth: token is invalid or expired")
 

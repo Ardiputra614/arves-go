@@ -164,3 +164,20 @@ func TestSecureHeadersAndHealth(t *testing.T) {
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestDebugInProductionIsWarned(t *testing.T) {
+	var logs strings.Builder
+	c := cfg()
+	c.Env, c.Key, c.Debug = "production", "base64:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", true
+	newApp(t, c, Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if !strings.Contains(logs.String(), "APP_DEBUG=true in production") {
+		t.Fatal("no warning for APP_DEBUG in production")
+	}
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("APP_KEY", c.Key)
+	t.Setenv("APP_DEBUG", "")
+	loaded, err := config.Load()
+	if err != nil || loaded.Debug {
+		t.Fatalf("debug must be off in production unless asked: %v %v", loaded.Debug, err)
+	}
+}

@@ -331,7 +331,7 @@ func upgrade(args []string) error {
 		fmt.Println("Run go mod tidy:", strings.TrimSpace(string(out)))
 	}
 	if out, err := exec.Command("go", "build", "./...").CombinedOutput(); err != nil {
-		fmt.Printf("\nThe project does not build yet. Fix these by hand (see UPGRADE.md in ARVES GO):\n%s\n", out)
+		fmt.Printf("\nThe project does not build yet. Fix these by hand (see docs/upgrade.md in ARVES GO):\n%s\n", out)
 		return nil
 	}
 	if out, err := exec.Command("go", "vet", "./...").CombinedOutput(); err != nil {

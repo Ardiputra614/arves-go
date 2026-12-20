@@ -6,7 +6,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Bahasa kode sederhana: nama jelas, fungsi pendek, komentar menjelaskan maksud.
 - Setiap error untuk pengguna memakai `errs.New("ARV-...")` dengan entri di `errs/catalog.go` (EN dan ID, maksimal 3 baris).
 - Setiap perubahan ikut memperbarui README dan dokumen terkait.
-- Jalankan `gofmt -l .`, `go vet ./...` dan `go test ./...` sebelum commit.
+- Jalankan `make check` (gofmt, vet, test -race) sebelum commit. Ubah stub CLI? `make newapp` membangun app baru dari checkout ini.
 - Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi, godotenv dan golang.org/x/crypto (bcrypt). Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
 - Nilai query selalu lewat parameter `?`; nama kolom wajib lolos `validIdent`.
 - Perbaikan keamanan atau bug wajib punya tes yang gagal di kode lama. Laporan audit: docs/audit-2026-12.md.
@@ -66,4 +66,5 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Tahap 16 (situs dokumentasi GitHub Pages, docs/uji-layanan.md, tes ke layanan asli, job CI s3 (minio) dan docs site, `S3.CreateBucket`): selesai, PR #16.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
-- Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): branch `audit-3-queue`. Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
+- Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
+- Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): branch `audit-4-cli`. Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.

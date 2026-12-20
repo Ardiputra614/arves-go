@@ -37,10 +37,15 @@ type Hub struct {
 	// public details like a name.
 	Identify func(c *web.Context) (id string, info any)
 
+	// PresenceTTL is how long a presence entry in Redis lives without a
+	// heartbeat (default one minute). Only used with UseRedis.
+	PresenceTTL time.Duration
+
 	mu       sync.RWMutex
 	subs     map[string]map[chan Event]struct{}
 	broker   func(Event)
 	presence map[string]map[string]*member
+	shared   *sharedPresence // presence lists in Redis, set by UseRedis
 }
 
 // NewHub makes an empty hub.

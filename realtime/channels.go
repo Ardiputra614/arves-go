@@ -87,6 +87,8 @@ type member struct {
 
 // join adds the user to a presence channel. The first tab of a user
 // announces presence:join; closing the last tab announces presence:leave.
+// With UseRedis this holds across servers: a user with tabs on two servers
+// joins once and leaves when the last tab anywhere closes.
 func (h *Hub) join(c *web.Context, channel string) ([]Member, func(), bool) {
 	if h.Identify == nil {
 		return nil, nil, false
@@ -106,9 +108,20 @@ func (h *Hub) join(c *web.Context, channel string) ([]Member, func(), bool) {
 		h.presence[channel][id] = m
 	}
 	m.conns++
+	shared := h.shared
 	h.mu.Unlock()
 	if first {
-		h.Publish(channel, "presence:join", Member{ID: id, Info: info})
+		announce := true
+		if shared != nil {
+			elsewhere, err := shared.join(channel, id, info)
+			if err != nil {
+				slog.Error("realtime: presence join in redis failed", "channel", channel, "err", err)
+			}
+			announce = err != nil || !elsewhere
+		}
+		if announce {
+			h.Publish(channel, "presence:join", Member{ID: id, Info: info})
+		}
 	}
 	leave := func() {
 		h.mu.Lock()
@@ -121,15 +134,37 @@ func (h *Hub) join(c *web.Context, channel string) ([]Member, func(), bool) {
 			}
 		}
 		h.mu.Unlock()
-		if last {
-			h.Publish(channel, "presence:leave", Member{ID: id})
+		if !last {
+			return
 		}
+		if shared != nil {
+			elsewhere, err := shared.leave(channel, id)
+			if err != nil {
+				slog.Error("realtime: presence leave in redis failed", "channel", channel, "err", err)
+			}
+			if err == nil && elsewhere {
+				return // still connected through another server
+			}
+		}
+		h.Publish(channel, "presence:leave", Member{ID: id})
 	}
 	return h.Members(channel), leave, true
 }
 
-// Members lists who is on a presence channel on this server, sorted by id.
+// Members lists who is on a presence channel, sorted by id. With UseRedis
+// it is everyone on every server; otherwise (or while Redis fails) the
+// people on this server.
 func (h *Hub) Members(channel string) []Member {
+	h.mu.RLock()
+	shared := h.shared
+	h.mu.RUnlock()
+	if shared != nil {
+		list, err := shared.members(channel)
+		if err == nil {
+			return list
+		}
+		slog.Error("realtime: presence list from redis failed, showing this server only", "channel", channel, "err", err)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := make([]Member, 0, len(h.presence[channel]))
@@ -144,12 +179,20 @@ func (h *Hub) Members(channel string) []Member {
 // it. prefix keeps apps on one Redis apart (default "arves"). It returns at
 // once; the listener reconnects by itself until ctx ends.
 //
-// The member list of a presence channel still counts only people on the
-// same server; join and leave events reach everyone.
+// Presence lists are shared too: Members and presence:here show everyone
+// on every server, a user with tabs on several servers is one member, and
+// a server that dies drops its users within PresenceTTL (default one
+// minute) through a heartbeat every PresenceTTL/3. Set PresenceTTL before
+// calling UseRedis.
 func (h *Hub) UseRedis(ctx context.Context, r *redis.Client, prefix string) {
 	if prefix == "" {
 		prefix = "arves"
 	}
+	h.mu.Lock()
+	h.shared = newSharedPresence(r, prefix+":", h.PresenceTTL)
+	shared := h.shared
+	h.mu.Unlock()
+	go h.heartbeat(ctx, shared)
 	prefix += ":rt:"
 	type wire struct {
 		N string `json:"n"`

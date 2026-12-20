@@ -14,11 +14,13 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,6 +43,8 @@ type Scheduler struct {
 	tasks []*Task
 	lock  Locker
 	wg    sync.WaitGroup
+
+	lastTick atomic.Int64 // unix seconds Run last woke up, for Check
 }
 
 // UseLock shares the scheduler's locks with other processes and servers
@@ -240,6 +244,7 @@ func (s *Scheduler) Due(now time.Time) []*Task {
 func (s *Scheduler) Run(ctx context.Context) error {
 	defer s.wg.Wait()
 	for {
+		s.lastTick.Store(time.Now().Unix())
 		next := time.Now().Truncate(time.Minute).Add(time.Minute)
 		timer := time.NewTimer(time.Until(next))
 		select {
@@ -251,6 +256,25 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			// hair early or a clock that steps back must not repeat a minute
 			s.tick(ctx, next)
 		}
+	}
+}
+
+// Check is a readiness check for the process that runs `schedule:work`: it
+// fails when Run has not woken up within maxGap (default 3 minutes), which
+// means the scheduler is stuck or not running.
+func (s *Scheduler) Check(maxGap time.Duration) func(ctx context.Context) error {
+	if maxGap <= 0 {
+		maxGap = 3 * time.Minute
+	}
+	return func(context.Context) error {
+		last := s.lastTick.Load()
+		if last == 0 {
+			return errors.New("schedule: the scheduler is not running")
+		}
+		if gap := time.Since(time.Unix(last, 0)); gap > maxGap {
+			return fmt.Errorf("schedule: no tick for %s", gap.Round(time.Second))
+		}
+		return nil
 	}
 }
 

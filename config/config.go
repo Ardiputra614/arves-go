@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"strconv"
 	"strings"
@@ -87,7 +88,35 @@ func (a *App) Validate() error {
 	if a.IsProduction() && a.Key == "" {
 		return errs.New("ARV-CFG-001", "APP_KEY").At(".env", 0)
 	}
+	if a.IsProduction() && !strongKey(a.Key) {
+		return errs.New("ARV-CFG-007").At(".env", 0)
+	}
+	if a.IsProduction() && a.Debug && !Bool("APP_DEBUG_IN_PRODUCTION", false) {
+		return errs.New("ARV-CFG-008").At(".env", 0)
+	}
 	return nil
+}
+
+// strongKey refuses an APP_KEY that is short or made of a few repeated
+// characters ("aaaa...", "abab..."), which anyone could guess. Keys from
+// `arves key:generate` always pass.
+func strongKey(key string) bool {
+	k := strings.TrimSpace(key)
+	if b, ok := strings.CutPrefix(k, "base64:"); ok {
+		raw, err := base64.StdEncoding.DecodeString(b)
+		if err != nil {
+			return false
+		}
+		k = string(raw)
+	}
+	if len(k) < 32 {
+		return false
+	}
+	seen := map[byte]bool{}
+	for i := 0; i < len(k); i++ {
+		seen[k[i]] = true
+	}
+	return len(seen) >= 8
 }
 
 // IsProduction reports whether APP_ENV=production.

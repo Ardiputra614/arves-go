@@ -316,6 +316,34 @@ func registerMigrations() {
 		})
 }
 
+// Check is a readiness check: it fails when the memory queue is more than
+// nine tenths full, which means workers do not keep up.
+func (m *Memory) Check(context.Context) error {
+	if n, c := len(m.jobs), cap(m.jobs); n*10 > c*9 {
+		return fmt.Errorf("queue: %d of %d places used", n, c)
+	}
+	return nil
+}
+
+// Check returns a readiness check that fails when jobs wait more than late
+// past their time (default 10 minutes), which means no worker runs or the
+// workers do not keep up, or when the jobs table cannot be read.
+func (q *Database) Check(late time.Duration) func(ctx context.Context) error {
+	if late <= 0 {
+		late = 10 * time.Minute
+	}
+	return func(ctx context.Context) error {
+		n, err := database.For[Job](q.DB).Where("reserved_at", nil).Where("available_at", "<", time.Now().UTC().Add(-late)).Count(ctx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return fmt.Errorf("queue: %d jobs wait longer than %s", n, late)
+		}
+		return nil
+	}
+}
+
 // Database stores jobs in the jobs table.
 type Database struct {
 	DB  *database.DB

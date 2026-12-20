@@ -81,7 +81,15 @@ var catalog = map[string]entry{
 			Cause:   "ada kunci yang kurang dari 32 byte atau base64-nya rusak.",
 			Fix:     "jalankan arves key:generate untuk APP_KEY baru.",
 		},
+	},	"ARV-CFG-007": {
+		EN: Text{Message: "APP_KEY is too weak for production", Cause: "it is shorter than 32 bytes or made of a few repeated characters, so it can be guessed.", Fix: "run arves key:generate and put the new key in .env (keep the old one in APP_PREVIOUS_KEYS)."},
+		ID: Text{Message: "APP_KEY terlalu lemah untuk production", Cause: "kuncinya kurang dari 32 byte atau hanya beberapa karakter berulang, jadi bisa ditebak.", Fix: "jalankan arves key:generate dan isi kunci baru di .env (simpan yang lama di APP_PREVIOUS_KEYS)."},
 	},
+	"ARV-CFG-008": {
+		EN: Text{Message: "APP_DEBUG=true in production", Cause: "debug pages show code, settings and errors to every visitor.", Fix: "set APP_DEBUG=false; to debug a live server on purpose, also set APP_DEBUG_IN_PRODUCTION=true."},
+		ID: Text{Message: "APP_DEBUG=true di production", Cause: "halaman debug menampilkan kode, pengaturan dan error ke semua pengunjung.", Fix: "isi APP_DEBUG=false; untuk sengaja debug server live, isi juga APP_DEBUG_IN_PRODUCTION=true."},
+	},
+
 	"ARV-ROUTE-001": {
 		EN: Text{
 			Message: "route name %q is used twice",

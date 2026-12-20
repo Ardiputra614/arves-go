@@ -198,6 +198,12 @@ func (c *Client) Eval(ctx context.Context, script string, keys []string, args ..
 	return c.Do(ctx, cmd...)
 }
 
+// Ping checks that Redis answers, for a readiness check.
+func (c *Client) Ping(ctx context.Context) error {
+	_, err := c.Do(ctx, "PING")
+	return err
+}
+
 // Publish sends a message to a channel.
 func (c *Client) Publish(ctx context.Context, channel, message string) error {
 	_, err := c.Do(ctx, "PUBLISH", channel, message)

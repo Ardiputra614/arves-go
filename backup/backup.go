@@ -11,6 +11,7 @@
 package backup
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -22,7 +23,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/database"
@@ -64,7 +67,7 @@ func Run(ctx context.Context, db *database.DB, o Options) (string, error) {
 		if e != nil {
 			return "", e
 		}
-		err = dumpTo(ctx, out, "mysqldump", append([]string{"--single-transaction", "--routines", "--triggers"}, args...)...)
+		err = dumpTo(ctx, out, "mysqldump", append(append([]string{"--single-transaction", "--routines", "--triggers"}, mysqldumpExtra()...), args...)...)
 	default:
 		return "", fmt.Errorf("backup: %s is not supported yet", kind)
 	}
@@ -305,6 +308,9 @@ func Restore(ctx context.Context, db *database.DB, file, target string, o Option
 		}
 		return restoreSQLite(zr, target)
 	case "postgres":
+		if pgClientNewer(ctx, db) {
+			return restorePGFromSQL(ctx, zr, o.DSN)
+		}
 		return feed(ctx, zr, "pg_restore", append([]string{"--clean", "--if-exists", "--no-owner", "--single-transaction"}, pgArgs(o.DSN)...)...)
 	case "mysql", "mariadb":
 		args, err := mysqlArgs(o.DSN)
@@ -366,6 +372,119 @@ func restoreSQLite(r io.Reader, target string) error {
 		}
 	}
 	return os.Rename(tmp, target)
+}
+
+// mysqldumpExtra turns off column statistics on MySQL 8's mysqldump. They
+// are not needed to restore, and asking for them fails on MariaDB servers
+// ("Unknown table 'COLUMN_STATISTICS'"), which often sit behind a MySQL
+// client.
+var mysqldumpExtra = sync.OnceValue(func() []string {
+	out, _ := exec.Command("mysqldump", "--help").CombinedOutput()
+	if strings.Contains(string(out), "column-statistics") {
+		return []string{"--column-statistics=0"}
+	}
+	return nil
+})
+
+// pgClientNewer reports whether pg_restore is from a newer PostgreSQL than
+// the server. Newer archives start with settings the old server does not
+// know (PostgreSQL 17 added SET transaction_timeout), which would abort the
+// whole restore.
+func pgClientNewer(ctx context.Context, db *database.DB) bool {
+	out, err := exec.CommandContext(ctx, "pg_restore", "--version").Output()
+	if err != nil {
+		return false
+	}
+	client := majorVersion(string(out))
+	rows, err := db.Query(ctx, "SHOW server_version_num")
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	var num string
+	if !rows.Next() || rows.Scan(&num) != nil {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(num))
+	return err == nil && client > 0 && client > n/10000
+}
+
+// majorVersion reads 18 from "pg_restore (PostgreSQL) 18.7 (Ubuntu ...)".
+func majorVersion(s string) int {
+	if i := strings.Index(s, ")"); i >= 0 {
+		s = s[i+1:]
+	}
+	f := strings.Fields(s)
+	if len(f) == 0 {
+		return 0
+	}
+	major, _, _ := strings.Cut(f[0], ".")
+	n, _ := strconv.Atoi(major)
+	return n
+}
+
+// restorePGFromSQL restores through SQL text: pg_restore writes the archive
+// as SQL, settings the older server does not know are dropped, and psql runs
+// the rest in one transaction that stops at the first error, so a failure
+// changes nothing.
+func restorePGFromSQL(ctx context.Context, r io.Reader, dsn string) error {
+	for _, tool := range []string{"pg_restore", "psql"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("backup: %s is not installed on this server", tool)
+		}
+	}
+	conn := pgArgs(dsn)
+	dump := exec.CommandContext(ctx, "pg_restore", "--clean", "--if-exists", "--no-owner", "--file=-")
+	dump.Stdin = r
+	sqlOut, err := dump.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var dumpErr strings.Builder
+	dump.Stderr = &dumpErr
+	apply := exec.CommandContext(ctx, "psql", append([]string{"--quiet", "--no-psqlrc", "--single-transaction", "--set=ON_ERROR_STOP=1"}, cleanArgs(conn)...)...)
+	apply.Env = append(os.Environ(), extraEnv(conn)...)
+	pr, pw := io.Pipe()
+	apply.Stdin = pr
+	var applyOut strings.Builder
+	apply.Stdout, apply.Stderr = &applyOut, &applyOut
+	if err := dump.Start(); err != nil {
+		return err
+	}
+	if err := apply.Start(); err != nil {
+		_ = dump.Process.Kill()
+		_ = dump.Wait()
+		return err
+	}
+	go func() {
+		sc := bufio.NewScanner(sqlOut)
+		sc.Buffer(make([]byte, 64<<10), 256<<20) // COPY rows can be long
+		var werr error
+		for sc.Scan() && werr == nil {
+			line := sc.Text()
+			if strings.HasPrefix(line, "SET transaction_timeout") {
+				continue
+			}
+			_, werr = io.WriteString(pw, line+"\n")
+		}
+		if werr == nil {
+			werr = sc.Err()
+		}
+		pw.CloseWithError(werr)
+	}()
+	applyErr := apply.Wait()
+	_ = pr.Close()
+	if applyErr != nil {
+		_ = dump.Process.Kill() // nobody reads its output any more
+	}
+	dumpWaitErr := dump.Wait()
+	if applyErr != nil {
+		return fmt.Errorf("backup: psql failed: %s", strings.TrimSpace(applyOut.String()))
+	}
+	if dumpWaitErr != nil {
+		return fmt.Errorf("backup: pg_restore failed: %s", strings.TrimSpace(dumpErr.String()))
+	}
+	return nil
 }
 
 func feed(ctx context.Context, r io.Reader, tool string, args ...string) error {

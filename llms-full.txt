@@ -581,6 +581,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
 - Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
@@ -690,7 +691,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
-- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`.
+- Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`): branch `audit-7-produksi`.
+- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`. PR #22 (`audit-6-produksi`).
 - Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
 - Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
 
@@ -900,13 +902,24 @@ Diperiksa dan sudah benar (VERIFIED): redirect (`Redirect`, `Back` hanya ke situ
 
 Belum diubah: cookie bypass maintenance hanya `Secure` kalau TLS sampai ke app; di belakang proxy TLS, cookie itu tanpa `Secure`. Risikonya rendah karena hanya berlaku selama mode maintenance.
 
+## Putaran 4: input angka dan backup
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Bind form memasukkan angka yang kebesaran ke kolom kecil tanpa error: `"300"` ke `int8` menjadi `44`, `"256"` ke `uint8` menjadi `0`, dan `"1e300"` ke `float32` menjadi tak hingga. | `web/bind.go`, `panel/fields.go` | FIXED: ditolak sebagai format salah. | `web/bind_numbers_test.go` (kode lama menerima kelimanya) |
+| 2 | `NaN` dan `Inf` lolos sebagai angka di Bind, aturan `numeric`, dan input angka panel. `NaN` juga lolos cek `min`/`max` karena semua perbandingan dengan NaN bernilai salah. | `web/bind.go`, `validate`, `panel/fields.go` | FIXED | `web/bind_numbers_test.go`, `validate` TestNumericRefusesNaNAndInfinity |
+| 3 | Backup PostgreSQL mengirim DSN lengkap dengan password ke `pg_dump`/`pg_restore` lewat argumen, sehingga pengguna lain di server bisa membacanya dengan `ps`. MySQL sudah aman. | `backup/backup.go` | FIXED: password dipindah ke `PGPASSWORD`, untuk bentuk URL dan bentuk `password=`. | `backup/args_test.go` |
+| 4 | Backup dan restore PostgreSQL/MySQL dengan alat aslinya belum pernah dites. | `backup` | VERIFIED: tes baru backup, ubah data, restore, dan cek data kembali, dengan `pg_dump`/`mysqldump` asli. Lulus lokal (PostgreSQL 16) dan di CI. | `backup/live_test.go` TestDumpAndRestoreLive |
+| 5 | Tes asli di CI menemukan: backup MariaDB gagal total kalau `mysqldump` dari MySQL 8 (kombinasi yang umum di Ubuntu), karena ia meminta tabel `COLUMN_STATISTICS` yang tidak ada di MariaDB. | `backup/backup.go` | FIXED: `--column-statistics=0` kalau `mysqldump` mendukungnya. | CI test (mariadb) |
+| 6 | Tes asli di CI menemukan: restore PostgreSQL gagal kalau `pg_restore` lebih baru dari server (misal klien 18, server 16), karena arsip baru berisi `SET transaction_timeout` yang tidak dikenal server lama. Data tidak rusak (satu transaksi), tapi restore tidak bisa dilakukan. | `backup/backup.go` | FIXED: kalau klien lebih baru, arsip diubah ke SQL, pengaturan yang tidak dikenal dibuang, lalu dijalankan `psql` dalam satu transaksi yang berhenti di error pertama. | TestDumpAndRestoreLive menjalankan kedua jalur di PostgreSQL |
+
 ## Laporan hasil
 
 **Hasil tes (lokal, branch terakhir):** `gofmt -l .` kosong; `go vet ./...` bersih; `go test -race -count=1 ./...` lulus dengan Redis lokal; tes `database` lulus di SQLite dan PostgreSQL 16; paket telegram dan whatsapp lulus; gosec dengan aturan CI tanpa temuan; app baru (web dan API) dengan `make:auth`, `make:model`, `make:controller` lolos `go vet` dan `go build`.
 
 **Hasil CI:** 13 job hijau di PR #17 dan #18, termasuk MySQL, MariaDB, SQL Server, MinIO, Chrome, ZAP dan govulncheck.
 
-**Tes yang tidak bisa dijalankan di lingkungan audit:** MySQL, MariaDB, SQL Server, MinIO dan Chrome (tidak ada docker; dijalankan di CI); govulncheck (jaringan memblokir vuln.go.dev; dijalankan di CI); dump `pg_dump`/`mysqldump` dari `backup.Run` (alat tidak terpasang); benchmark tidak diukur sungguhan karena butuh mesin tenang dan persetujuan.
+**Tes yang tidak bisa dijalankan di lingkungan audit:** MySQL, MariaDB, SQL Server, MinIO dan Chrome (tidak ada docker; dijalankan di CI); govulncheck (jaringan memblokir vuln.go.dev; dijalankan di CI); dump `mysqldump` dari `backup.Run` (alat tidak terpasang di sini; PostgreSQL sudah dites lokal, MySQL/MariaDB lewat CI kalau alatnya ada); benchmark tidak diukur sungguhan karena butuh mesin tenang dan persetujuan.
 
 **Potensi breaking change:** lihat tabel di [upgrade.md](upgrade.md): CORS `"*"` tanpa credentials, `Where(col, nil)` menjadi `IS NULL`, batas pool bawaan, upload menolak XML, timeout job 5 menit.
 

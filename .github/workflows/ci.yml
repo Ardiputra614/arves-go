@@ -222,6 +222,13 @@ jobs:
         env:
           ARVES_TEST_DB: ${{ matrix.db }}
           ARVES_TEST_DSN: ${{ matrix.dsn }}
+      - name: backup and restore with the real dump tools
+        run: |
+          pg_dump --version || true; mysqldump --version || true
+          go test -count=1 -run Live -v ./backup
+        env:
+          ARVES_TEST_DB: ${{ matrix.db }}
+          ARVES_TEST_DSN: ${{ matrix.dsn }}
 
   security:
     runs-on: ubuntu-latest

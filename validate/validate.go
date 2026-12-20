@@ -14,6 +14,7 @@ package validate
 
 import (
 	"fmt"
+	"math"
 	"net/mail"
 	"net/url"
 	"reflect"
@@ -181,7 +182,9 @@ func check(rule, arg string, v reflect.Value, empty bool, parent reflect.Value, 
 			return "in"
 		}
 	case "numeric":
-		if _, err := strconv.ParseFloat(s, 64); err != nil {
+		// ParseFloat also takes "NaN", "Inf" and "1e999"; none is a number a
+		// form should accept, and NaN breaks every comparison after it.
+		if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return "numeric"
 		}
 	case "alpha":

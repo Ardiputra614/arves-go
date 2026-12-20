@@ -2,6 +2,7 @@ package panel
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -161,7 +162,7 @@ func (f *Field) check(v string) string {
 	switch f.kind {
 	case "number", "money":
 		n, err := strconv.ParseFloat(strings.ReplaceAll(v, ".", ""), 64)
-		if err != nil {
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return "harus angka"
 		}
 		if f.min != nil && n < *f.min {
@@ -315,6 +316,9 @@ func assign(f reflect.Value, s string) error {
 		if err != nil {
 			return err
 		}
+		if f.OverflowInt(n) {
+			return strconv.ErrRange
+		}
 		f.SetInt(n)
 	case reflect.Float32, reflect.Float64:
 		if s == "" {
@@ -324,6 +328,9 @@ func assign(f reflect.Value, s string) error {
 		n, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64)
 		if err != nil {
 			return err
+		}
+		if math.IsNaN(n) || math.IsInf(n, 0) || f.OverflowFloat(n) {
+			return strconv.ErrRange
 		}
 		f.SetFloat(n)
 	case reflect.Struct:

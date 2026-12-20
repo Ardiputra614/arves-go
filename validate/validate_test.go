@@ -35,3 +35,19 @@ func TestRules(t *testing.T) {
 		t.Errorf("required: %v", e)
 	}
 }
+
+func TestNumericRefusesNaNAndInfinity(t *testing.T) {
+	type form struct {
+		Price string `form:"price" validate:"numeric"`
+	}
+	for _, bad := range []string{"NaN", "nan", "Inf", "+Inf", "-Infinity", "1e999", "abc"} {
+		if Struct(form{Price: bad}, "en") == nil {
+			t.Errorf("%q accepted as a number", bad)
+		}
+	}
+	for _, good := range []string{"0", "12.5", "-3", "1e3"} {
+		if err := Struct(form{Price: good}, "en"); err != nil {
+			t.Errorf("%q refused: %v", good, err)
+		}
+	}
+}

@@ -144,3 +144,32 @@ func TestQueriesAreSafeToShare(t *testing.T) {
 		t.Fatal("a derived query changed the base query")
 	}
 }
+
+// Search text with % _ [ and ! must match itself, on every database.
+func TestWhereContainsMatchesLiterally(t *testing.T) {
+	db, ctx := setup(t)
+	cat := Category{Name: "Umum"}
+	if err := database.For[Category](db).Create(ctx, &cat); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"Diskon 50%", "kode_a1", "Paket [A]", "Promo!", "Biasa 500"}
+	for i, n := range names {
+		p := Product{SKU: "W" + string(rune('A'+i)), Name: n, Price: 1, CategoryID: cat.ID}
+		if err := database.For[Product](db).Create(ctx, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := map[string]int{"50%": 1, "%": 1, "_": 1, "[A]": 1, "!": 1, "500": 1, "diskon": 1, "zzz": 0}
+	for text, want := range cases {
+		n, err := database.For[Product](db).WhereContains(text, "name").Count(ctx)
+		if err != nil || int(n) != want {
+			t.Errorf("WhereContains(%q) = %d, %v; want %d", text, n, err, want)
+		}
+	}
+	if n, _ := database.For[Product](db).WhereContains("a1", "name", "sku").Count(ctx); n != 1 {
+		t.Errorf("search over two columns: %d", n)
+	}
+	if _, err := database.For[Product](db).WhereContains("x", "name; drop").Get(ctx); err == nil {
+		t.Error("bad column name accepted")
+	}
+}

@@ -13,6 +13,7 @@ package realtime
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -151,21 +152,41 @@ func (h *Hub) Handler(allow func(c *web.Context, channel string) bool) web.Handl
 		defer ping.Stop()
 		closing := web.Closing(c.Context())
 		for {
+			var msg string
 			select {
 			case <-c.Context().Done():
 				return nil
 			case <-closing:
 				return nil // the server is shutting down; the browser reconnects to the next one
 			case <-ping.C:
-				fmt.Fprint(w, ": ping\n\n")
+				msg = ": ping\n\n"
 			case ev := <-events:
-				fmt.Fprintf(w, "event: %s\n", ev.Name)
-				for _, line := range strings.Split(ev.Data, "\n") {
-					fmt.Fprintf(w, "data: %s\n", line)
-				}
-				fmt.Fprint(w, "\n")
+				msg = sseEvent(ev)
 			}
-			flusher.Flush()
+			// a browser that stopped reading must not hold this stream open
+			_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if _, err := io.WriteString(w, msg); err != nil {
+				return nil
+			}
+			if err := rc.Flush(); err != nil {
+				return nil
+			}
 		}
 	}
+}
+
+// sseEvent formats one event. A line break in the name would start a new
+// field, so it is replaced; data lines each get their own "data:" field.
+func sseEvent(ev Event) string {
+	var b strings.Builder
+	b.WriteString("event: ")
+	b.WriteString(strings.NewReplacer("\r", " ", "\n", " ").Replace(ev.Name))
+	b.WriteString("\n")
+	for _, line := range strings.Split(strings.ReplaceAll(ev.Data, "\r", ""), "\n") {
+		b.WriteString("data: ")
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	return b.String()
 }

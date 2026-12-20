@@ -3,6 +3,8 @@ package queue
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -117,5 +119,34 @@ func TestJobsKeepTheirTenant(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("job did not run")
 		}
+	}
+}
+
+// When the memory queue is full, Push gives up when the caller's context
+// ends instead of holding the request forever.
+func TestMemoryPushWhenFullRespectsCallerContext(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	Register("audit-block", func(ctx context.Context, _ []byte) error {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	q := NewMemory(ctx, Options{Workers: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	for range 1001 { // one running, 1000 waiting
+		if err := q.Push(context.Background(), "audit-block", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := q.Push(pctx, "audit-block", nil, 0)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("Push on a full queue: %v after %v", err, time.Since(start))
 	}
 }

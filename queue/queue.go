@@ -225,10 +225,15 @@ func (m *Memory) Push(ctx context.Context, name string, payload any, delay time.
 		time.AfterFunc(delay, func() { m.send(j) })
 		return nil
 	}
-	if !m.send(j) {
+	select {
+	case m.jobs <- j:
+		return nil
+	case <-m.ctx.Done():
 		return errors.New("queue: the memory queue has stopped")
+	case <-ctx.Done():
+		// the queue is full and the caller (say, a request) gave up waiting
+		return fmt.Errorf("queue: the memory queue is full: %w", ctx.Err())
 	}
-	return nil
 }
 
 // send hands a job to the workers, giving up once they have stopped instead

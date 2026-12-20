@@ -136,17 +136,13 @@ type filterView struct {
 func (r *Resource[T]) filtered(v url.Values) *database.Query[T] {
 	q := r.query()
 	if s := strings.TrimSpace(v.Get("q")); s != "" {
-		var conds []string
-		var args []any
+		var cols []string
 		for _, col := range r.Table {
 			if col.searchable {
-				conds = append(conds, r.db().Dialect.Quote(col.Col)+" LIKE ?")
-				args = append(args, "%"+escapeLike(s)+"%")
+				cols = append(cols, col.Col)
 			}
 		}
-		if len(conds) > 0 {
-			q = q.WhereRaw(strings.Join(conds, " OR "), args...)
-		}
+		q = q.WhereContains(s, cols...)
 	}
 	for _, f := range r.Filters {
 		if val := v.Get("f_" + f.Col); val != "" {
@@ -162,10 +158,6 @@ func (r *Resource[T]) filtered(v url.Values) *database.Query[T] {
 		}
 	}
 	return q
-}
-
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
 func (r *Resource[T]) index(c *web.Context) error {

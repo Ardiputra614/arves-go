@@ -88,14 +88,13 @@ type SMTP struct {
 	Host, Port, User, Pass, From string
 }
 
+// SendTimeout is the longest one SMTP send may take, from connecting to the
+// last reply. A shorter deadline on ctx wins.
+var SendTimeout = 2 * time.Minute
+
 func (s *SMTP) Send(ctx context.Context, m Message) error {
 	if m.From == "" {
 		m.From = s.From
-	}
-	for _, v := range append(append([]string{m.From, m.Subject, m.ReplyTo}, m.To...), m.Cc...) {
-		if strings.ContainsAny(v, "\r\n") {
-			return fmt.Errorf("mail: header value has a line break") // header injection
-		}
 	}
 	body, err := Build(m)
 	if err != nil {
@@ -105,11 +104,22 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	d := net.Dialer{Timeout: 10 * time.Second}
 	var conn net.Conn
 	if s.Port == "465" {
-		conn, err = tls.DialWithDialer(&d, "tcp", addr, &tls.Config{ServerName: s.Host})
+		td := tls.Dialer{NetDialer: &d, Config: &tls.Config{ServerName: s.Host}}
+		conn, err = td.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = d.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
+		return err
+	}
+	// A mail server that stops answering must not hold this goroutine (and
+	// the request or job behind it) forever.
+	deadline := time.Now().Add(SendTimeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		conn.Close()
 		return err
 	}
 	c, err := smtp.NewClient(conn, s.Host)
@@ -157,8 +167,15 @@ func address(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// Build writes the raw MIME message with text and HTML parts.
+// Build writes the raw MIME message with text and HTML parts. It refuses
+// line breaks in any address or the subject, which would let someone add
+// their own headers or recipients.
 func Build(m Message) ([]byte, error) {
+	for _, v := range append(append(append([]string{m.From, m.Subject, m.ReplyTo}, m.To...), m.Cc...), m.Bcc...) {
+		if strings.ContainsAny(v, "\r\n") {
+			return nil, fmt.Errorf("mail: header value has a line break") // header injection
+		}
+	}
 	var b bytes.Buffer
 	h := func(k, v string) {
 		if v != "" {

@@ -29,6 +29,10 @@ type WSOptions struct {
 	OnMessage func(c *web.Context, channel string, msg []byte)
 	// MaxMessage caps one incoming message. Default 64 KB.
 	MaxMessage int
+	// IdleTimeout closes a connection that sends nothing, not even the pong
+	// that answers the server's ping every 25 seconds. Default 70 seconds.
+	// It frees connections whose browser vanished without closing them.
+	IdleTimeout time.Duration
 }
 
 // WebSocket is like Handler but speaks WebSocket (?channel=name), for pages
@@ -42,6 +46,9 @@ type WSOptions struct {
 func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSOptions) web.Handler {
 	if opt.MaxMessage <= 0 {
 		opt.MaxMessage = 64 << 10
+	}
+	if opt.IdleTimeout <= 0 {
+		opt.IdleTimeout = 70 * time.Second
 	}
 	return func(c *web.Context) error {
 		r := c.Request
@@ -82,7 +89,7 @@ func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSO
 		if err := rw.Flush(); err != nil {
 			return nil
 		}
-		ws := &wsConn{conn: conn, r: rw.Reader, max: opt.MaxMessage}
+		ws := &wsConn{conn: conn, r: rw.Reader, max: opt.MaxMessage, idle: opt.IdleTimeout}
 		events, stop := h.Subscribe(channel)
 		defer stop()
 		if presence {
@@ -155,7 +162,8 @@ type wsConn struct {
 	conn net.Conn
 	r    *bufio.Reader
 	max  int
-	mu   sync.Mutex // one writer at a time
+	idle time.Duration // 0: no read deadline
+	mu   sync.Mutex    // one writer at a time
 }
 
 func (w *wsConn) write(op byte, payload []byte) error {
@@ -183,6 +191,9 @@ func (w *wsConn) write(op byte, payload []byte) error {
 func (w *wsConn) readMessage() ([]byte, error) {
 	var msg []byte
 	for {
+		if w.idle > 0 {
+			_ = w.conn.SetReadDeadline(time.Now().Add(w.idle))
+		}
 		var h [2]byte
 		if _, err := io.ReadFull(w.r, h[:]); err != nil {
 			return nil, err

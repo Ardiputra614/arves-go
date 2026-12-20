@@ -76,7 +76,7 @@ func (h *handlers) home(c *web.Context) error {
 	q := h.products().Where("status", "aktif").With("Category")
 	search := strings.TrimSpace(c.Query("q"))
 	if search != "" {
-		q = q.WhereRaw("name LIKE ?", "%"+search+"%")
+		q = q.WhereContains(search, "name")
 	}
 	cat := c.Query("kategori")
 	categories, err := database.For[Category](h.app.DB).OrderBy("name").Get(ctx)

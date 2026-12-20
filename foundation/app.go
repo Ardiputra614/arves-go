@@ -247,6 +247,12 @@ func (a *App) Run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Long-lived streams (SSE, WebSocket) end when the server starts to shut
+	// down; srv.Shutdown alone would wait for them until its time runs out.
+	// Ordinary requests keep their context and may finish.
+	closing := make(chan struct{})
+	srv.BaseContext = func(net.Listener) context.Context { return web.WithClosing(context.Background(), closing) }
+	srv.RegisterOnShutdown(func() { close(closing) })
 
 	fail := make(chan error, 1)
 	go func() {
@@ -263,5 +269,11 @@ func (a *App) Run() error {
 	a.Logger.Info("stopping")
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	err := srv.Shutdown(shutdown)
+	if a.DB != nil {
+		if cerr := a.DB.Close(); err == nil {
+			err = cerr
+		}
+	}
+	return err
 }

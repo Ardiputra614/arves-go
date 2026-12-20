@@ -13,8 +13,10 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/database/migrate"
+	"github.com/Ardiputra614/arves-go/tenant"
 )
 
 // Handler does one job. Return an error to retry it later.
@@ -55,8 +58,16 @@ type Queue interface {
 type Options struct {
 	Workers  int           // default 2
 	MaxTries int           // default 3; then the job goes to failed_jobs
-	Backoff  time.Duration // wait before a retry, doubled each time; default 10s
-	Logger   *slog.Logger
+	Backoff  time.Duration // wait before a retry, doubled each time (at most 1 hour); default 10s
+	// Timeout is the longest one job may run; its context is cancelled then.
+	// Default 5 minutes. A job still marked as running after Timeout plus one
+	// minute is taken to be from a worker that died, and runs again.
+	Timeout time.Duration
+	// Grace is how long running jobs may keep going after the worker is told
+	// to stop (Ctrl+C, deploy) before their context is cancelled. Default 25s,
+	// within the usual 30 to 90 seconds a service manager waits.
+	Grace  time.Duration
+	Logger *slog.Logger
 }
 
 func (o *Options) defaults() {
@@ -69,9 +80,77 @@ func (o *Options) defaults() {
 	if o.Backoff <= 0 {
 		o.Backoff = 10 * time.Second
 	}
+	if o.Timeout <= 0 {
+		o.Timeout = 5 * time.Minute
+	}
+	if o.Grace <= 0 {
+		o.Grace = 25 * time.Second
+	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+}
+
+// backoff is the wait before try number tries+1, doubled each time and
+// capped at an hour so a large MaxTries cannot overflow.
+func (o Options) backoff(tries int) time.Duration {
+	d := o.Backoff
+	for i := 1; i < tries && d < time.Hour; i++ {
+		d *= 2
+	}
+	return min(d, time.Hour)
+}
+
+// jobContext gives a job its own deadline. When the worker is told to stop,
+// the job may finish for up to Grace before it is cancelled too.
+func (o Options) jobContext(worker context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(worker), o.Timeout)
+	var mu sync.Mutex
+	var t *time.Timer
+	stop := context.AfterFunc(worker, func() {
+		mu.Lock()
+		t = time.AfterFunc(o.Grace, cancel)
+		mu.Unlock()
+	})
+	return ctx, func() {
+		stop()
+		mu.Lock()
+		if t != nil {
+			t.Stop()
+		}
+		mu.Unlock()
+		cancel()
+	}
+}
+
+// envelope carries the tenant of the request that pushed a job, so the job
+// runs for the same tenant. Jobs pushed without a tenant are stored as the
+// plain payload, as before.
+type envelope struct {
+	Tenant  string          `json:"_arves_tenant"`
+	Payload json.RawMessage `json:"_arves_payload"`
+}
+
+func encode(ctx context.Context, payload any) ([]byte, error) {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if id, ok := tenant.ID(ctx); ok {
+		return json.Marshal(envelope{Tenant: id, Payload: b})
+	}
+	return b, nil
+}
+
+func decode(ctx context.Context, b []byte) (context.Context, []byte) {
+	if !bytes.HasPrefix(b, []byte(`{"_arves_tenant":`)) {
+		return ctx, b
+	}
+	var e envelope
+	if json.Unmarshal(b, &e) != nil || !tenant.Valid(e.Tenant) {
+		return ctx, b
+	}
+	return tenant.With(ctx, e.Tenant), e.Payload
 }
 
 func run(ctx context.Context, name string, payload []byte) (err error) {
@@ -79,6 +158,7 @@ func run(ctx context.Context, name string, payload []byte) (err error) {
 	if !ok {
 		return fmt.Errorf("queue: no handler registered for %q", name)
 	}
+	ctx, payload = decode(ctx, payload)
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("queue: job %q panicked: %v", name, p)
@@ -100,12 +180,13 @@ type Memory struct {
 	jobs chan memJob
 	opt  Options
 	wg   sync.WaitGroup
+	ctx  context.Context
 }
 
 // NewMemory starts workers that stop when ctx ends.
 func NewMemory(ctx context.Context, opt Options) *Memory {
 	opt.defaults()
-	m := &Memory{jobs: make(chan memJob, 1000), opt: opt}
+	m := &Memory{jobs: make(chan memJob, 1000), opt: opt, ctx: ctx}
 	for i := 0; i < opt.Workers; i++ {
 		m.wg.Add(1)
 		go func() {
@@ -115,14 +196,16 @@ func NewMemory(ctx context.Context, opt Options) *Memory {
 				case <-ctx.Done():
 					return
 				case j := <-m.jobs:
-					if err := run(ctx, j.name, j.payload); err != nil {
+					jctx, done := opt.jobContext(ctx)
+					err := run(jctx, j.name, j.payload)
+					done()
+					if err != nil {
 						j.tries++
-						opt.Logger.Warn("job failed", "job", j.name, "try", j.tries, "error", err)
 						if j.tries < opt.MaxTries {
-							go func(j memJob) {
-								time.Sleep(opt.Backoff << (j.tries - 1))
-								m.jobs <- j
-							}(j)
+							opt.Logger.Warn("job failed", "job", j.name, "try", j.tries, "error", err)
+							time.AfterFunc(opt.backoff(j.tries), func() { m.send(j) })
+						} else {
+							opt.Logger.Error("job failed for good; the memory queue keeps no failed list", "job", j.name, "tries", j.tries, "error", err)
 						}
 					}
 				}
@@ -132,18 +215,32 @@ func NewMemory(ctx context.Context, opt Options) *Memory {
 	return m
 }
 
-func (m *Memory) Push(_ context.Context, name string, payload any, delay time.Duration) error {
-	b, err := json.Marshal(payload)
+func (m *Memory) Push(ctx context.Context, name string, payload any, delay time.Duration) error {
+	b, err := encode(ctx, payload)
 	if err != nil {
 		return err
 	}
 	j := memJob{name: name, payload: b}
 	if delay > 0 {
-		time.AfterFunc(delay, func() { m.jobs <- j })
+		time.AfterFunc(delay, func() { m.send(j) })
 		return nil
 	}
-	m.jobs <- j
+	if !m.send(j) {
+		return errors.New("queue: the memory queue has stopped")
+	}
 	return nil
+}
+
+// send hands a job to the workers, giving up once they have stopped instead
+// of blocking forever.
+func (m *Memory) send(j memJob) bool {
+	select {
+	case m.jobs <- j:
+		return true
+	case <-m.ctx.Done():
+		m.opt.Logger.Warn("job dropped: the memory queue has stopped", "job", j.name)
+		return false
+	}
 }
 
 // ---- database driver ----
@@ -175,7 +272,12 @@ type FailedJob struct {
 func (FailedJob) TableName() string { return "failed_jobs" }
 
 // RegisterMigrations adds the jobs and failed_jobs tables to your migrations.
-func RegisterMigrations() {
+// It is safe to call more than once.
+func RegisterMigrations() { registerOnce.Do(registerMigrations) }
+
+var registerOnce sync.Once
+
+func registerMigrations() {
 	migrate.Register("0000_00_00_000010_create_jobs_tables",
 		func(s *migrate.Schema) error {
 			if err := s.Create("jobs", func(t *migrate.Table) {
@@ -218,7 +320,7 @@ func NewDatabase(db *database.DB, opt Options) *Database {
 }
 
 func (q *Database) Push(ctx context.Context, name string, payload any, delay time.Duration) error {
-	b, err := json.Marshal(payload)
+	b, err := encode(ctx, payload)
 	if err != nil {
 		return err
 	}
@@ -237,7 +339,7 @@ func (q *Database) Work(ctx context.Context) error {
 			defer wg.Done()
 			for ctx.Err() == nil {
 				did, err := q.RunNext(ctx)
-				if err != nil {
+				if err != nil && ctx.Err() == nil {
 					q.opt.Logger.Error("queue worker", "error", err)
 				}
 				if !did {
@@ -256,7 +358,7 @@ func (q *Database) Work(ctx context.Context) error {
 // RunNext claims and runs one available job. It reports whether one ran.
 func (q *Database) RunNext(ctx context.Context) (bool, error) {
 	now := time.Now().UTC()
-	stale := now.Add(-15 * time.Minute) // a worker that died while running
+	stale := now.Add(-max(15*time.Minute, q.opt.Timeout+time.Minute)) // a worker that died while running
 	jobs := database.For[Job](q.DB)
 	cand, err := jobs.Where("available_at", "<=", now).
 		WhereRaw("reserved_at IS NULL OR reserved_at < ?", stale).
@@ -270,7 +372,10 @@ func (q *Database) RunNext(ctx context.Context) (bool, error) {
 	if err != nil || claimed == 0 {
 		return false, err // another worker took it
 	}
-	runErr := run(ctx, j.Name, []byte(j.Payload))
+	jctx, done := q.opt.jobContext(ctx)
+	runErr := run(jctx, j.Name, []byte(j.Payload))
+	done()
+	ctx = context.WithoutCancel(ctx) // record the result even while stopping
 	if runErr == nil {
 		_, err = jobs.Where("id", j.ID).ForceDelete(ctx)
 		return true, err
@@ -289,7 +394,7 @@ func (q *Database) RunNext(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	_, err = jobs.Where("id", j.ID).Update(ctx, map[string]any{
-		"reserved_at": nil, "available_at": now.Add(q.opt.Backoff << (tries - 1)),
+		"reserved_at": nil, "available_at": now.Add(q.opt.backoff(tries)),
 	})
 	return true, err
 }

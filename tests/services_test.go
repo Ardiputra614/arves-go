@@ -404,3 +404,56 @@ func TestLangAndMaintenance(t *testing.T) {
 		t.Error("secret bypass")
 	}
 }
+
+// Regression: restoring over a live SQLite file in WAL mode must not let the
+// old -wal journal be replayed into the restored database, must keep the old
+// files, and a damaged backup must change nothing.
+func TestSQLiteRestoreOverWALDatabase(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "app.db")
+	db := openDB(t, file)
+	ctx := context.Background()
+	if _, err := db.Exec(ctx, "PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	notify.Database(db)(ctx, notify.Message{UserID: 1, Title: "sebelum backup", Body: "x"})
+	path, err := backup.Run(ctx, db, backup.Options{Dir: filepath.Join(dir, "bk"), DSN: "file:" + file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, "bk", "*.part")); len(matches) != 0 {
+		t.Fatalf("a finished backup must not leave .part files: %v", matches)
+	}
+	notify.Database(db)(ctx, notify.Message{UserID: 1, Title: "sesudah backup", Body: "x"})
+	if _, err := os.Stat(file + "-wal"); err != nil {
+		t.Fatalf("the test needs a -wal file: %v", err)
+	}
+
+	// A damaged backup is refused and the live files stay as they are.
+	bad := filepath.Join(dir, "bk", "rusak.sqlite.gz")
+	if err := os.WriteFile(bad, []byte("bukan gzip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.Restore(ctx, db, bad, file, backup.Options{}); err == nil {
+		t.Fatal("a damaged backup must be refused")
+	}
+	if _, err := os.Stat(file + ".restore"); err == nil {
+		t.Fatal("a refused restore must not leave a .restore file")
+	}
+
+	if err := backup.Restore(ctx, db, path, file, backup.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file + "-wal"); err == nil {
+		t.Fatal("the old -wal file must be moved away with the old database")
+	}
+	kept, _ := filepath.Glob(file + ".before-restore-*")
+	if len(kept) < 2 {
+		t.Fatalf("the old database and its -wal should be kept, got %v", kept)
+	}
+	rdb := openDB(t, file)
+	list, err := notify.Unread(ctx, rdb, 1)
+	if err != nil || len(list) != 1 || list[0].Title != "sebelum backup" {
+		t.Fatalf("restored data must be the backup's, got %+v %v", list, err)
+	}
+}

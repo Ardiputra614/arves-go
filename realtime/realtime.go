@@ -149,10 +149,13 @@ func (h *Hub) Handler(allow func(c *web.Context, channel string) bool) web.Handl
 		defer stop()
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()
+		closing := web.Closing(c.Context())
 		for {
 			select {
 			case <-c.Context().Done():
 				return nil
+			case <-closing:
+				return nil // the server is shutting down; the browser reconnects to the next one
 			case <-ping.C:
 				fmt.Fprint(w, ": ping\n\n")
 			case ev := <-events:

@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/auth"
@@ -286,7 +287,12 @@ func (Activity) TableName() string { return "panel_activities" }
 func (a Activity) When() string { return a.CreatedAt.Local().Format("02 Jan 15:04") }
 
 // RegisterMigrations adds the panel_activities table.
-func RegisterMigrations() {
+// It is safe to call more than once.
+func RegisterMigrations() { registerOnce.Do(registerMigrations) }
+
+var registerOnce sync.Once
+
+func registerMigrations() {
 	migrate.Register("0000_00_00_000040_create_panel_activities_table",
 		func(s *migrate.Schema) error {
 			return s.Create("panel_activities", func(t *migrate.Table) {

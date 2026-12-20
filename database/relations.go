@@ -8,7 +8,7 @@ import (
 
 // loadRelation fills relation r on every element of owners (a slice of the
 // owner model) with one query, or two for many_to_many.
-func loadRelation(ctx context.Context, db *DB, om *meta, r *relation, owners reflect.Value) error {
+func loadRelation(ctx context.Context, db *DB, om *meta, r *relation, owners reflect.Value, noTenant bool) error {
 	tm := metaOf(r.target)
 	d := db.Dialect
 	switch r.kind {
@@ -18,7 +18,7 @@ func loadRelation(ctx context.Context, db *DB, om *meta, r *relation, owners ref
 			return errOf("ARV-DB-015", r.fk, om.table)
 		}
 		keys := uniqueKeys(owners, func(v reflect.Value) any { return v.FieldByIndex(fkCol.index).Interface() })
-		related, err := fetchIn(ctx, db, tm, "id", keys)
+		related, err := fetchIn(ctx, db, tm, "id", keys, noTenant)
 		if err != nil {
 			return err
 		}
@@ -38,7 +38,7 @@ func loadRelation(ctx context.Context, db *DB, om *meta, r *relation, owners ref
 			return errOf("ARV-DB-015", r.fk, tm.table)
 		}
 		keys := uniqueKeys(owners, func(v reflect.Value) any { return v.FieldByIndex(om.pk).Interface() })
-		related, err := fetchIn(ctx, db, tm, r.fk, keys)
+		related, err := fetchIn(ctx, db, tm, r.fk, keys, noTenant)
 		if err != nil {
 			return err
 		}
@@ -86,7 +86,7 @@ func loadRelation(ctx context.Context, db *DB, om *meta, r *relation, owners ref
 			}
 		}
 		rows.Close()
-		related, err := fetchIn(ctx, db, tm, "id", relKeys)
+		related, err := fetchIn(ctx, db, tm, "id", relKeys, noTenant)
 		if err != nil {
 			return err
 		}
@@ -112,7 +112,15 @@ func loadRelation(ctx context.Context, db *DB, om *meta, r *relation, owners ref
 
 // fetchIn reads rows of tm whose col is in keys, in batches that fit the
 // database's parameter limit, hiding soft deleted rows.
-func fetchIn(ctx context.Context, db *DB, tm *meta, col string, keys []any) ([]reflect.Value, error) {
+func fetchIn(ctx context.Context, db *DB, tm *meta, col string, keys []any, noTenant bool) ([]reflect.Value, error) {
+	var tenantVal any
+	if tm.tenant != nil && !noTenant {
+		val, err := tm.tenantValue(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tenantVal = val
+	}
 	var out []reflect.Value
 	d := db.Dialect
 	per := d.MaxParams() - 1
@@ -122,7 +130,12 @@ func fetchIn(ctx context.Context, db *DB, tm *meta, col string, keys []any) ([]r
 		if tm.deleted != nil {
 			s += " AND " + d.Quote("deleted_at") + " IS NULL"
 		}
-		vals, err := scanAll(ctx, db, tm, rebind(d, s), batch)
+		args := batch
+		if tenantVal != nil {
+			s += " AND " + d.Quote("tenant_id") + " = ?"
+			args = append(append([]any{}, batch...), tenantVal)
+		}
+		vals, err := scanAll(ctx, db, tm, rebind(d, s), args)
 		if err != nil {
 			return nil, err
 		}

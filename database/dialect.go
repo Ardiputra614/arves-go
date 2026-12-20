@@ -136,12 +136,22 @@ func (sqlite) ColumnType(c ColumnSpec) string {
 
 type postgres struct{}
 
-func (postgres) Name() string                  { return "postgres" }
-func (postgres) Placeholder(n int) string      { return fmt.Sprintf("$%d", n) }
-func (postgres) Quote(s string) string         { return quoteWith(`"`, `"`, s) }
-func (postgres) MaxParams() int                { return 65535 }
-func (postgres) Returning() bool               { return true }
-func (postgres) Limit(l, o int, _ bool) string { return limitOffset(l, o) }
+func (postgres) Name() string             { return "postgres" }
+func (postgres) Placeholder(n int) string { return fmt.Sprintf("$%d", n) }
+func (postgres) Quote(s string) string    { return quoteWith(`"`, `"`, s) }
+func (postgres) MaxParams() int           { return 65535 }
+func (postgres) Returning() bool          { return true }
+func (postgres) Limit(l, o int, _ bool) string {
+	// PostgreSQL refuses "LIMIT -1"; OFFSET may stand on its own there.
+	s := ""
+	if l > 0 {
+		s += fmt.Sprintf(" LIMIT %d", l)
+	}
+	if o > 0 {
+		s += fmt.Sprintf(" OFFSET %d", o)
+	}
+	return s
+}
 func (d postgres) Upsert(u, up []string, active bool) string {
 	return onConflict(d.Quote, u, up, active)
 }

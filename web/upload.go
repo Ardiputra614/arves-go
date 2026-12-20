@@ -49,6 +49,9 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 	}
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
+	if n == 0 {
+		return "", fail("is empty")
+	}
 	kind := http.DetectContentType(head[:n])
 	ok := len(rules.Types) == 0
 	for _, t := range rules.Types {
@@ -56,7 +59,9 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 			ok = true
 		}
 	}
-	if !ok || strings.Contains(kind, "html") || strings.Contains(kind, "svg") {
+	// HTML, SVG and XML can carry scripts that run when the file is opened
+	// from this site, so they are refused even when Types is empty.
+	if !ok || strings.Contains(kind, "html") || strings.Contains(kind, "svg") || strings.Contains(kind, "xml") {
 		return "", fail("has a file type that is not allowed")
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -74,8 +79,16 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 	if err != nil {
 		return "", err
 	}
-	defer out.Close()
-	if _, err := io.Copy(out, io.LimitReader(f, rules.MaxSize+1)); err != nil {
+	// Count what is really written: the size in the form header is not
+	// trusted on its own.
+	written, err := io.Copy(out, io.LimitReader(f, rules.MaxSize+1))
+	if err == nil && written > rules.MaxSize {
+		err = fail("is too large")
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		os.Remove(out.Name())
 		return "", err
 	}

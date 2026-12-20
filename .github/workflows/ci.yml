@@ -5,6 +5,18 @@ on:
   pull_request:
 
 jobs:
+  vulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: known vulnerabilities in the code paths we use
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          for p in packages/*/; do (cd "$p" && go run golang.org/x/vuln/cmd/govulncheck@latest ./...) || exit 1; done
   s3:
     name: s3 (minio)
     runs-on: ubuntu-latest

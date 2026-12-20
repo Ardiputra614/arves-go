@@ -292,7 +292,7 @@ Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, 
 
 ### Lainnya
 
-- **Rate limit:** `r.Use(middleware.RateLimit(5, time.Minute, nil))`, jawab 429 dengan `Retry-After`.
+- **Rate limit:** `r.Use(middleware.RateLimit(5, time.Minute, nil))`, jawab 429 dengan `Retry-After`. Disimpan di memori per server, IPv6 dihitung per /64.
 - **Upload aman:** `name, err := c.SaveUpload("photo", "storage/uploads", web.UploadRules{Types: []string{"image/png", "image/jpeg"}})` mengecek isi file asli, ukuran, dan memberi nama acak.
 - **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
 - **Link bertanda tangan:** `app.Keys.SignURL("/invoices/7/download", 24*time.Hour)` dan middleware `app.Signed`.
@@ -537,6 +537,47 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 `storage.S3` juga punya `CreateBucket()` untuk MinIO baru atau persiapan tes.
 
+## Multi-tenant dan audit keamanan (Desember 2026)
+
+**Multi-tenant.** Satu aplikasi bisa melayani banyak toko atau kantor dengan data terpisah. Tenant dibaca dari subdomain atau header, lalu setiap query model tenant otomatis dibatasi ke tenant itu.
+
+```go
+// rute: toko1.contoh.com, toko2.contoh.com
+r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), nil))
+
+type Invoice struct {
+    database.Model
+    database.BelongsToTenant // kolom tenant_id (angka); BelongsToTenantKey untuk teks
+    Number string
+}
+
+// migrasi
+t.TenantID() // tenant_id BIGINT + index; t.TenantKey() untuk teks
+
+invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenant ini
+```
+
+- Tanpa tenant di context, query model tenant ditolak (ARV-DB-017), bukan diam-diam membaca semua data.
+- `Create`, `CreateMany` dan `Save` mengisi `tenant_id` sendiri; menulis `tenant_id` tenant lain ditolak (ARV-DB-018). `Update` tidak boleh mengubah `tenant_id`.
+- `Upsert` pada model tenant wajib memakai `tenant_id` di kolom unik (ARV-DB-019).
+- Relasi, soft delete bertingkat, `Count`, `Delete`, `Restore`, `ForceDelete` ikut dibatasi.
+- `WithoutTenant()` membuka semua tenant, khusus untuk admin pusat atau laporan.
+- Job queue membawa tenant pembuatnya, jadi handler job membaca data tenant yang sama.
+- `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah.
+- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403.
+
+**Perubahan dari audit.** Laporan lengkap ada di [docs/audit-2026-12.md](docs/audit-2026-12.md). Yang perlu diketahui saat memakai:
+- CORS `Origins: ["*"]` tidak pernah mengirim credentials. Butuh cookie lintas domain? Tulis origin satu per satu.
+- `middleware.RateLimit` tidak lagi membuat goroutine, memegang paling banyak 100.000 klien, dan menghitung IPv6 per /64. Batasnya per server; untuk batas global pakai proxy.
+- `queue.Options` punya `Timeout` (bawaan 5 menit, context job dibatalkan) dan `Grace` (bawaan 25 detik, waktu job selesai saat worker berhenti). Percobaan ulang menunggu paling lama 1 jam.
+- Pool koneksi database punya batas bawaan: 10 koneksi terbuka, 5 menganggur. Ubah lewat `MaxOpen` dan `MaxIdle`.
+- Saat server berhenti, koneksi SSE dan WebSocket ditutup rapi dan koneksi database ditutup.
+- `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
+- `Where("kolom", nil)` menjadi `IS NULL`.
+- Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Scheduler mencegah job dobel di satu proses saja. Jalankan `schedule` di satu server.
+- CI menjalankan `govulncheck` untuk dependensi.
+
 ## Pengaturan `.env`
 
 Lihat [.env.example](.env.example).
@@ -559,6 +600,7 @@ Lihat [.env.example](.env.example).
 14. **Realtime, notifikasi, S3** (selesai): channel privat dan presence, Redis untuk banyak server dan cache, klien `arves.js`, notifikasi webhook bertanda tangan, storage S3 tanpa SDK, llms.txt.
 15. **Paket notifikasi** (selesai): Telegram dan WhatsApp Cloud API keluar dari inti menjadi paket resmi (`arves install telegram`, `arves install whatsapp`), dipakai lewat `notify.Via`.
 16. **Situs dokumentasi dan uji layanan asli** (selesai): situs HTML dari docs dengan GitHub Pages, panduan dan tes ke Telegram, WhatsApp, webhook, S3/R2/MinIO, CI menguji S3 ke MinIO.
+17. **Audit dan multi-tenant** (Desember 2026): perbaikan keamanan dan ketahanan dari [docs/audit-2026-12.md](docs/audit-2026-12.md), paket `tenant` dan isolasi data di ORM.
 
 Rencana lengkap ada di dokumen rencana proyek. Progres terbaru ada di [AGENTS.md](AGENTS.md).
 

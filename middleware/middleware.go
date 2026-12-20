@@ -322,7 +322,7 @@ func Maintenance(file string) func(http.Handler) http.Handler {
 			}
 			if sec != "" {
 				if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("secret")), []byte(sec)) == 1 {
-					http.SetCookie(w, &http.Cookie{Name: "arves_bypass", Value: sec, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
+					http.SetCookie(w, &http.Cookie{Name: "arves_bypass", Value: sec, Path: "/", HttpOnly: true, Secure: IsHTTPS(r), SameSite: http.SameSiteLaxMode})
 					http.Redirect(w, r, "/", http.StatusSeeOther)
 					return
 				}

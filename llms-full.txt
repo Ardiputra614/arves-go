@@ -582,7 +582,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
-- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. Lihat [docs/deploy.md](docs/deploy.md).
+- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
@@ -691,7 +691,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
-- Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`): branch `audit-7-produksi`.
+- Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): branch `audit-8-produksi`.
+- Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
 - Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`. PR #22 (`audit-6-produksi`).
 - Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
 - Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
@@ -900,7 +901,7 @@ Tambahan: `web.Context.Logger()` untuk mencatat dari handler dan goroutine.
 
 Diperiksa dan sudah benar (VERIFIED): redirect (`Redirect`, `Back` hanya ke situs sendiri), file statis tanpa daftar folder, webhook notifikasi memakai alamat dari pengaturan app (bukan dari pengguna, jadi boleh ke jaringan internal), rate limit login sudah terpasang di `make:auth`.
 
-Belum diubah: cookie bypass maintenance hanya `Secure` kalau TLS sampai ke app; di belakang proxy TLS, cookie itu tanpa `Secure`. Risikonya rendah karena hanya berlaku selama mode maintenance.
+Cookie bypass maintenance di belakang proxy TLS: diperbaiki di putaran 5.
 
 ## Putaran 4: input angka dan backup
 
@@ -912,6 +913,14 @@ Belum diubah: cookie bypass maintenance hanya `Secure` kalau TLS sampai ke app; 
 | 4 | Backup dan restore PostgreSQL/MySQL dengan alat aslinya belum pernah dites. | `backup` | VERIFIED: tes baru backup, ubah data, restore, dan cek data kembali, dengan `pg_dump`/`mysqldump` asli. Lulus lokal (PostgreSQL 16) dan di CI. | `backup/live_test.go` TestDumpAndRestoreLive |
 | 5 | Tes asli di CI menemukan: backup MariaDB gagal total kalau `mysqldump` dari MySQL 8 (kombinasi yang umum di Ubuntu), karena ia meminta tabel `COLUMN_STATISTICS` yang tidak ada di MariaDB. | `backup/backup.go` | FIXED: `--column-statistics=0` kalau `mysqldump` mendukungnya. | CI test (mariadb) |
 | 6 | Tes asli di CI menemukan: restore PostgreSQL gagal kalau `pg_restore` lebih baru dari server (misal klien 18, server 16), karena arsip baru berisi `SET transaction_timeout` yang tidak dikenal server lama. Data tidak rusak (satu transaksi), tapi restore tidak bisa dilakukan. | `backup/backup.go` | FIXED: kalau klien lebih baru, arsip diubah ke SQL, pengaturan yang tidak dikenal dibuang, lalu dijalankan `psql` dalam satu transaksi yang berhenti di error pertama. | TestDumpAndRestoreLive menjalankan kedua jalur di PostgreSQL |
+
+## Putaran 5: sisa sisiran
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Di belakang proxy yang memasang HTTPS, cookie bypass maintenance dikirim tanpa `Secure`, karena app hanya melihat HTTP dari proxy. | `middleware` | FIXED: `middleware.IsHTTPS(r)` yang percaya `X-Forwarded-Proto` hanya dari `TRUSTED_PROXIES`. | `middleware/proxy_test.go` TestIsHTTPSFromTrustedProxyOnly |
+
+Diperiksa dan sudah benar (VERIFIED): paket telegram dan whatsapp (token tidak masuk pesan error; error hanya menyebut host), tampilan panel memakai `html/template` dan export CSV menetralkan rumus, nama proyek `arves new` divalidasi, nama view divalidasi.
 
 ## Laporan hasil
 
@@ -1042,6 +1051,7 @@ out of the login page) and the proxy's address in the device list.
 ```nginx
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
 Caddy sends `X-Forwarded-For` on its own. The app believes these headers only

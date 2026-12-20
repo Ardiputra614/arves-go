@@ -62,3 +62,25 @@ func TestRateLimitBehindProxyIsPerVisitor(t *testing.T) {
 		t.Fatalf("another visitor was blocked by the first one's limit: %d", code)
 	}
 }
+
+func TestIsHTTPSFromTrustedProxyOnly(t *testing.T) {
+	var got bool
+	h := TrustProxies("127.0.0.1")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = IsHTTPS(r) }))
+	for _, c := range []struct {
+		remote, proto string
+		want          bool
+	}{
+		{"127.0.0.1:1", "https", true},
+		{"127.0.0.1:1", "http", false},
+		{"127.0.0.1:1", "https, http", true},
+		{"203.0.113.1:1", "https", false}, // anyone can send the header
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c.remote
+		r.Header.Set("X-Forwarded-Proto", c.proto)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if got != c.want {
+			t.Errorf("%s %s: %v", c.remote, c.proto, got)
+		}
+	}
+}

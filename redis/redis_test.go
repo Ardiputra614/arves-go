@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -58,5 +59,34 @@ func TestPubSub(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no message")
 		}
+	}
+}
+
+// Redis closed the pooled connection (idle timeout, restart): the next
+// command still works.
+func TestPooledConnectionClosedByServer(t *testing.T) {
+	addr := os.Getenv("REDIS_ADDR")
+	if addr == "" {
+		t.Skip("REDIS_ADDR not set")
+	}
+	ctx := context.Background()
+	c := New(Options{Addr: addr})
+	defer c.Close()
+	if err := c.Set(ctx, "arves:stale", []byte("ok"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	id, err := c.Do(ctx, "CLIENT", "ID") // the pooled connection's id
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := New(Options{Addr: addr})
+	defer admin.Close()
+	if _, err := admin.Do(ctx, "CLIENT", "KILL", "ID", strconv.FormatInt(id.(int64), 10)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	got, err := c.Get(ctx, "arves:stale")
+	if err != nil || string(got) != "ok" {
+		t.Fatalf("after the server closed the pooled connection: %q %v", got, err)
 	}
 }

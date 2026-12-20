@@ -136,3 +136,38 @@ func TestWebSocketTooBig(t *testing.T) {
 		t.Fatalf("big message not refused: %d", op)
 	}
 }
+
+// A client that connects and then goes silent (no pong, no close) is dropped
+// after IdleTimeout instead of being kept forever.
+func TestWebSocketDropsSilentClient(t *testing.T) {
+	h := NewHub()
+	k := &web.Kernel{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := httptest.NewServer(k.Serve(h.WebSocket(nil, WSOptions{IdleTimeout: 200 * time.Millisecond})))
+	t.Cleanup(srv.Close)
+	conn, br, status := dial(t, srv, "orders", "")
+	if !strings.HasPrefix(status, "101") {
+		t.Fatal(status)
+	}
+	for h.Count("orders") == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.Copy(io.Discard, br); err != nil && !strings.Contains(err.Error(), "reset") {
+		t.Fatalf("server kept the silent connection: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for h.Count("orders") != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("subscription of the silent client was not removed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestSSEEventNameCannotAddFields(t *testing.T) {
+	got := sseEvent(Event{Name: "created\ndata: palsu\n\nevent: x", Data: "a\r\nb"})
+	want := "event: created data: palsu  event: x\ndata: a\ndata: b\n\n"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+}

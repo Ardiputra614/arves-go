@@ -117,6 +117,10 @@ func TestPanelCRUD(t *testing.T) {
 		t.Fatalf("saved: %+v", p)
 	}
 	c.Get("/admin/products?q=kopi").AssertSee("Kopi Susu").AssertDontSee("HYPERLINK")
+	c.Post("/admin/products", arvestest.Form{"name": "Diskon 50%_off", "price": "1000", "status": "draf"}).AssertRedirect("/admin/products")
+	c.Get("/admin/products?q=50%25_").AssertSee("Diskon 50%_off").AssertDontSee("Kopi Susu")
+	c.Get("/admin/products?q=%25").AssertSee("Diskon 50%_off").AssertDontSee("Kopi Susu", "HYPERLINK")
+	c.Get("/admin/products?q=_").AssertSee("Diskon 50%_off").AssertDontSee("Kopi Susu")
 	c.Get("/admin/products?f_status=draf").AssertSee("HYPERLINK").AssertDontSee("Kopi Susu")
 	c.Get("/admin/products?sort=price&dir=asc").AssertOK()
 	csv := c.Get("/admin/products/export.csv").AssertOK().Body
@@ -136,7 +140,7 @@ func TestPanelCRUD(t *testing.T) {
 	c.Get("/admin/products").AssertSee("Kopi Gula Aren")
 	c.Post("/admin/products/bulk-delete", arvestest.Form{"ids": itoa(p.ID)}).AssertRedirect("/admin/products")
 	c.Post("/admin/products/"+itoa(p.ID)+"/force-delete", nil).AssertRedirect("/admin/products?trashed=only")
-	if n, _ := database.For[Product](db).WithTrashed().Count(context.Background()); n != 1 {
+	if n, _ := database.For[Product](db).WithTrashed().Count(context.Background()); n != 2 {
 		t.Errorf("rows left = %d", n)
 	}
 	c.Get("/admin").AssertSee("force-delete", "Aktivitas terbaru")

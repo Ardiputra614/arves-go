@@ -344,11 +344,11 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 
 | Layanan | Pakai |
 |---|---|
-| `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)` |
+| `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)`. Cache memori dibatasi 100.000 kunci dan 64 MB (atur `MaxItems`, `MaxBytes`), tanpa goroutine, dan menyimpan salinan nilai |
 | `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
 | `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs`. Job dijamin jalan minimal sekali, jadi buat handler aman dijalankan ulang (misal cek dulu apakah email sudah terkirim) |
 | `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai. Banyak server: `app.Schedule.UseLock(schedule.DatabaseLock{DB: app.DB})` (tambah `schedule.RegisterMigrations()`) atau `schedule.RedisLock`, lalu `.OnOneServer()` di task yang cukup jalan di satu server; `.LockFor(2*time.Hour)` untuk task yang lama |
-| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
+| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`, koneksi yang diam lebih dari `IdleTimeout` (bawaan 70 detik) ditutup). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
 
 ### Lainnya
 
@@ -575,6 +575,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
 - Kerja di repo framework: `make check`, `make race`, `make bench`, `make docs`, `make newapp`.

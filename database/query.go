@@ -143,6 +143,35 @@ func (q *Query[T]) WhereNotNull(col string) *Query[T] {
 	return c
 }
 
+// WhereContains keeps rows where any of cols contains text, for search
+// boxes. It ignores upper and lower case on every database (PostgreSQL's
+// LIKE alone does not), and % _ and [ in text match themselves:
+//
+//	q.WhereContains(c.Query("q"), "name", "sku")
+func (q *Query[T]) WhereContains(text string, cols ...string) *Query[T] {
+	c := q.clone()
+	if len(cols) == 0 {
+		return c
+	}
+	conds := make([]string, len(cols))
+	args := make([]any, len(cols))
+	for i, col := range cols {
+		conds[i] = "LOWER(" + c.col(col) + ") LIKE ? ESCAPE '!'"
+		args[i] = "%" + EscapeLike(strings.ToLower(text)) + "%"
+	}
+	c.add("AND", "("+strings.Join(conds, " OR ")+")", args...)
+	return c
+}
+
+// EscapeLike makes % _ and [ in s match themselves in a LIKE pattern that
+// ends with ESCAPE '!'. "!" works the same on SQLite, PostgreSQL, MySQL and
+// SQL Server, while a backslash does not.
+func EscapeLike(s string) string {
+	return likeEscaper.Replace(s)
+}
+
+var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_", "[", "![")
+
 // WhereRaw adds a hand-written condition. Put values in args with ? marks,
 // never inside the text: cond is sent to the database as it is, so text
 // from a request (a search box, a sort field) must never be part of it.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -135,6 +136,10 @@ func load(keys *secure.Keyring, r *http.Request, o SessionOptions) *Session {
 	return &Session{Token: secure.RandomToken(32), changed: true, fresh: true}
 }
 
+// maxCookieBytes stays under the 4096 bytes browsers accept for one cookie,
+// leaving room for its attributes.
+const maxCookieBytes = 3900
+
 func saveSession(keys *secure.Keyring, w http.ResponseWriter, s *Session, o SessionOptions) {
 	if !s.changed {
 		return
@@ -150,6 +155,13 @@ func saveSession(keys *secure.Keyring, w http.ResponseWriter, s *Session, o Sess
 	}
 	val, err := keys.Encrypt(raw)
 	if err != nil {
+		return
+	}
+	// Browsers silently drop a cookie over about 4 KB, which would log the
+	// user out and break every form. Keep the old cookie and say why.
+	if len(o.Name)+len(val) > maxCookieBytes {
+		slog.Default().Error("session too large for a cookie; changes not saved (keep big data in the database)",
+			"bytes", len(o.Name)+len(val), "limit", maxCookieBytes)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{

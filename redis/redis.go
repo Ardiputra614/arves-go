@@ -16,6 +16,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -89,16 +90,18 @@ func (c *Client) dial(ctx context.Context) (*conn, error) {
 	return cn, nil
 }
 
-func (c *Client) get(ctx context.Context) (*conn, error) {
+// get returns a connection and whether it came from the idle pool.
+func (c *Client) get(ctx context.Context) (*conn, bool, error) {
 	c.mu.Lock()
 	if n := len(c.idle); n > 0 {
 		cn := c.idle[n-1]
 		c.idle = c.idle[:n-1]
 		c.mu.Unlock()
-		return cn, nil
+		return cn, true, nil
 	}
 	c.mu.Unlock()
-	return c.dial(ctx)
+	cn, err := c.dial(ctx)
+	return cn, false, err
 }
 
 func (c *Client) put(cn *conn) {
@@ -112,19 +115,37 @@ func (c *Client) put(cn *conn) {
 }
 
 // Do runs one command and returns its reply: string, int64, []any, nil or an error.
+//
+// A connection that waited in the pool may have been closed by Redis (its
+// idle timeout, a restart, a failover). When such a connection fails at once
+// with a closed-connection error, the command is sent again once on a new
+// connection, so callers do not see an error for a connection they never
+// chose.
 func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
-	cn, err := c.get(ctx)
-	if err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		cn, pooled, err := c.get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		v, err := cn.do(c.opt.Timeout, args...)
+		var re Error
+		if err != nil && !errors.As(err, &re) {
+			cn.nc.Close() // the connection may be out of step; do not reuse it
+			if pooled && attempt == 0 && staleConn(err) {
+				continue
+			}
+			return nil, err
+		}
+		c.put(cn)
+		return v, err
 	}
-	v, err := cn.do(c.opt.Timeout, args...)
-	var re Error
-	if err != nil && !errors.As(err, &re) {
-		cn.nc.Close() // the connection may be out of step; do not reuse it
-		return nil, err
-	}
-	c.put(cn)
-	return v, err
+}
+
+// staleConn reports an error that means the other side had already closed
+// the connection.
+func staleConn(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, net.ErrClosed)
 }
 
 // Get returns the value of key, or ErrNil.

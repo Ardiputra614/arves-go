@@ -13,7 +13,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 ## Request dan sesi
 
 - [ ] Cookie sesi otomatis `HttpOnly`, `SameSite=Lax`, dan `Secure` di production. Pasang HTTPS di depan app.
-- [ ] Semua form POST memakai `{{csrf_field}}`; CSRF dicek otomatis.
+- [ ] Semua form POST memakai `{{csrf_field .}}`; CSRF dicek otomatis.
 - [ ] Sesi diganti saat login (`auth.Login`) dan logout.
 - [ ] Batas body bawaan 10 MB (`foundation.Options{BodyLimit: ...}`); lebih dari itu dijawab 413.
 - [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas global pakai proxy.
@@ -29,7 +29,8 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 ## Data
 
-- [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap.
+- [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
+- [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin` atau `tenant_id`.
 - [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).

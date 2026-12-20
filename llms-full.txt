@@ -350,11 +350,11 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 
 | Layanan | Pakai |
 |---|---|
-| `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)` |
+| `app.Cache` | `cache.Remember(ctx, app.Cache, "kunci", 5*time.Minute, fn)`. Cache memori dibatasi 100.000 kunci dan 64 MB (atur `MaxItems`, `MaxBytes`), tanpa goroutine, dan menyimpan salinan nilai |
 | `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
 | `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs`. Job dijamin jalan minimal sekali, jadi buat handler aman dijalankan ulang (misal cek dulu apakah email sudah terkirim) |
 | `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai. Banyak server: `app.Schedule.UseLock(schedule.DatabaseLock{DB: app.DB})` (tambah `schedule.RegisterMigrations()`) atau `schedule.RedisLock`, lalu `.OnOneServer()` di task yang cukup jalan di satu server; `.LockFor(2*time.Hour)` untuk task yang lama |
-| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
+| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`, koneksi yang diam lebih dari `IdleTimeout` (bawaan 70 detik) ditutup). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
 
 ### Lainnya
 
@@ -581,6 +581,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
 - Kerja di repo framework: `make check`, `make race`, `make bench`, `make docs`, `make newapp`.
@@ -688,7 +689,8 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
-- Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): branch `audit-4-cli`. Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
+- Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
+- Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
 
 <!-- docs/arsitektur.md -->
 
@@ -863,6 +865,23 @@ Diperiksa dan sudah benar (VERIFIED):
 | 5 | Dokumen arsitektur, checklist keamanan, performa dan panduan upgrade belum ada. | IMPROVED: `docs/arsitektur.md`, `docs/keamanan.md`, `docs/performa.md`, `docs/upgrade.md`; semuanya masuk situs dokumentasi dan llms.txt. | tes `internal/docsgen` |
 | 6 | `arves check` dan `arves doctor`. | VERIFIED: `check` sudah memeriksa `APP_DEBUG` di production, `APP_KEY`, `.env` di git, vet, gofmt, govulncheck dan gosec kalau terpasang. Tidak diubah. | `cmd/arves/tools.go` |
 
+## Putaran 2: cek ulang untuk produksi
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Cache memori menyalakan goroutine `time.Tick` yang tidak pernah berhenti di setiap `NewMemory`, tidak punya batas ukuran (bisa memakan RAM tanpa batas), dan menyimpan slice milik pemanggil (nilai di cache berubah kalau pemanggil mengubah slice-nya). | `cache/cache.go` | FIXED: tanpa goroutine (dibersihkan saat dipakai), batas 100.000 kunci dan 64 MB, nilai disalin saat simpan dan ambil. | `cache/memory_test.go` |
+| 2 | Kirim email SMTP tanpa batas waktu: server mail yang diam membuat request atau job menunggu selamanya. Port 465 juga mengabaikan context. | `mail/mail.go` | FIXED: `mail.SendTimeout` (bawaan 2 menit) atau deadline context yang lebih pendek. | `mail/mail_test.go` TestSendGivesUpOnSilentServer (kode lama menggantung sampai dihentikan) |
+| 3 | Baris baru di Bcc tidak dicek, dan `mail.Build` sendiri tidak mengecek header sama sekali. | `mail/mail.go` | FIXED: `Build` menolak baris baru di semua alamat dan subjek. | TestBuildRefusesHeaderInjection |
+| 4 | Koneksi WebSocket yang browsernya hilang tanpa menutup (sinyal putus, laptop tidur) dipegang selamanya karena tidak ada batas baca. | `realtime/websocket.go` | FIXED: `IdleTimeout` (bawaan 70 detik, ping tiap 25 detik). | TestWebSocketDropsSilentClient |
+| 5 | Stream SSE tidak memeriksa error tulis dan tanpa batas waktu tulis; nama event dengan baris baru bisa menambah field. | `realtime/realtime.go` | FIXED: batas tulis 10 detik per event, berhenti saat tulis gagal, nama event dibersihkan. | TestSSEEventNameCannotAddFields |
+| 6 | Sesi lebih dari 4 KB dibuang browser tanpa tanda: pengguna ter-logout dan semua form gagal CSRF. | `web/session.go` | FIXED: cookie lama dipertahankan dan error dicatat di log. | `web/session_size_test.go` |
+| 7 | Pencarian panel: `%` dan `_` di-escape dengan backslash yang tidak berlaku di SQLite dan SQL Server, dan di PostgreSQL pencarian peka huruf besar/kecil. | `panel/resource.go` | FIXED: `Query.WhereContains` dengan `LOWER(...) LIKE ? ESCAPE '!'`, sama di semua database. | `database/audit_test.go` TestWhereContainsMatchesLiterally (SQLite, PostgreSQL, dan CI 3 database lain), `panel/panel_test.go` |
+| 8 | Klien Redis: koneksi di pool yang sudah ditutup server (idle timeout, restart) membuat perintah berikutnya gagal dengan EOF. | `redis/redis.go` | FIXED: diulang sekali di koneksi baru untuk error koneksi tertutup. | TestPooledConnectionClosedByServer (gagal di kode lama: EOF) |
+| 9 | `Push` ke queue memori yang penuh (1.000 job) menahan request selamanya. | `queue/queue.go` | FIXED: berhenti saat context pemanggil selesai. | TestMemoryPushWhenFullRespectsCallerContext (kode lama menggantung) |
+| 10 | Contoh katalog memakai `LIKE` tanpa escape. | `examples/katalog` | FIXED: memakai `WhereContains`. | tes katalog |
+
+Diperiksa dan sudah benar (VERIFIED): OAuth (state sekali pakai dibandingkan konstan, PKCE S256, email GitHub hanya yang utama dan terverifikasi), link bertanda tangan (HMAC, kedaluwarsa dicek, rotasi kunci), batas `Paginate` 500 per halaman, transaksi bersarang, log harian (retensi minimal 1 hari), detektor N+1 hanya saat debug, pilihan urut panel hanya kolom yang diizinkan.
+
 ## Laporan hasil
 
 **Hasil tes (lokal, branch terakhir):** `gofmt -l .` kosong; `go vet ./...` bersih; `go test -race -count=1 ./...` lulus dengan Redis lokal; tes `database` lulus di SQLite dan PostgreSQL 16; paket telegram dan whatsapp lulus; gosec dengan aturan CI tanpa temuan; app baru (web dan API) dengan `make:auth`, `make:model`, `make:controller` lolos `go vet` dan `go build`.
@@ -1002,7 +1021,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 ## Request dan sesi
 
 - [ ] Cookie sesi otomatis `HttpOnly`, `SameSite=Lax`, dan `Secure` di production. Pasang HTTPS di depan app.
-- [ ] Semua form POST memakai `{{csrf_field}}`; CSRF dicek otomatis.
+- [ ] Semua form POST memakai `{{csrf_field .}}`; CSRF dicek otomatis.
 - [ ] Sesi diganti saat login (`auth.Login`) dan logout.
 - [ ] Batas body bawaan 10 MB (`foundation.Options{BodyLimit: ...}`); lebih dari itu dijawab 413.
 - [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas global pakai proxy.
@@ -1018,7 +1037,8 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 ## Data
 
-- [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap.
+- [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
+- [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin` atau `tenant_id`.
 - [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).

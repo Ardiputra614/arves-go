@@ -581,6 +581,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL tidak atomik.
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
@@ -689,6 +690,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
+- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`.
 - Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
 - Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
 
@@ -882,6 +884,22 @@ Diperiksa dan sudah benar (VERIFIED):
 
 Diperiksa dan sudah benar (VERIFIED): OAuth (state sekali pakai dibandingkan konstan, PKCE S256, email GitHub hanya yang utama dan terverifikasi), link bertanda tangan (HMAC, kedaluwarsa dicek, rotasi kunci), batas `Paginate` 500 per halaman, transaksi bersarang, log harian (retensi minimal 1 hari), detektor N+1 hanya saat debug, pilihan urut panel hanya kolom yang diizinkan.
 
+## Putaran 3: cek ulang untuk produksi
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Di belakang Nginx atau Caddy, semua pengunjung terlihat sebagai alamat proxy. Akibatnya rate limit login menjadi satu untuk semua orang (satu penyerang bisa mengunci login semua pengguna), dan daftar perangkat menampilkan alamat proxy. | `middleware`, `foundation` | FIXED: `middleware.TrustProxies`, dipasang otomatis dengan `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). `X-Forwarded-For` dibaca dari kanan dan hanya dari proxy tepercaya, jadi pengunjung tidak bisa memalsukan alamatnya. | `middleware/proxy_test.go` TestTrustProxies, TestRateLimitBehindProxyIsPerVisitor |
+| 2 | SSRF: `safehttp` bisa dilewati dengan alamat IPv6 yang membawa IPv4 internal (NAT64 `64:ff9b::7f00:1`, 6to4 `2002:7f00:1::`), dan beberapa rentang khusus (198.18.0.0/15, 240.0.0.0/4, 192.0.0.0/24) tidak diblokir. | `safehttp/safehttp.go` | FIXED | `security/security_test.go` TestSSRFIsBlocked (9 alamat lolos di kode lama) |
+| 3 | Panic di `WSOptions.OnMessage` terjadi di goroutine di luar request, jadi mematikan seluruh server. | `realtime/websocket.go` | FIXED: panic menutup koneksi itu saja dan dicatat. | TestWebSocketOnMessagePanicDoesNotCrash |
+| 4 | Hub realtime menyimpan entri kosong untuk setiap channel yang pernah dipakai; channel per pengguna (`private-user.{id}`) membuat memori terus bertambah. | `realtime/realtime.go` | FIXED | TestHubForgetsEmptyChannels |
+| 5 | Batas parameter SQL Server dipakai penuh (2100), padahal driver memakai sebagian; eager loading dan insert massal yang besar bisa ditolak server. | `database/dialect.go` | FIXED: batas 2000. | TestManyKeysAreSplitIntoBatches (2.300 kunci; dijalankan di SQL Server oleh CI) |
+
+Tambahan: `web.Context.Logger()` untuk mencatat dari handler dan goroutine.
+
+Diperiksa dan sudah benar (VERIFIED): redirect (`Redirect`, `Back` hanya ke situs sendiri), file statis tanpa daftar folder, webhook notifikasi memakai alamat dari pengaturan app (bukan dari pengguna, jadi boleh ke jaringan internal), rate limit login sudah terpasang di `make:auth`.
+
+Belum diubah: cookie bypass maintenance hanya `Secure` kalau TLS sampai ke app; di belakang proxy TLS, cookie itu tanpa `Secure`. Risikonya rendah karena hanya berlaku selama mode maintenance.
+
 ## Laporan hasil
 
 **Hasil tes (lokal, branch terakhir):** `gofmt -l .` kosong; `go vet ./...` bersih; `go test -race -count=1 ./...` lulus dengan Redis lokal; tes `database` lulus di SQLite dan PostgreSQL 16; paket telegram dan whatsapp lulus; gosec dengan aturan CI tanpa temuan; app baru (web dan API) dengan `make:auth`, `make:model`, `make:controller` lolos `go vet` dan `go build`.
@@ -1003,6 +1021,21 @@ docker run -p 8080:8080 --env-file .env.production toko
 Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
 the app in production. For Server-Sent Events, turn response buffering off
 (the app sends `X-Accel-Buffering: no` for Nginx).
+
+The proxy must pass the visitor's address, or every visitor looks like the
+proxy: one rate-limit bucket for all of them (one person could lock everyone
+out of the login page) and the proxy's address in the device list.
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Real-IP $remote_addr;
+```
+
+Caddy sends `X-Forwarded-For` on its own. The app believes these headers only
+from addresses in `TRUSTED_PROXIES` (default `127.0.0.1/8,::1/128`, a proxy on
+the same machine). When the proxy runs elsewhere, for example in another
+Docker container, list its network: `TRUSTED_PROXIES=172.17.0.0/16`. Set it
+empty to believe no one.
 
 <!-- docs/keamanan.md -->
 

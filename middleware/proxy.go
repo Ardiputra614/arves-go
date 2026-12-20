@@ -1,0 +1,94 @@
+package middleware
+
+import (
+	"net"
+	"net/http"
+	"strings"
+)
+
+// TrustProxies makes the visitor's address the request's RemoteAddr when the
+// request comes through one of your own reverse proxies (Nginx, Caddy, a load
+// balancer). Without it, every visitor behind the proxy looks like the proxy:
+// one rate-limit bucket for everybody, and the proxy's address in the device
+// list.
+//
+// Only a direct peer inside cidrs is believed. Its X-Forwarded-For is read
+// from the right, skipping addresses that are also trusted proxies, so a
+// visitor cannot pick their own address by sending the header themselves.
+// With no X-Forwarded-For, X-Real-IP is used. foundation installs this with
+// TRUSTED_PROXIES (default: this machine only, 127.0.0.1 and ::1).
+func TrustProxies(cidrs ...string) func(http.Handler) http.Handler {
+	var nets []*net.IPNet
+	for _, c := range cidrs {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if !strings.Contains(c, "/") {
+			if ip := net.ParseIP(c); ip != nil && ip.To4() != nil {
+				c += "/32"
+			} else {
+				c += "/128"
+			}
+		}
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			nets = append(nets, n)
+		}
+	}
+	trusted := func(s string) bool {
+		ip := net.ParseIP(strings.TrimSpace(s))
+		if ip == nil {
+			return false
+		}
+		for _, n := range nets {
+			if n.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	return func(next http.Handler) http.Handler {
+		if len(nets) == 0 {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if peer := ClientIP(r); trusted(peer) {
+				if client := forwardedClient(r, trusted); client != "" {
+					r2 := r.Clone(r.Context())
+					r2.RemoteAddr = net.JoinHostPort(client, "0")
+					r = r2
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// forwardedClient walks X-Forwarded-For from the right and returns the first
+// address that is not a trusted proxy.
+func forwardedClient(r *http.Request, trusted func(string) bool) string {
+	var hops []string
+	for _, h := range r.Header.Values("X-Forwarded-For") {
+		for _, p := range strings.Split(h, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				hops = append(hops, p)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		ip := net.ParseIP(hops[i])
+		if ip == nil {
+			return "" // a broken list: trust none of it
+		}
+		if !trusted(hops[i]) {
+			return ip.String()
+		}
+	}
+	if len(hops) > 0 {
+		return net.ParseIP(hops[0]).String() // every hop is ours: the first one sent it
+	}
+	if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
+		return ip.String()
+	}
+	return ""
+}

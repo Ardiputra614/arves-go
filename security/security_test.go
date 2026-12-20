@@ -266,13 +266,19 @@ func TestSSRFIsBlocked(t *testing.T) {
 	if _, err := safehttp.Get(context.Background(), srv.URL); err == nil {
 		t.Fatal("loopback address was fetched")
 	}
-	for _, ip := range []string{"169.254.169.254", "10.0.0.1", "192.168.1.1", "100.64.0.1", "::1", "0.0.0.0"} {
+	for _, ip := range []string{"169.254.169.254", "10.0.0.1", "192.168.1.1", "100.64.0.1", "::1", "0.0.0.0",
+		"::ffff:127.0.0.1", "::ffff:169.254.169.254", // IPv4-mapped
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", // NAT64 to 127.0.0.1 and the metadata address
+		"2002:7f00:1::1", "2002:a00:1::1", // 6to4 around 127.0.0.1 and 10.0.0.1
+		"64:ff9b:1::1", "198.18.0.1", "240.0.0.1", "255.255.255.255", "192.0.0.1", "fc00::1", "fe80::1"} {
 		if !safehttp.Blocked(net.ParseIP(ip)) {
 			t.Errorf("%s should be blocked", ip)
 		}
 	}
-	if safehttp.Blocked(net.ParseIP("8.8.8.8")) {
-		t.Error("public address should be allowed")
+	for _, ip := range []string{"8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "64:ff9b::808:808", "2002:808:808::1"} {
+		if safehttp.Blocked(net.ParseIP(ip)) {
+			t.Errorf("public address %s should be allowed", ip)
+		}
 	}
 }
 

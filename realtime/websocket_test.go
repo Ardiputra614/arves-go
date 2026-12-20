@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +170,41 @@ func TestSSEEventNameCannotAddFields(t *testing.T) {
 	want := "event: created data: palsu  event: x\ndata: a\ndata: b\n\n"
 	if got != want {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A panic in OnMessage closes that connection; the server keeps running.
+func TestWebSocketOnMessagePanicDoesNotCrash(t *testing.T) {
+	h := NewHub()
+	k := &web.Kernel{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv := httptest.NewServer(k.Serve(h.WebSocket(nil, WSOptions{
+		OnMessage: func(*web.Context, string, []byte) { panic("rusak") },
+	})))
+	t.Cleanup(srv.Close)
+	conn, br, status := dial(t, srv, "room", "")
+	if !strings.HasPrefix(status, "101") {
+		t.Fatal(status)
+	}
+	conn.Write(clientFrame(opText, []byte("hai")))
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	io.Copy(io.Discard, br) // the server closes this connection
+	// still serving
+	_, _, status = dial(t, srv, "room", "")
+	if !strings.HasPrefix(status, "101") {
+		t.Fatalf("server stopped answering after a panic: %s", status)
+	}
+}
+
+func TestHubForgetsEmptyChannels(t *testing.T) {
+	h := NewHub()
+	for i := range 1000 {
+		_, stop := h.Subscribe("private-user." + strconv.Itoa(i))
+		stop()
+	}
+	h.mu.RLock()
+	n := len(h.subs)
+	h.mu.RUnlock()
+	if n != 0 {
+		t.Fatalf("hub still holds %d empty channels", n)
 	}
 }

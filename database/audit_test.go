@@ -1,6 +1,7 @@
 package database_test
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -171,5 +172,34 @@ func TestWhereContainsMatchesLiterally(t *testing.T) {
 	}
 	if _, err := database.For[Product](db).WhereContains("x", "name; drop").Get(ctx); err == nil {
 		t.Error("bad column name accepted")
+	}
+}
+
+// Eager loading and bulk insert over more keys than one statement may carry
+// (SQLite 999, SQL Server about 2100) are split into several statements.
+func TestManyKeysAreSplitIntoBatches(t *testing.T) {
+	db, ctx := setup(t)
+	cats := make([]Category, 2300)
+	for i := range cats {
+		cats[i] = Category{Name: "kategori " + strconv.Itoa(i)}
+	}
+	if n, err := database.For[Category](db).CreateMany(ctx, cats); err != nil || n != 2300 {
+		t.Fatalf("CreateMany: %d %v", n, err)
+	}
+	all, err := database.For[Category](db).OrderBy("id").Get(ctx)
+	if err != nil || len(all) != 2300 {
+		t.Fatalf("read back: %d %v", len(all), err)
+	}
+	last := all[len(all)-1]
+	p := Product{SKU: "BATCH", Name: "terakhir", Price: 1, CategoryID: last.ID}
+	if err := database.For[Product](db).Create(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := database.For[Category](db).With("Products").OrderBy("id").Get(ctx)
+	if err != nil {
+		t.Fatalf("eager load over 2300 keys: %v", err)
+	}
+	if got := loaded[len(loaded)-1].Products; len(got) != 1 || got[0].SKU != "BATCH" {
+		t.Fatalf("the last batch was not loaded: %+v", got)
 	}
 }

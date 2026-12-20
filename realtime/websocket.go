@@ -102,6 +102,14 @@ func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSO
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
+			// This goroutine is outside the request, where net/http would
+			// catch a panic; a panic in OnMessage must close this connection,
+			// not stop the whole server.
+			defer func() {
+				if p := recover(); p != nil {
+					c.Logger().Error("websocket OnMessage panicked; connection closed", "channel", channel, "panic", p)
+				}
+			}()
 			for {
 				msg, err := ws.readMessage()
 				if err != nil {

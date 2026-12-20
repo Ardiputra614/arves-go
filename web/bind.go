@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -109,6 +110,9 @@ func setField(f reflect.Value, vals []string) error {
 		if err != nil {
 			return err
 		}
+		if f.OverflowInt(n) {
+			return strconv.ErrRange // "300" into an int8 would silently become 44
+		}
 		f.SetInt(n)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		if s == "" {
@@ -118,6 +122,9 @@ func setField(f reflect.Value, vals []string) error {
 		if err != nil {
 			return err
 		}
+		if f.OverflowUint(n) {
+			return strconv.ErrRange
+		}
 		f.SetUint(n)
 	case reflect.Float32, reflect.Float64:
 		if s == "" {
@@ -126,6 +133,9 @@ func setField(f reflect.Value, vals []string) error {
 		n, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64)
 		if err != nil {
 			return err
+		}
+		if math.IsNaN(n) || math.IsInf(n, 0) || f.OverflowFloat(n) {
+			return strconv.ErrRange // NaN passes every min/max check after it
 		}
 		f.SetFloat(n)
 	case reflect.Slice:

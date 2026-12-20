@@ -58,7 +58,7 @@ func Run(ctx context.Context, db *database.DB, o Options) (string, error) {
 	case "sqlite":
 		err = sqliteBackup(ctx, db, out)
 	case "postgres":
-		err = dumpTo(ctx, out, "pg_dump", "--format=custom", "--no-owner", "--dbname="+o.DSN)
+		err = dumpTo(ctx, out, "pg_dump", append([]string{"--format=custom", "--no-owner"}, pgArgs(o.DSN)...)...)
 	case "mysql", "mariadb":
 		args, e := mysqlArgs(o.DSN)
 		if e != nil {
@@ -141,6 +141,9 @@ func extraEnv(args []string) []string {
 		if p, ok := strings.CutPrefix(a, "--password-env="); ok {
 			env = append(env, "MYSQL_PWD="+p)
 		}
+		if p, ok := strings.CutPrefix(a, "--pg-password-env="); ok {
+			env = append(env, "PGPASSWORD="+p)
+		}
 	}
 	return env
 }
@@ -148,7 +151,7 @@ func extraEnv(args []string) []string {
 func cleanArgs(args []string) []string {
 	out := make([]string, 0, len(args))
 	for _, a := range args {
-		if !strings.HasPrefix(a, "--password-env=") {
+		if !strings.HasPrefix(a, "--password-env=") && !strings.HasPrefix(a, "--pg-password-env=") {
 			out = append(out, a)
 		}
 	}
@@ -188,6 +191,35 @@ func gzipTo(out string, r io.Reader) error {
 		return err
 	}
 	return os.Rename(part, out)
+}
+
+// pgArgs passes a PostgreSQL DSN to pg_dump and pg_restore with its password
+// moved to PGPASSWORD, so other users of the server cannot read it from the
+// process list. It handles both postgres://user:pass@host/db and
+// "host=... password=..." forms.
+func pgArgs(dsn string) []string {
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") && u.User != nil {
+		pass, has := u.User.Password()
+		if has {
+			u.User = url.User(u.User.Username())
+			return []string{"--dbname=" + u.String(), "--pg-password-env=" + pass}
+		}
+		return []string{"--dbname=" + dsn}
+	}
+	var keep []string
+	var pass string
+	for _, f := range strings.Fields(dsn) {
+		if p, ok := strings.CutPrefix(f, "password="); ok {
+			pass = strings.Trim(p, "'")
+			continue
+		}
+		keep = append(keep, f)
+	}
+	args := []string{"--dbname=" + strings.Join(keep, " ")}
+	if pass != "" {
+		args = append(args, "--pg-password-env="+pass)
+	}
+	return args
 }
 
 // mysqlArgs turns user:pass@tcp(host:3306)/db?x into mysqldump flags.
@@ -273,7 +305,7 @@ func Restore(ctx context.Context, db *database.DB, file, target string, o Option
 		}
 		return restoreSQLite(zr, target)
 	case "postgres":
-		return feed(ctx, zr, "pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--dbname="+o.DSN)
+		return feed(ctx, zr, "pg_restore", append([]string{"--clean", "--if-exists", "--no-owner", "--single-transaction"}, pgArgs(o.DSN)...)...)
 	case "mysql", "mariadb":
 		args, err := mysqlArgs(o.DSN)
 		if err != nil {

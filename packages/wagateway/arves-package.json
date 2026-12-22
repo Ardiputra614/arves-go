@@ -1,0 +1,7 @@
+{
+  "name": "wagateway",
+  "description": "notifikasi WhatsApp lewat wa-gateway sendiri, saluran notify.Via(\"wagateway\")",
+  "register": "Register",
+  "env": {"WA_GATEWAY_URL": "", "WA_GATEWAY_KEY": ""},
+  "notes": "Isi WA_GATEWAY_URL (alamat wa-gateway kamu) dan WA_GATEWAY_KEY di .env, tautkan nomor WhatsApp di gateway, lalu kirim dengan notify.Via(\"wagateway\")."
+}

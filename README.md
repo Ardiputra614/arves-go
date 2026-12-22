@@ -4,15 +4,22 @@ Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mud
 
 > Status: **tahap 16 (situs dokumentasi, uji layanan asli)**. Fitur di README sudah jalan. Situs dokumentasi: https://ardiputra614.github.io/arves-go/ (aktif setelah GitHub Pages dinyalakan, lihat [Situs dokumentasi](#situs-dokumentasi-dan-uji-layanan-asli-tahap-16)). Lihat [Tahapan](#tahapan).
 
-## Coba dalam 1 menit
+## Mulai proyek baru
+
+Seperti `laravel new`, proyekmu memakai namamu sendiri. Framework ini hanya jadi dependency di `go.mod`, seperti `laravel/framework` di Composer.
 
 ```bash
-git clone https://github.com/Ardiputra614/arves-go
-cd arves-go/examples/halo
-go run .
+go install github.com/Ardiputra614/arves-go/cmd/arves@main   # sekali saja
+arves new toko                                               # folder toko/, module toko
+cd toko
+arves serve
 ```
 
 Buka http://localhost:8080. Butuh Go 1.26 atau lebih baru.
+
+Nama proyek dipakai di folder, `module` di `go.mod`, import di dalam proyek, `APP_NAME` di `.env`, judul halaman dan README. Mau module seperti repo GitHub-mu? `arves new toko --module github.com/kamu/toko`. Pilihan lain: `--api` (backend API saja), `--db postgres`, `--lang id`. Lihat [CLI](#cli-arves-tahap-3).
+
+Hanya ingin melihat contoh tanpa membuat proyek: `git clone https://github.com/Ardiputra614/arves-go && cd arves-go/examples/halo && go run .`
 
 ## Contoh kode
 
@@ -220,7 +227,7 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 
 | Perintah | Fungsi |
 |---|---|
-| `arves new <nama> [--api] [--db ...] [--lang id]` | proyek baru lengkap dengan `.env`, `APP_KEY`, AGENTS.md |
+| `arves new <nama> [--module path] [--api] [--db ...] [--lang id]` | proyek baru atas namamu (folder, module, `APP_NAME`, README), lengkap dengan `.env`, `APP_KEY`, AGENTS.md. `--module github.com/kamu/toko` memilih path module; bawaannya nama proyek |
 | `arves serve` | build, jalankan, dan restart saat `.go`, `.html`, `.css`, `.js` atau `.env` berubah |
 | `arves make:controller Product` | `app/controllers/product.go` |
 | `arves make:model Product -m` | `app/models/product.go` dan migrasi `create_products` |

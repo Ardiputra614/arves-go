@@ -557,6 +557,10 @@ var catalog = map[string]entry{
 		EN: Text{Message: "model %s not found in app/models", Cause: "make:api-resource reads the model's fields.", Fix: "make the model first with arves make:model NAME, or check the spelling."},
 		ID: Text{Message: "model %s tidak ada di app/models", Cause: "make:api-resource membaca field model itu.", Fix: "buat modelnya dulu dengan arves make:model NAMA, atau cek ejaannya."},
 	},
+	"ARV-CLI-012": {
+		EN: Text{Message: "%q is not a valid Go module path", Cause: "a module path is letters, digits and . - _ ~ / with no spaces, no .. and no leading or trailing /.", Fix: "for example: arves new toko --module github.com/you/toko."},
+		ID: Text{Message: "%q bukan path module Go yang sah", Cause: "path module berisi huruf, angka dan . - _ ~ / tanpa spasi, tanpa .. dan tanpa / di awal atau akhir.", Fix: "contoh: arves new toko --module github.com/kamu/toko."},
+	},
 	"ARV-CSS-001": {
 		EN: Text{Message: "no Tailwind CSS program for %s", Cause: "arves knows the checked download only for Linux, macOS and Windows on x64 and arm64.", Fix: "install Tailwind yourself and set ARVES_TAILWIND=/path/to/tailwindcss."},
 		ID: Text{Message: "tidak ada program Tailwind CSS untuk %s", Cause: "arves hanya punya unduhan yang dicek untuk Linux, macOS dan Windows x64 dan arm64.", Fix: "pasang Tailwind sendiri lalu isi ARVES_TAILWIND=/lokasi/tailwindcss."},

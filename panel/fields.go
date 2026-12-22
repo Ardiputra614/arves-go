@@ -63,12 +63,15 @@ type Option struct{ Value, Label string }
 type Field struct {
 	Col      string
 	label    string
-	kind     string // text, number, money, textarea, select, toggle, date, email, password
+	kind     string // text, number, money, textarea, select, toggle, date, email, password, file, image
 	required bool
 	min, max *float64
 	options  []Option
 	load     func() []Option
 	help     string
+	dir      string   // file and image: folder on the disk
+	types    []string // file and image: allowed content types
+	maxSize  int64    // file and image: bytes
 }
 
 func field(col, kind string) *Field { return &Field{Col: col, kind: kind} }
@@ -93,6 +96,37 @@ func DateInput(col string) *Field { return field(col, "date") }
 
 // Toggle is an on/off switch.
 func Toggle(col string) *Field { return field(col, "toggle") }
+
+var imageTypes = []string{"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+// ImageInput uploads a picture (JPG, PNG, WebP or GIF, up to 2 MB). The
+// column keeps the stored name, such as "products/Ab3x.jpg".
+func ImageInput(col string) *Field {
+	f := field(col, "image")
+	f.types = imageTypes
+	return f
+}
+
+// FileInput uploads a file (pictures and PDF by default, up to 2 MB). The
+// column keeps the stored name. Change the list with Types.
+func FileInput(col string) *Field {
+	f := field(col, "file")
+	f.types = append([]string{"application/pdf"}, imageTypes...)
+	return f
+}
+
+// Dir puts uploads in a folder of the disk: ImageInput("photo").Dir("products").
+func (f *Field) Dir(dir string) *Field { f.dir = dir; return f }
+
+// Types sets the allowed content types, read from the file itself. HTML, SVG
+// and XML are always refused.
+func (f *Field) Types(types ...string) *Field { f.types = types; return f }
+
+// MaxSize sets the largest upload in bytes (default 2 MB). Raise the app's
+// BodyLimit too for files near 10 MB.
+func (f *Field) MaxSize(n int64) *Field { f.maxSize = n; return f }
+
+func (f *Field) isFile() bool { return f.kind == "file" || f.kind == "image" }
 
 // Select is a dropdown with fixed choices: Select("status", "aktif", "draf").
 func Select(col string, values ...string) *Field {

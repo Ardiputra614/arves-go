@@ -35,6 +35,7 @@ import (
 	"github.com/Ardiputra614/arves-go/database/migrate"
 	"github.com/Ardiputra614/arves-go/foundation"
 	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/storage"
 	"github.com/Ardiputra614/arves-go/view"
 	"github.com/Ardiputra614/arves-go/web"
 )
@@ -49,6 +50,11 @@ type Config struct {
 	LoginPath string // where guests go; default "/login"
 	Accent    string // indigo (default), teal or rose
 	Activity  bool   // record create, update and delete in panel_activities (see RegisterMigrations)
+	// Disk keeps the files of FileInput and ImageInput. The default is the
+	// private folder storage/uploads, which only panel users can open. Use
+	// storage.Local{Root: "public/uploads", BaseURL: "/uploads"} or S3 for
+	// files that visitors must see.
+	Disk storage.Disk
 }
 
 // Stat is a number card on the dashboard.
@@ -79,6 +85,7 @@ type Panel struct {
 	stats     []Stat
 	charts    []Chart
 	views     *view.Engine
+	disk      storage.Disk
 }
 
 type resource interface {
@@ -88,6 +95,7 @@ type resource interface {
 
 type resInfo struct {
 	Slug, Label, Singular, Icon string
+	NoCreate                    bool
 }
 
 // New makes a panel for app.
@@ -105,7 +113,10 @@ func New(app *foundation.App, cfg Config) *Panel {
 		cfg.Accent = "indigo"
 	}
 	views, _ := fs.Sub(files, "views")
-	p := &Panel{App: app, cfg: cfg}
+	p := &Panel{App: app, cfg: cfg, disk: cfg.Disk}
+	if p.disk == nil {
+		p.disk = storage.Local{Root: "storage/uploads", BaseURL: cfg.Path + "/files"}
+	}
 	p.views = view.New(views, view.Options{
 		Location: app.Config.Location(), Dir: "panel/views",
 		Funcs: template.FuncMap{"icon": icon, "path": func() string { return cfg.Path }},
@@ -127,6 +138,9 @@ func (p *Panel) Mount() {
 	r.Group(p.cfg.Path, func(g *router.Router) {
 		g.Use(auth.Required(p.cfg.LoginPath), p.gate)
 		g.Get("/", p.dashboard).Name("panel.dashboard")
+		if p.cfg.Disk == nil {
+			g.Get("/files/*", p.file)
+		}
 		for _, res := range p.resources {
 			res.mount(g, p)
 		}
@@ -172,7 +186,7 @@ func (p *Panel) page(c *web.Context, name string, data web.Map) error {
 		href := p.cfg.Path + "/" + i.Slug
 		nav = append(nav, navItem{href, i.Label, i.Icon, strings.HasPrefix(cur, "/"+i.Slug)})
 		palette = append(palette, paletteItem{href, "Buka " + i.Label, i.Icon})
-		if allowed(c, i.Slug+".create") {
+		if !i.NoCreate && allowed(c, i.Slug+".create") {
 			palette = append(palette, paletteItem{href + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
 		}
 	}
@@ -286,7 +300,7 @@ func (Activity) TableName() string { return "panel_activities" }
 // When returns a short time for the list.
 func (a Activity) When() string { return a.CreatedAt.Local().Format("02 Jan 15:04") }
 
-// RegisterMigrations adds the panel_activities table.
+// RegisterMigrations adds the panel_activities and panel_settings tables.
 // It is safe to call more than once.
 func RegisterMigrations() { registerOnce.Do(registerMigrations) }
 
@@ -305,6 +319,16 @@ func registerMigrations() {
 			})
 		},
 		func(s *migrate.Schema) error { return s.Drop("panel_activities") })
+	migrate.Register("0000_00_00_000041_create_panel_settings_table",
+		func(s *migrate.Schema) error {
+			return s.Create("panel_settings", func(t *migrate.Table) {
+				t.ID()
+				t.String("name", 100).Unique()
+				t.Text("value")
+				t.DateTime("updated_at")
+			})
+		},
+		func(s *migrate.Schema) error { return s.Drop("panel_settings") })
 }
 
 func (p *Panel) record(c *web.Context, action, slug string, id int64) {

@@ -61,7 +61,9 @@ func tableOf(t reflect.Type) string {
 	return strings.ToLower(t.Name()) + "s"
 }
 
-func (r *Resource[T]) info() resInfo { return resInfo{r.Slug, r.Label, r.Singular, r.Icon} }
+func (r *Resource[T]) info() resInfo {
+	return resInfo{Slug: r.Slug, Label: r.Label, Singular: r.Singular, Icon: r.Icon}
+}
 
 func (r *Resource[T]) db() *database.DB {
 	if r.DB != nil {
@@ -285,21 +287,14 @@ func csvSafe(s string) string {
 
 // ---- form ----
 
-type fieldView struct {
-	*Field
-	Value, Error string
-}
-
 func (r *Resource[T]) formPage(c *web.Context, item reflect.Value, id int64, values map[string]string, errs map[string]string) error {
-	var fields []fieldView
-	for _, f := range r.Form {
-		val := ""
-		if values != nil {
-			val = values[f.Col]
-		} else if item.IsValid() {
-			val = getString(item, f.Col)
+	if values == nil {
+		values = map[string]string{}
+		for _, f := range r.Form {
+			if item.IsValid() {
+				values[f.Col] = getString(item, f.Col)
+			}
 		}
-		fields = append(fields, fieldView{f, val, errs[f.Col]})
 	}
 	action, heading := r.url(), "Tambah "+strings.ToLower(r.Singular)
 	if id != 0 {
@@ -310,7 +305,8 @@ func (r *Resource[T]) formPage(c *web.Context, item reflect.Value, id int64, val
 	}
 	return r.panel.page(c, "form", web.Map{
 		"Title": heading, "Heading": heading, "Res": r.info(), "Base": r.url(), "Action": action,
-		"Fields": fields, "HasErrors": len(errs) > 0, "ID": id,
+		"Fields": r.panel.fieldViews(r.Form, values, errs), "HasErrors": len(errs) > 0,
+		"Upload": hasFiles(r.Form), "ReadOnly": false,
 	})
 }
 
@@ -331,26 +327,45 @@ func (r *Resource[T]) find(c *web.Context) (T, int64, error) {
 	return item, id, err
 }
 
-// fill copies the submitted form into item and returns the values and errors.
-func (r *Resource[T]) fill(c *web.Context, item reflect.Value) (map[string]string, map[string]string) {
-	c.Request.ParseForm()
-	values, errs := map[string]string{}, map[string]string{}
-	for _, f := range r.Form {
-		vals := c.Request.PostForm[f.Col]
-		v := ""
-		if len(vals) > 0 {
-			v = vals[len(vals)-1] // a toggle sends a hidden "" first, then "1" when on
-		}
-		values[f.Col] = v
-		if msg := f.check(v); msg != "" {
-			errs[f.Col] = msg
-			continue
-		}
-		if err := setString(item, f.Col, v); err != nil {
-			errs[f.Col] = "format salah"
+// fill copies the submitted form into item and returns the values, the errors
+// and the new uploads.
+func (r *Resource[T]) fill(c *web.Context, item reflect.Value) (values, errs map[string]string, stored []string, err error) {
+	values, errs, err = readForm(c, r.Form, func(col string) string { return getString(item, col) })
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	set := func(f *Field) {
+		if errs[f.Col] == "" {
+			if err := setString(item, f.Col, values[f.Col]); err != nil {
+				errs[f.Col] = "format salah"
+			}
 		}
 	}
-	return values, errs
+	for _, f := range r.Form {
+		if !f.isFile() {
+			set(f)
+		}
+	}
+	// Files are stored only when everything else is right.
+	if len(errs) == 0 {
+		if stored, err = r.panel.storeFiles(c, r.Form, values, errs); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	for _, f := range r.Form {
+		if f.isFile() && len(errs) == 0 {
+			set(f)
+		}
+	}
+	if len(errs) > 0 {
+		r.panel.discard(stored)
+		for _, f := range r.Form {
+			if f.isFile() {
+				values[f.Col] = "" // a new upload was not kept
+			}
+		}
+	}
+	return values, errs, stored, nil
 }
 
 func (r *Resource[T]) store(c *web.Context) error {
@@ -359,11 +374,15 @@ func (r *Resource[T]) store(c *web.Context) error {
 	}
 	var item T
 	rv := reflect.ValueOf(&item).Elem()
-	values, errs := r.fill(c, rv)
+	values, errs, stored, err := r.fill(c, rv)
+	if err != nil {
+		return err
+	}
 	if len(errs) > 0 {
 		return r.formPage(c, reflect.Value{}, 0, values, errs)
 	}
 	if err := database.For[T](r.db()).Create(c.Context(), &item); err != nil {
+		r.panel.discard(stored)
 		return err
 	}
 	id, _ := strconv.ParseInt(getString(rv, "id"), 10, 64)
@@ -391,11 +410,24 @@ func (r *Resource[T]) update(c *web.Context) error {
 		return err
 	}
 	rv := reflect.ValueOf(&item).Elem()
-	values, errs := r.fill(c, rv)
+	old := map[string]string{}
+	for _, f := range r.Form {
+		if f.isFile() {
+			old[f.Col] = getString(rv, f.Col)
+		}
+	}
+	values, errs, stored, err := r.fill(c, rv)
+	if err != nil {
+		return err
+	}
 	if len(errs) > 0 {
+		for col, name := range old {
+			values[col] = name // still the saved file
+		}
 		return r.formPage(c, reflect.Value{}, id, values, errs)
 	}
 	if err := database.For[T](r.db()).Save(c.Context(), &item); err != nil {
+		r.panel.discard(stored)
 		return err
 	}
 	r.panel.record(c, "update", r.Slug, id)

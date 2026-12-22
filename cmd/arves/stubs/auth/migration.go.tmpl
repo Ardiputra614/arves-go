@@ -1,8 +1,12 @@
 package migrations
 
-import "github.com/Ardiputra614/arves-go/database/migrate"
+import (
+	"github.com/Ardiputra614/arves-go/auth"
+	"github.com/Ardiputra614/arves-go/database/migrate"
+)
 
 func init() {
+	auth.RegisterMigrations() // user_sessions, for auth.Track
 	migrate.Register("[[.Stamp]]_create_users_table",
 		func(s *migrate.Schema) error {
 			if err := s.Create("users", func(t *migrate.Table) {

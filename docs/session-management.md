@@ -27,9 +27,13 @@ r.Use(auth.TrackWith(app.DB, auth.TrackOptions{
 | `auth.LogoutEverywhere(ctx, db, userID)` | Keluarkan semua perangkat (misalnya admin mengunci akun). |
 | `auth.PruneDevices(ctx, db, umur)` | Hapus baris perangkat yang lama tidak aktif; jadwalkan harian. |
 
-Request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama. Request yang login lewat token API tidak dicatat sebagai perangkat.
+Request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama (atau ke `/` kalau alamatnya bisa dibaca browser sebagai situs lain). Request yang login lewat token API tidak dicatat sebagai perangkat.
 
 Aktivitas (`last_seen_at`) ditulis paling sering tiap 5 menit, jadi `IdleTimeout` sebaiknya jauh di atas itu. Tabel ada di database, jadi berlaku sama di semua instance.
+
+## Pengguna yang diblokir
+
+`auth.Active("/login", cek)` memeriksa pengguna di setiap request dan mengeluarkannya kalau `cek` menjawab false atau penggunanya sudah dihapus. Satu query kecil per request; kalau handler juga butuh datanya, simpan di context.
 
 ## Tanpa Track
 

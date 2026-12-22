@@ -114,7 +114,11 @@ func TrackWith(db *database.DB, opt TrackOptions) func(http.Handler) http.Handle
 					devices.Where("id", d.ID).ForceDelete(ctx)
 				}
 				s.Regenerate() // logged out from another device, or idle too long
-				http.Redirect(w, r, r.URL.RequestURI(), http.StatusSeeOther)
+				to := r.URL.RequestURI()
+				if !web.IsLocalPath(to) {
+					to = "/" // "//evil.com/x" would leave the site
+				}
+				http.Redirect(w, r, to, http.StatusSeeOther)
 				return
 			}
 			if err == nil && time.Since(d.LastSeen) > 5*time.Minute {

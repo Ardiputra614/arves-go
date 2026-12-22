@@ -206,6 +206,7 @@ func New(cfg config.App, opt Options) (*App, error) {
 	} else {
 		a.Queue = queue.NewMemory(context.Background(), queue.Options{Logger: log})
 	}
+	a.registerMailJob()
 
 	if opt.CORS != nil {
 		r.Use(middleware.CORS(*opt.CORS))

@@ -309,7 +309,7 @@ func (ProductController) Store(c *web.Context) error {
 }
 ```
 
-Aturan: `required`, `omitempty`, `min`, `max`, `len`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
+Aturan: `required`, `omitempty`, `min`, `max`, `len`, `maxbytes`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
 
 Di view:
 
@@ -349,7 +349,7 @@ Kalau respons itu ternyata membawa cookie atau token, framework mengubahnya jadi
 
 ### Auth
 
-`arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
+`arves make:auth` membuat tabel users, api_tokens dan user_sessions, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
 
 Juga ada lupa password (link 1 jam yang mati setelah dipakai karena terikat ke password lama, jawaban sama untuk email terdaftar atau tidak), kotak "ingat saya" (sesi 30 hari, `auth.Remember`), dan halaman konfirmasi password untuk langkah penting (`auth.PasswordConfirmed`).
 
@@ -363,8 +363,10 @@ r.Use(auth.Required("/login"))      // tamu dialihkan ke /login, klien API dapat
 r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 ```
 
-- **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama.
-- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password).
+- **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama. Untuk password baru pakai aturan `maxbytes=72` (batas bcrypt), supaya password yang terlalu panjang mendapat pesan, bukan halaman error.
+- **Pengguna nonaktif:** `g.Use(auth.Active("/login", func(c *web.Context) (bool, error) { ... }))` mengeluarkan pengguna yang diblokir atau dihapus di request berikutnya, tanpa menunggu sesinya habis.
+- **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
 - **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR. Untuk login pakai `step, ok := auth.VerifyTOTPStep(secret, kode, u.TOTPLastStep)` lalu simpan `step` (kolom BIGINT, mulai 0), sehingga kode yang sudah dipakai tidak bisa dipakai lagi. `auth.VerifyTOTP` tetap ada untuk cek sekali tanpa riwayat. Simpan secret di kolom `secure.Encrypted`.
 
@@ -751,6 +753,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 - `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
+- Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.
 - Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
@@ -1147,6 +1150,18 @@ Status per putaran 6 (lihat di bawah).
 | Restore MySQL tidak atomik. | Rendah | IMPROVED di putaran 6: staging + `RENAME TABLE` atomik; `Direct` tetap tidak atomik. |
 | Rate limit disimpan di memori per server. | Rendah | FIXED di putaran 6: `RedisRateStore`. |
 
+## Putaran 7: keamanan akun
+
+Dari pemeriksaan app nyata yang memakai ARVES GO.
+
+| # | Temuan | Lokasi | Status | Tes |
+|---|---|---|---|---|
+| 1 | Sesi yang dicabut diarahkan ke alamat request apa adanya. Alamat `//situs-lain/x` dibaca browser sebagai situs lain. | `auth/devices.go` | FIXED: hanya path lokal, selain itu ke `/`. | `tests/account_test.go` TestRevokedSessionIsNotSentToAnotherSite (gagal di kode lama) |
+| 2 | Tidak ada cara bawaan untuk mengeluarkan pengguna yang diblokir atau dihapus sebelum sesinya habis. | `auth` | FIXED: `auth.Active`. | TestActiveLogsOutBlockedAndDeletedUsers |
+| 3 | Password lebih dari 72 byte lolos formulir lalu menjadi error 500. | `auth.Hash`, stub `make:auth` | FIXED: aturan `maxbytes`, `auth.ErrPasswordTooLong`. | TestLongPasswordIsAMessageNotAnErrorPage |
+| 4 | Email lupa password dikirim di dalam request, jadi lama jawaban menunjukkan email yang terdaftar. | stub `make:auth` | FIXED: `app.MailLater`, isi email dienkripsi di antrean. | TestMailLaterDoesNotWaitForTheMailServer, TestMailLaterEncryptsTheJob |
+| 5 | Reset password di app baru tidak mengeluarkan perangkat lain. | stub `make:auth` | FIXED: `auth.Track` dan `auth.LogoutEverywhere` terpasang. | app hasil `make:auth` dibangun di CI |
+
 ## Nilai per modul
 
 Skala 1 sampai 10, setelah perbaikan di atas.
@@ -1398,9 +1413,11 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 ## Login dan akses
 
-- [ ] Password memakai `auth.Hash` (bcrypt).
+- [ ] Password memakai `auth.Hash` (bcrypt), dan formulir password baru memakai `maxbytes=72`.
+- [ ] Pengguna yang bisa diblokir dijaga dengan `auth.Active`, supaya langsung keluar saat dinonaktifkan.
+- [ ] Email lupa password dikirim lewat `app.MailLater`, supaya lama jawaban tidak menunjukkan email yang terdaftar.
 - [ ] 2FA memakai `auth.VerifyTOTPStep` dan menyimpan langkah terakhir, supaya kode tidak bisa dipakai ulang.
-- [ ] Saat password diganti: `auth.RevokeTokens` (sudah ada di `make:auth`), dan `auth.LogoutEverywhere` kalau memakai daftar perangkat.
+- [ ] Saat password diganti: `auth.RevokeTokens` dan `auth.LogoutEverywhere` (keduanya sudah ada di `make:auth`), dengan `auth.Track` di semua grup halaman yang butuh login.
 - [ ] Izin dicek di handler atau gate, bukan hanya disembunyikan di tampilan.
 - [ ] Redirect setelah login memakai `auth.Intended`, yang hanya menerima path di situs sendiri.
 
@@ -1737,9 +1754,13 @@ r.Use(auth.TrackWith(app.DB, auth.TrackOptions{
 | `auth.LogoutEverywhere(ctx, db, userID)` | Keluarkan semua perangkat (misalnya admin mengunci akun). |
 | `auth.PruneDevices(ctx, db, umur)` | Hapus baris perangkat yang lama tidak aktif; jadwalkan harian. |
 
-Request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama. Request yang login lewat token API tidak dicatat sebagai perangkat.
+Request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama (atau ke `/` kalau alamatnya bisa dibaca browser sebagai situs lain). Request yang login lewat token API tidak dicatat sebagai perangkat.
 
 Aktivitas (`last_seen_at`) ditulis paling sering tiap 5 menit, jadi `IdleTimeout` sebaiknya jauh di atas itu. Tabel ada di database, jadi berlaku sama di semua instance.
+
+## Pengguna yang diblokir
+
+`auth.Active("/login", cek)` memeriksa pengguna di setiap request dan mengeluarkannya kalau `cek` menjawab false atau penggunanya sudah dihapus. Satu query kecil per request; kalau handler juga butuh datanya, simpan di context.
 
 ## Tanpa Track
 
@@ -1951,3 +1972,12 @@ Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
 | `{{._csrf}}` sekarang nilai yang bisa dicetak, bukan `string`. | `{{eq ._csrf "..."}}` di template tidak jalan lagi. | Pakai `{{csrf_token .}}`. |
 | Tabel baru `panel_settings` (lewat `panel.RegisterMigrations()`). | `arves migrate:status` menampilkan satu migrasi belum jalan. | `arves migrate`. |
 | Fitur baru opsional: `arves time:utc`, `Schema.HasTable`, `panel.ImageInput`/`FileInput`, `panel.Settings`, `c.StoreUpload`, `web.PeekSession`. | Tidak ada sampai dipakai. | Lihat README. App yang punya perintah sendiri bernama `time:utc` tetap memakai miliknya. |
+
+## Keamanan akun (Desember 2026, putaran 7)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `auth.Hash` mengembalikan `auth.ErrPasswordTooLong` untuk password lebih dari 72 byte. | Sebelumnya juga gagal, dengan error dari bcrypt. | Pakai `maxbytes=72` di formulir password baru. |
+| `arves make:auth` mendaftarkan tabel `user_sessions`, memasang `auth.Track`, dan reset password mengeluarkan semua perangkat. | Hanya app baru. | App lama: `auth.RegisterMigrations()`, `arves migrate`, `auth.Track(app.DB)` di grup halaman login, lalu `auth.LogoutEverywhere` di reset password. |
+| `make:auth` mengirim email lewat `app.MailLater`. | Hanya app baru. Dengan `QUEUE_DRIVER=database`, email keluar lewat `arves queue:work`. | App lama: ganti `app.Mailer.Send` dengan `app.MailLater`. |
+| Fitur baru opsional: `auth.Active`, `app.MailLater`, aturan `maxbytes`. | Tidak ada sampai dipakai. | Lihat README. |

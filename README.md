@@ -538,7 +538,7 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 ## Situs dokumentasi dan uji layanan asli (tahap 16)
 
-**Situs dokumentasi.** README, AGENTS.md, docs/ dan packages/ dijadikan situs HTML statis (mode terang dan gelap, menu samping, nyaman di HP) oleh `go run ./internal/docsgen -site _site`. Workflow `docs` membangunnya setiap ada perubahan di main dan menerbitkannya di GitHub Pages: https://ardiputra614.github.io/arves-go/. Situs baru terbit setelah GitHub Pages dinyalakan sekali di **Settings > Pages > Source: GitHub Actions**; sebelum itu workflow tetap hijau dan hanya memberi catatan. Situs juga menyertakan llms.txt.
+**Situs dokumentasi.** README, AGENTS.md, docs/ dan packages/ dijadikan situs HTML statis (mode terang dan gelap, menu samping, nyaman di HP) oleh `go run ./internal/docsgen -site _site`. Workflow `docs` membangunnya setiap ada perubahan di main dan menerbitkannya di GitHub Pages: https://ardiputra614.github.io/arves-go/. Situs baru terbit setelah GitHub Pages diatur sekali di **Settings > Pages > Source: GitHub Actions**. Selama Pages mati atau masih **Deploy from a branch** (GitHub hanya menampilkan README apa adanya), workflow tetap hijau dan memberi catatan. Situs juga menyertakan llms.txt.
 
 **Uji ke layanan asli.** [docs/uji-layanan.md](docs/uji-layanan.md) menjelaskan langkah demi langkah cara mendapatkan token dan menjalankan tes yang benar-benar mengirim pesan Telegram, WhatsApp, webhook ke gateway milikmu, dan menyimpan file di Amazon S3, Cloudflare R2 atau MinIO. Tes ini hanya jalan kalau variabelnya diisi. CI sendiri sudah menguji `storage.S3` ke server MinIO sungguhan dan Redis sungguhan setiap ada perubahan.
 

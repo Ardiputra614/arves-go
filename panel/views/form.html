@@ -1,10 +1,19 @@
-<a class="back" href="{{.Base}}">{{icon "chevron"}}{{.Res.Label}}</a>
+{{if .Base}}<a class="back" href="{{.Base}}">{{icon "chevron"}}{{.Res.Label}}</a>{{end}}
 <div class="head"><div><h1>{{.Heading}}</h1><p class="muted">Isi data lalu simpan.</p></div></div>
-<form method="post" action="{{.Action}}" class="form-grid" novalidate>
+<form method="post" action="{{.Action}}" class="form-grid" novalidate{{if .Upload}} enctype="multipart/form-data"{{end}}>
   <input type="hidden" name="_token" value="{{.CSRF}}">
   <div class="card pad fields">
     {{if .HasErrors}}<div class="alert">Ada isian yang perlu diperbaiki.</div>{{end}}
     {{range .Fields}}
+    {{if or (eq .Kind "file") (eq .Kind "image")}}
+    <div class="fld {{if .Error}}bad{{end}}"><span>{{.Heading}}{{if .IsRequired}} <i>*</i>{{end}}</span>
+      {{if .Preview}}<img class="preview" src="{{.Preview}}" alt="">{{end}}
+      {{if .Link}}<a href="{{.Link}}" target="_blank" rel="noopener">Lihat file saat ini</a>{{end}}
+      <input type="file" name="{{.Col}}" accept="{{.Accept}}" aria-label="{{.Heading}}">
+      {{if and .Value (not .IsRequired)}}<label class="rm"><input type="checkbox" name="{{.Col}}__remove" value="1"> Hapus file</label>{{end}}
+      {{if .Error}}<small class="err">{{.Error}}</small>{{else if .HelpText}}<small class="muted">{{.HelpText}}</small>{{end}}
+    </div>
+    {{else}}
     <label class="fld {{if .Error}}bad{{end}}"><span>{{.Heading}}{{if .IsRequired}} <i>*</i>{{end}}</span>
       {{if eq .Kind "textarea"}}<textarea name="{{.Col}}" rows="4">{{.Value}}</textarea>
       {{else if eq .Kind "select"}}{{$v := .Value}}<select name="{{.Col}}"><option value="">Pilih…</option>{{range .Choices}}<option value="{{.Value}}" {{if eq .Value $v}}selected{{end}}>{{.Label}}</option>{{end}}</select>
@@ -17,6 +26,7 @@
       {{if .Error}}<small class="err">{{.Error}}</small>{{else if .HelpText}}<small class="muted">{{.HelpText}}</small>{{end}}
     </label>
     {{end}}
+    {{end}}
   </div>
-  <div class="card pad side-act"><a class="btn ghost" href="{{.Base}}">Batal</a><button class="btn">Simpan</button></div>
+  {{if not .ReadOnly}}<div class="card pad side-act">{{if .Base}}<a class="btn ghost" href="{{.Base}}">Batal</a>{{end}}<button class="btn">Simpan</button></div>{{end}}
 </form>

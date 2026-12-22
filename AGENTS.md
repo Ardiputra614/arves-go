@@ -21,13 +21,13 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `middleware` request id, log, header keamanan, batas body, CORS.
 - `foundation` merakit app dan menjalankan server.
 - `database` koneksi, dialek, query builder `For[T]`, relasi, soft delete, CRUD massal, `Bulk`, detektor N+1.
-- `database/migrate` skema tabel dan runner migrasi.
+- `database/migrate` skema tabel, runner migrasi, `HasTable`, dan `ConvertToUTC` (`arves time:utc`; tesnya `database/utc_test.go` supaya jalan di semua database CI).
 - `database/seed` seeder dan factory.
 - `cmd/arves` CLI: `new`, `serve`, `make:*`, `key:generate`; perintah database diteruskan ke app (`go run . migrate`). Template proyek ada di `cmd/arves/stubs` dengan pembatas `[[ ]]`.
 - `foundation/console.go` perintah app: serve, migrate, migrate:rollback, migrate:status, db:seed, route:list.
 - `secure` enkripsi AES-GCM, tanda tangan HMAC, link bertanda tangan, rotasi kunci, kolom `Encrypted`.
 - `validate` aturan tag `validate:"..."`, pesan EN/ID.
-- `web/session.go` sesi cookie terenkripsi dan CSRF; `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
+- `web/session.go` sesi cookie terenkripsi dan CSRF (cookie pengunjung baru hanya dikirim kalau perlu: kode framework yang cuma membaca wajib memakai `PeekSession`, bukan `SessionFrom`/`c.Session()`); `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
 - `safehttp` klien HTTP anti SSRF.
 - `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.

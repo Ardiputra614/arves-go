@@ -45,3 +45,13 @@ Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
 | Kolom baru opsional `api_tokens.scopes` dan `api_tokens.tenant`. | Hanya untuk `IssueTokenWith`. `IssueToken` dan `Bearer` jalan tanpa kolom ini. | Migrasi dengan `auth.AddTokenScopes` (lihat [api-token-scopes.md](api-token-scopes.md)). |
 | `hub.UseRedis` juga membagi daftar anggota presence lewat Redis. | `Members` dan `presence:here` sekarang memuat anggota semua server; ada satu goroutine heartbeat per hub. | Tidak ada. |
 | Fitur baru opsional: `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant`/`TenantChannel`, `DB.OnCrossTenant`, `WithoutTenant("alasan")`, `middleware.RateLimitWith`/`RedisRateStore`, `auth.RequireScopes`/`ResourceScopes`/`RateKey`, `auth.TrackWith`/`RotateSession`/`PruneDevices`, `app.HealthCheck`, `METRICS_ENABLED`. | Tidak ada sampai dipakai. | Lihat [production-hardening.md](production-hardening.md). |
+
+## Cookie sesi, time:utc, upload dan pengaturan Panel
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Pengunjung baru hanya diberi cookie sesi kalau perlu. | Halaman tanpa form bisa di-cache bersama. Kode yang memakai `c.Session()`, `web.SessionFrom` atau `{{csrf_field .}}` bekerja seperti sebelumnya. | Untuk membuat halaman publik tanpa cookie di app lama, di layout tulis `{{if not (index . "Public")}}<meta name="csrf-token" content="{{csrf_token .}}">{{end}}` dan kirim `"Public": true` dari handler. |
+| Respons yang membawa cookie atau token CSRF tidak lagi boleh `Cache-Control: public`; diubah jadi `private`. | Hanya berlaku kalau handler sendiri memasang `public` atau `s-maxage`. | Tidak ada. |
+| `{{._csrf}}` sekarang nilai yang bisa dicetak, bukan `string`. | `{{eq ._csrf "..."}}` di template tidak jalan lagi. | Pakai `{{csrf_token .}}`. |
+| Tabel baru `panel_settings` (lewat `panel.RegisterMigrations()`). | `arves migrate:status` menampilkan satu migrasi belum jalan. | `arves migrate`. |
+| Fitur baru opsional: `arves time:utc`, `Schema.HasTable`, `panel.ImageInput`/`FileInput`, `panel.Settings`, `c.StoreUpload`, `web.PeekSession`. | Tidak ada sampai dipakai. | Lihat README. App yang punya perintah sendiri bernama `time:utc` tetap memakai miliknya. |

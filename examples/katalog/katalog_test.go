@@ -33,7 +33,10 @@ func setup(t *testing.T) (*foundation.App, *arvestest.Client) {
 
 func TestPublicPages(t *testing.T) {
 	_, c := setup(t)
-	c.Get("/").AssertOK().AssertSee("Kopi Susu Gula Aren", "<title>", `rel="canonical"`)
+	home := c.Get("/").AssertOK().AssertSee("Kopi Susu Gula Aren", "<title>", `rel="canonical"`)
+	if ck := home.Header.Get("Set-Cookie"); ck != "" {
+		t.Errorf("a new visitor of a public page got a cookie: %s", ck)
+	}
 	c.Get("/?q=teh").AssertOK().AssertSee("Teh").AssertDontSee("Croissant")
 	c.Get("/?kategori=roti").AssertOK().AssertSee("Croissant")
 	c.Get("/").AssertSee("Berikutnya", "page=2").AssertDontSee("Sebelumnya")

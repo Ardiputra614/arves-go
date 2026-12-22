@@ -200,6 +200,28 @@ undone, err := migrate.Down(ctx, app.DB, 1) // batalkan batch terakhir
 
 Tipe kolom dipetakan per database (misalnya `DateTime` menjadi `TIMESTAMPTZ` di PostgreSQL dan `DATETIME(6)` di MySQL). `ForeignID(...).Constrained()` membuat foreign key sungguhan. `UniqueActive("email")` membuat index unik yang mengabaikan baris terhapus.
 
+Memakai database yang sudah ada? `s.HasTable` membuat migrasi melewati tabel yang sudah ada:
+
+```go
+if ok, err := s.HasTable("users"); err != nil || ok {
+    return err
+}
+```
+
+**Data lama berjam lokal (misalnya WIB).** ARVES GO menyimpan waktu dalam UTC. Pindahkan data lama sekali saja:
+
+```bash
+arves time:utc --from=+07:00         # hanya menampilkan: tabel, kolom, contoh sebelum dan sesudah
+arves backup:run                     # lalu hentikan app
+arves time:utc --from=+07:00 --yes   # ubah semua tabel dalam satu transaksi
+```
+
+- Untuk MySQL, MariaDB, PostgreSQL dan SQL Server. Kolom `DATE`, nilai kosong dan tahun sebelum 1901 tidak diubah.
+- `TIMESTAMPTZ` dan `DATETIMEOFFSET` sudah menyimpan zona, jadi dilewati kecuali diberi `--include-zoned`.
+- `--skip=tabel,tabel.kolom` melewati yang sudah UTC. Tabel buatan framework otomatis dilewati.
+- Hanya bisa sekali: tandanya disimpan di tabel `arves_flags`. Jangan dijalankan kalau data sudah pernah diubah dengan cara lain.
+- Offset tetap, jadi tidak cocok untuk zona yang punya daylight saving.
+
 ### Seeder dan factory
 
 ```go
@@ -241,6 +263,7 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 | `arves make:event`, `make:channel` | event realtime dan aturan siapa yang boleh mendengar channel |
 | `arves make:view produk/index`, `make:component`, `make:widget` | halaman, komponen, kartu angka di dasbor ARVES Panel |
 | `arves migrate:fresh [--seed]` | hapus semua tabel lalu migrasi ulang; ditolak di production kecuali `--force` |
+| `arves time:utc --from=+07:00 [--yes]` | pindahkan waktu data lama ke UTC, sekali saja |
 | `arves model:prune` | hapus permanen data soft delete yang lebih tua dari `database.Prunable[T](hari)` |
 | `arves queue:failed`, `queue:retry <id...\|all>` | lihat dan ulangi job yang gagal |
 | `arves schedule:list`, `schedule:run` | daftar jadwal dengan waktu berikutnya; jalankan yang jatuh tempo (untuk cron sistem) |
@@ -296,6 +319,15 @@ Di view:
 ### Sesi, CSRF dan flash
 
 Saat bukan mode API, setiap request punya sesi di cookie terenkripsi (HttpOnly, SameSite=Lax, Secure di production). `c.Session().Put/Get/Forget/Flash`, dan `Regenerate()` saat login atau logout. POST, PUT, PATCH dan DELETE wajib membawa token CSRF lewat `{{csrf_field .}}` atau header `X-CSRF-Token` (untuk htmx, ambil dari `<meta name="csrf-token">`). Tanpa token, jawabannya 419. Klien API yang memakai header `Authorization: Bearer ...` tanpa cookie sesi tidak butuh token CSRF, karena browser tidak pernah menambah header itu sendiri. Browser yang punya cookie sesi tetap wajib membawa token walau ada header Bearer.
+
+**Halaman publik bisa di-cache.** Pengunjung baru baru diberi cookie kalau memang perlu: ada yang disimpan atau di-flash, token CSRF ditulis ke halaman, atau handler memanggil `c.Session()`. Untuk halaman tanpa form POST, kirim `"Public": true` supaya layout bawaan tidak menulis `<meta name="csrf-token">`:
+
+```go
+c.SetHeader("Cache-Control", "public, max-age=300")
+return c.View("home", web.Map{"Title": "Toko", "Public": true})
+```
+
+Kalau respons itu ternyata membawa cookie atau token, framework mengubahnya jadi `private` supaya tidak tersimpan di cache bersama. Untuk sekadar membaca sesi tanpa membuat cookie, pakai `web.PeekSession(c.Context())`. Jangan cache bersama halaman yang isinya berbeda per pengguna (nama, keranjang).
 
 ### Lainnya
 
@@ -434,6 +466,8 @@ p.AddStat(panel.Stat{Label: "Produk", Icon: "package", Value: countProducts})
 p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 ```
 
+- **Upload file:** `panel.ImageInput("photo").Dir("products")` dan `panel.FileInput("brief")` (gambar dan PDF; atur `Types` dan `MaxSize`, bawaan 2 MB). Kolomnya menyimpan nama file acak. Bawaannya file disimpan privat di `storage/uploads` dan hanya bisa dibuka pengguna panel. Untuk file yang dilihat pengunjung, isi `panel.Config{Disk: storage.Local{Root: "public/uploads", BaseURL: "/uploads"}}` atau disk S3. File lama tidak dihapus saat diganti.
+- **Halaman pengaturan:** `p.AddSettings(panel.Settings{Form: ...})` sebelum `Mount`, lalu baca nilainya dengan `panel.Setting(ctx, app.DB, "shop_name", "Toko")` atau `panel.AllSettings`. Butuh `panel.RegisterMigrations()` dan `arves migrate` (tabel `panel_settings`). Aturan `settings.view` dan `settings.update` dipakai jika didefinisikan.
 - **Pilihan dari tabel:** `panel.Select("category_id").OptionsFrom(loadCategories)` memuat pilihan setiap form dibuka, jadi kategori baru langsung muncul.
 - **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
 - **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.

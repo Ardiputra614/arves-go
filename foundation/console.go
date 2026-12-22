@@ -27,7 +27,7 @@ import (
 // Start runs the command given on the command line, or the web server when
 // there is none. The arves CLI calls the app this way, for example
 // `go run . migrate`. Commands: serve, migrate, migrate:rollback [steps],
-// migrate:status, db:seed [name...], route:list.
+// migrate:status, db:seed [name...], route:list, time:utc --from=+07:00.
 func (a *App) Start() error {
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "serve" {
@@ -94,6 +94,11 @@ func (a *App) Start() error {
 			fmt.Println("rolled back", n)
 		}
 		return err
+	case "time:utc":
+		if err := needDB(); err != nil {
+			return err
+		}
+		return timeUTC(ctx, a.DB, args[1:])
 	case "migrate:status":
 		if err := needDB(); err != nil {
 			return err
@@ -296,6 +301,64 @@ func (a *App) Start() error {
 		return nil
 	}
 	return errs.New("ARV-CLI-001", args[0])
+}
+
+// timeUTC shows, and with --yes does, the one-time move of old local times to
+// UTC: time:utc --from=+07:00 [--skip=table,table.column] [--include-zoned].
+func timeUTC(ctx context.Context, db *database.DB, args []string) error {
+	o := migrate.UTCOptions{}
+	from := ""
+	for _, s := range args {
+		switch {
+		case s == "--yes":
+			o.Apply = true
+		case s == "--include-zoned":
+			o.Zoned = true
+		case strings.HasPrefix(s, "--from="):
+			from = strings.TrimPrefix(s, "--from=")
+		case strings.HasPrefix(s, "--skip="):
+			o.Skip = append(o.Skip, strings.Split(strings.TrimPrefix(s, "--skip="), ",")...)
+		default:
+			return errs.New("ARV-CLI-001", "time:utc "+s)
+		}
+	}
+	offset, err := migrate.ParseOffset(from)
+	if err != nil {
+		return err
+	}
+	o.Offset = offset
+	tables, err := migrate.ConvertToUTC(ctx, db, o)
+	if len(tables) > 0 {
+		if ferr := printUTC(tables); err == nil {
+			err = ferr
+		}
+	}
+	if err != nil {
+		if o.Apply {
+			fmt.Println("nothing was changed")
+		}
+		return err
+	}
+	if !o.Apply {
+		fmt.Println("\nNothing was changed. If NEWEST NOW is local time and AFTER is UTC, make a backup")
+		fmt.Println("(backup:run), stop the app, then run the same command with --yes. It runs only once.")
+		return nil
+	}
+	fmt.Println("done: the old times are now in UTC")
+	return nil
+}
+
+func printUTC(tables []migrate.UTCTable) error {
+	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(w, "TABLE\tROWS\tCOLUMNS\tNEWEST NOW\tAFTER")
+	for _, t := range tables {
+		if t.Skipped != "" {
+			fmt.Fprintf(w, "%s\t-\tskipped: %s\t\t\n", t.Name, t.Skipped)
+			continue
+		}
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", t.Name, t.Rows, strings.Join(t.Columns, ", "), t.Before, t.After)
+	}
+	return w.Flush()
 }
 
 func hasFlag(args []string, flag string) bool {

@@ -441,6 +441,42 @@ var catalog = map[string]entry{
 			Fix:     "tambah fungsi Down yang membalik Up.",
 		},
 	},
+	"ARV-MIG-004": {
+		EN: Text{
+			Message: "time:utc cannot run: %s",
+			Cause:   "only an explicit offset on MySQL, MariaDB, PostgreSQL or SQL Server is supported.",
+			Fix:     "use time:utc --from=+07:00 (your old server's offset); see docs/upgrade.md.",
+		},
+		ID: Text{
+			Message: "time:utc tidak bisa dijalankan: %s",
+			Cause:   "hanya offset yang jelas di MySQL, MariaDB, PostgreSQL atau SQL Server yang didukung.",
+			Fix:     "pakai time:utc --from=+07:00 (offset server lama); lihat docs/upgrade.md.",
+		},
+	},
+	"ARV-MIG-005": {
+		EN: Text{
+			Message: "times were already converted on %s",
+			Cause:   "running time:utc twice would move every time value a second time.",
+			Fix:     "nothing to do. To undo, restore the backup you made before converting.",
+		},
+		ID: Text{
+			Message: "waktu sudah pernah diubah pada %s",
+			Cause:   "menjalankan time:utc dua kali akan menggeser semua waktu sekali lagi.",
+			Fix:     "tidak perlu apa-apa. Untuk membatalkan, pulihkan backup sebelum diubah.",
+		},
+	},
+	"ARV-MIG-006": {
+		EN: Text{
+			Message: "table %q is not safe to convert: %s",
+			Cause:   "time:utc changes all tables in one transaction, or nothing.",
+			Fix:     "fix the table, or leave it out with --skip=NAME and convert it yourself.",
+		},
+		ID: Text{
+			Message: "tabel %q belum aman diubah: %s",
+			Cause:   "time:utc mengubah semua tabel dalam satu transaksi, atau tidak sama sekali.",
+			Fix:     "perbaiki tabelnya, atau lewati dengan --skip=NAMA lalu ubah sendiri.",
+		},
+	},
 	"ARV-SEED-001": {
 		EN: Text{
 			Message: "seeder %q does not exist",

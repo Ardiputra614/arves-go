@@ -3,8 +3,10 @@ package web
 import (
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -23,32 +25,37 @@ var extFor = map[string]string{
 	"application/pdf": ".pdf", "text/plain; charset=utf-8": ".txt", "application/zip": ".zip",
 }
 
-// SaveUpload stores the uploaded file of a form field in dir and returns the
-// new file name. It checks the real file type from its first bytes (not the
-// name or the browser's claim), limits the size, and picks a random name, so
-// an upload cannot overwrite files or run as a script. Keep dir outside public/.
-func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, error) {
-	if rules.MaxSize <= 0 {
-		rules.MaxSize = 2 << 20
-	}
-	fail := func(msg string) error {
-		e := validate.Errors{}
-		e.Add(field, msg)
-		return e
-	}
+// openUpload checks the file of a form field and picks a new random name for
+// it. The caller closes the file.
+func (c *Context) openUpload(field string, rules UploadRules) (multipart.File, string, error) {
+	fail := func(msg string) error { return uploadError(field, msg) }
 	f, h, err := c.Request.FormFile(field)
 	if err != nil {
 		if errors.Is(err, http.ErrMissingFile) {
-			return "", fail("is required")
+			return nil, "", fail("is required")
 		}
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			return "", fail("is too large") // the whole request passed BodyLimit
+			return nil, "", fail("is too large") // the whole request passed BodyLimit
 		}
-		return "", fail("could not be read")
+		return nil, "", fail("could not be read")
 	}
-	defer f.Close()
-	if h.Size > rules.MaxSize {
+	name, err := checkFile(f, h.Size, rules, fail)
+	if err != nil {
+		f.Close()
+		return nil, "", err
+	}
+	return f, name, nil
+}
+
+func uploadError(field, msg string) error {
+	e := validate.Errors{}
+	e.Add(field, msg)
+	return e
+}
+
+func checkFile(f multipart.File, size int64, rules UploadRules, fail func(string) error) (string, error) {
+	if size > rules.MaxSize {
 		return "", fail("is too large")
 	}
 	head := make([]byte, 512)
@@ -71,14 +78,29 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
-	}
 	ext := extFor[kind]
 	if ext == "" {
 		ext = ".bin"
 	}
-	name := secure.RandomToken(16) + ext
+	return secure.RandomToken(16) + ext, nil
+}
+
+// SaveUpload stores the uploaded file of a form field in dir and returns the
+// new file name. It checks the real file type from its first bytes (not the
+// name or the browser's claim), limits the size, and picks a random name, so
+// an upload cannot overwrite files or run as a script. Keep dir outside public/.
+func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, error) {
+	if rules.MaxSize <= 0 {
+		rules.MaxSize = 2 << 20
+	}
+	f, name, err := c.openUpload(field, rules)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
 	out, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
 	if err != nil {
 		return "", err
@@ -87,13 +109,36 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 	// trusted on its own.
 	written, err := io.Copy(out, io.LimitReader(f, rules.MaxSize+1))
 	if err == nil && written > rules.MaxSize {
-		err = fail("is too large")
+		err = uploadError(field, "is too large")
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		os.Remove(out.Name())
+		return "", err
+	}
+	return name, nil
+}
+
+// StoreUpload is SaveUpload for a storage disk (a local folder or S3): the
+// same checks, and it returns the stored name, such as "products/Ab3x.jpg".
+//
+//	name, err := c.StoreUpload("photo", disk, "products",
+//	    web.UploadRules{Types: []string{"image/jpeg", "image/png"}})
+func (c *Context) StoreUpload(field string, disk interface {
+	Put(name string, r io.Reader) error
+}, dir string, rules UploadRules) (string, error) {
+	if rules.MaxSize <= 0 {
+		rules.MaxSize = 2 << 20
+	}
+	f, name, err := c.openUpload(field, rules)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	name = path.Join(dir, name)
+	if err := disk.Put(name, io.LimitReader(f, rules.MaxSize+1)); err != nil {
 		return "", err
 	}
 	return name, nil

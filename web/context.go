@@ -105,8 +105,8 @@ func (c *Context) View(name string, data Map) error {
 	if _, ok := data["Request"]; !ok {
 		data["Request"] = c.Request
 	}
-	if sess := SessionFrom(c.Request.Context()); sess != nil {
-		data["_csrf"] = sess.Token
+	if sess := PeekSession(c.Request.Context()); sess != nil {
+		data["_csrf"] = csrfToken{sess}
 		data["_old"], _ = sess.Flashed("_old").(map[string]any)
 		data["_errors"] = flashedErrors(sess.Flashed("_errors"))
 		data["_flash"] = sess.old

@@ -38,6 +38,7 @@ Usage:
   arves migrate:status
   arves migrate:fresh [--seed]     drop every table and migrate again (refused in production)
   arves db:seed [name...]
+  arves time:utc --from=+07:00     move old local times to UTC (preview; --yes runs once)
   arves model:prune                remove old soft deleted rows (database.Prunable)
   arves route:list
   arves queue:work                 process background jobs (QUEUE_DRIVER=database)

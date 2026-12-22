@@ -100,7 +100,7 @@ func PasswordConfirmed(confirmPath string, within time.Duration) func(http.Handl
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s := web.SessionFrom(r.Context())
+			s := web.PeekSession(r.Context())
 			if s != nil {
 				var at int64
 				switch v := s.Get(confirmedKey).(type) {

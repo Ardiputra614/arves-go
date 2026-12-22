@@ -60,6 +60,9 @@ type Config struct {
 	Disk storage.Disk
 	// LogoutPath is where the Keluar button posts to; default "/logout".
 	LogoutPath string
+	// Home is your own dashboard, for example "/admin/ringkasan". The panel
+	// then sends its first page there and shows no dashboard of its own.
+	Home string
 	// Changed runs after every change made in the panel, for example to empty
 	// a cache of what the public pages show.
 	Changed func(ctx context.Context) error
@@ -114,6 +117,7 @@ type resource interface {
 type resInfo struct {
 	Slug, Label, Singular, Icon string
 	NoCreate                    bool
+	Href, Ability               string // links only
 }
 
 // New makes a panel for app.
@@ -143,6 +147,65 @@ func New(app *foundation.App, cfg Config) *Panel {
 		Funcs: template.FuncMap{"icon": icon, "path": func() string { return cfg.Path }},
 	})
 	return p
+}
+
+// Link is a menu item that opens a page of your own.
+type Link struct {
+	Label, Href, Icon string
+	// Ability hides the link from users who may not open the page; "" shows
+	// it to everyone in the panel. The page itself must check as well.
+	Ability string
+}
+
+// AddLink adds a page of your own to the menu, between the resources in the
+// order they are added.
+func (p *Panel) AddLink(l Link) { p.resources = append(p.resources, link(l)) }
+
+type link Link
+
+func (l link) info() resInfo {
+	return resInfo{Label: l.Label, Icon: l.Icon, Href: l.Href, Ability: l.Ability, NoCreate: true}
+}
+func (l link) mount(*router.Router, *Panel) {}
+
+// MenuItem is one item of the panel's menu.
+type MenuItem struct {
+	Href, Label, Icon string
+	Active            bool
+}
+
+// Menu lists the items this user may open, so pages of your own can show the
+// same menu as the panel.
+func (p *Panel) Menu(c *web.Context) []MenuItem {
+	home := p.cfg.Path
+	if p.cfg.Home != "" {
+		home = p.cfg.Home
+	}
+	items := []MenuItem{{Href: home, Label: "Dasbor", Icon: "dashboard"}}
+	for _, r := range p.resources {
+		i := r.info()
+		if i.Href == "" {
+			i.Href, i.Ability = p.cfg.Path+"/"+i.Slug, i.Slug+".view"
+		}
+		if i.Ability == "" || allowed(c, i.Ability) {
+			items = append(items, MenuItem{Href: i.Href, Label: i.Label, Icon: i.Icon})
+		}
+	}
+	if p.cfg.Account != nil {
+		items = append(items, MenuItem{Href: p.cfg.Path + "/account", Label: "Akun", Icon: "user"})
+	}
+	// The longest match wins: /admin/blog/comments is not /admin/blog.
+	on, path := -1, c.Request.URL.Path
+	for i, it := range items {
+		below := it.Href != p.cfg.Path && strings.HasPrefix(path, it.Href+"/")
+		if (path == it.Href || below) && (on < 0 || len(it.Href) > len(items[on].Href)) {
+			on = i
+		}
+	}
+	if on >= 0 {
+		items[on].Active = true
+	}
+	return items
 }
 
 // AddStat adds a number card to the dashboard.
@@ -241,33 +304,18 @@ func (p *Panel) warnOpen() {
 	}
 }
 
-type navItem struct {
-	Href, Label, Icon string
-	Active            bool
-}
-
 type paletteItem struct{ Href, Label, Icon string }
 
 func (p *Panel) page(c *web.Context, name string, data web.Map) error {
-	cur := strings.TrimPrefix(c.Request.URL.Path, p.cfg.Path)
-	nav := []navItem{{Href: p.cfg.Path, Label: "Dasbor", Icon: "dashboard", Active: cur == "" || cur == "/"}}
-	palette := []paletteItem{{p.cfg.Path, "Buka Dasbor", "dashboard"}}
-	for _, r := range p.resources {
-		i := r.info()
-		if !allowed(c, i.Slug+".view") {
-			continue
-		}
-		href := p.cfg.Path + "/" + i.Slug
-		nav = append(nav, navItem{href, i.Label, i.Icon, cur == "/"+i.Slug || strings.HasPrefix(cur, "/"+i.Slug+"/")})
-		palette = append(palette, paletteItem{href, "Buka " + i.Label, i.Icon})
-		if !i.NoCreate && allowed(c, i.Slug+".create") {
-			palette = append(palette, paletteItem{href + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
-		}
+	nav := p.Menu(c)
+	var palette []paletteItem
+	for _, it := range nav {
+		palette = append(palette, paletteItem{it.Href, "Buka " + it.Label, it.Icon})
 	}
-	if p.cfg.Account != nil {
-		href := p.cfg.Path + "/account"
-		nav = append(nav, navItem{href, "Akun", "user", cur == "/account"})
-		palette = append(palette, paletteItem{href, "Buka Akun", "user"})
+	for _, r := range p.resources {
+		if i := r.info(); !i.NoCreate && allowed(c, i.Slug+".view") && allowed(c, i.Slug+".create") {
+			palette = append(palette, paletteItem{p.cfg.Path + "/" + i.Slug + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
+		}
 	}
 	data["Panel"] = p.cfg
 	data["Nav"] = nav
@@ -305,6 +353,9 @@ type chartView struct {
 }
 
 func (p *Panel) dashboard(c *web.Context) error {
+	if p.cfg.Home != "" {
+		return c.Redirect(p.cfg.Home)
+	}
 	ctx := c.Context()
 	var stats []statView
 	for _, s := range p.stats {

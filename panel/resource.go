@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/router"
@@ -73,6 +74,9 @@ func Add[T any](p *Panel, r Resource[T]) {
 	if r.PerPage <= 0 {
 		r.PerPage = 15
 	}
+	for _, f := range r.Form {
+		f.whole = isWhole(r.typ, f.Col)
+	}
 	r.panel = p
 	p.resources = append(p.resources, &r)
 }
@@ -94,6 +98,8 @@ func (r *Resource[T]) db() *database.DB {
 	}
 	return r.panel.App.DB
 }
+
+func (r *Resource[T]) zone() *time.Location { return r.panel.App.Config.Location() }
 
 // query starts every read and every action on existing records, so Scope
 // holds everywhere. Grouped keeps an OrWhere in Scope together: "id = ?"
@@ -220,7 +226,7 @@ func (r *Resource[T]) index(c *web.Context) error {
 		id, _ := strconv.ParseInt(getString(rv, "id"), 10, 64)
 		rw := row{ID: id, Trashed: r.soft && getString(rv, "deleted_at") != ""}
 		for _, col := range r.Table {
-			raw := getString(rv, col.Col)
+			raw := textIn(rv, col.Col, r.zone())
 			text := raw
 			switch col.kind {
 			case "money":
@@ -303,7 +309,7 @@ func (r *Resource[T]) export(c *web.Context) error {
 			rv := reflect.ValueOf(it)
 			line := []string{getString(rv, "id")}
 			for _, col := range r.Table {
-				line = append(line, csvSafe(getString(rv, col.Col)))
+				line = append(line, csvSafe(textIn(rv, col.Col, r.zone())))
 			}
 			w.Write(line)
 		}
@@ -329,7 +335,7 @@ func (r *Resource[T]) formPage(c *web.Context, item reflect.Value, id int64, val
 		values = map[string]string{}
 		for _, f := range r.Form {
 			if item.IsValid() {
-				values[f.Col] = getString(item, f.Col)
+				values[f.Col] = textIn(item, f.Col, r.zone())
 			} else if f.def != nil {
 				values[f.Col] = f.def()
 			}
@@ -377,6 +383,8 @@ func (r *Resource[T]) fill(c *web.Context, item reflect.Value, id int64) (values
 		if errs[f.Col] == "" {
 			if err := setString(item, f.Col, values[f.Col]); err != nil {
 				errs[f.Col] = "format salah"
+			} else if v, ok := fieldByCol(item, f.Col); f.local && ok {
+				atMidnight(v, r.zone())
 			}
 		}
 	}

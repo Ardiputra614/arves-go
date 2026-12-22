@@ -26,6 +26,9 @@ func (p *Panel) fieldViews(fields []*Field, values, errs map[string]string) []fi
 	out := make([]fieldView, 0, len(fields))
 	for _, f := range fields {
 		v := fieldView{Field: f, Value: values[f.Col], Error: errs[f.Col]}
+		if f.kind == "money" && v.Error == "" {
+			v.Value = strings.Replace(v.Value, ".", ",", 1) // rupiah decimals
+		}
 		if f.isFile() {
 			v.Accept = strings.Join(f.types, ",")
 			if v.Value != "" {
@@ -95,6 +98,8 @@ func readForm(c *web.Context, fields []*Field, current func(col string) string) 
 		}
 		if msg := f.check(values[f.Col]); msg != "" {
 			errs[f.Col] = msg
+		} else if f.kind == "number" || f.kind == "money" {
+			values[f.Col] = f.number(values[f.Col])
 		}
 	}
 	return values, errs, nil

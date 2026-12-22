@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,8 @@ type Field struct {
 	from     string // slug: column to make it from
 	unique   bool
 	rule     func(v string) string
+	whole    bool // number, money: the column holds whole numbers
+	local    bool // date: midnight in the app's time zone
 }
 
 func field(col, kind string) *Field { return &Field{Col: col, kind: kind} }
@@ -125,17 +128,23 @@ func TextInput(col string) *Field { return field(col, "text") }
 // EmailInput is an email input.
 func EmailInput(col string) *Field { return field(col, "email") }
 
-// NumberInput is a number input.
+// NumberInput is a number input. Decimals may be typed as 2,5 or 2.5.
 func NumberInput(col string) *Field { return field(col, "number") }
 
-// MoneyInput is a rupiah input that accepts 125.000.
+// MoneyInput is a rupiah input that accepts 125.000 and 1.250,50.
 func MoneyInput(col string) *Field { return field(col, "money") }
 
 // Textarea is a multi-line text input.
 func Textarea(col string) *Field { return field(col, "textarea") }
 
-// DateInput is a date input.
+// DateInput is a date input for a column that holds a plain date. Add Local
+// when the column holds a moment.
 func DateInput(col string) *Field { return field(col, "date") }
+
+// Local makes a DateInput mean midnight in APP_TIMEZONE instead of a plain
+// date. Use it for columns that are compared with the clock, such as
+// valid_from.
+func (f *Field) Local() *Field { f.local = true; return f }
 
 // Toggle is an on/off switch.
 func Toggle(col string) *Field { return field(col, "toggle") }
@@ -270,15 +279,19 @@ func (f *Field) check(v string) string {
 	}
 	switch f.kind {
 	case "number", "money":
-		n, err := strconv.ParseFloat(strings.ReplaceAll(v, ".", ""), 64)
+		v = f.number(v)
+		n, err := strconv.ParseFloat(v, 64)
 		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return "harus angka"
 		}
+		if f.whole && strings.Contains(v, ".") {
+			return "harus bilangan bulat"
+		}
 		if f.min != nil && n < *f.min {
-			return fmt.Sprintf("minimal %v", *f.min)
+			return "minimal " + strconv.FormatFloat(*f.min, 'f', -1, 64)
 		}
 		if f.max != nil && n > *f.max {
-			return fmt.Sprintf("maksimal %v", *f.max)
+			return "maksimal " + strconv.FormatFloat(*f.max, 'f', -1, 64)
 		}
 	case "select":
 		ok := false
@@ -305,6 +318,20 @@ func (f *Field) check(v string) string {
 		return f.rule(v)
 	}
 	return ""
+}
+
+// thousands matches a number written with dots between the thousands.
+var thousands = regexp.MustCompile(`^-?\d{1,3}(\.\d{3})+(,\d+)?$`)
+
+// number turns what was typed into the number Go and SQL write: 125.000
+// becomes 125000 and 2,5 becomes 2.5. In a column with decimals, 1.500 in a
+// NumberInput stays one and a half; rupiah are always 1500.
+func (f *Field) number(v string) string {
+	v = strings.TrimSpace(v)
+	if (f.kind == "money" || f.whole) && thousands.MatchString(v) {
+		v = strings.ReplaceAll(v, ".", "")
+	}
+	return strings.Replace(v, ",", ".", 1)
 }
 
 // Filter narrows the list.
@@ -378,7 +405,32 @@ func hasCol(t reflect.Type, col string) bool {
 	return ok
 }
 
-func getString(v reflect.Value, col string) string {
+// isWhole reports whether the column holds whole numbers.
+func isWhole(t reflect.Type, col string) bool {
+	f, ok := fieldByCol(reflect.New(t).Elem(), col)
+	if !ok {
+		return false
+	}
+	ft := f.Type()
+	if ft.Kind() == reflect.Pointer {
+		ft = ft.Elem()
+	}
+	return ft.Kind() >= reflect.Int && ft.Kind() <= reflect.Uint64
+}
+
+// getString reads a column as text. A moment gives its day in UTC; see dayIn.
+func getString(v reflect.Value, col string) string { return textIn(v, col, time.UTC) }
+
+// dayIn is the date of t for someone in loc. A plain date is midnight UTC and
+// is the same day everywhere.
+func dayIn(t time.Time, loc *time.Location) string {
+	if u := t.UTC(); u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0 {
+		return u.Format("2006-01-02")
+	}
+	return t.In(loc).Format("2006-01-02")
+}
+
+func textIn(v reflect.Value, col string, loc *time.Location) string {
 	f, ok := fieldByCol(v, col)
 	if !ok {
 		return ""
@@ -394,7 +446,11 @@ func getString(v reflect.Value, col string) string {
 		if x.IsZero() {
 			return ""
 		}
-		return x.Format("2006-01-02")
+		return dayIn(x, loc)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'f', -1, 32)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
 	case bool:
 		if x {
 			return "1"
@@ -436,7 +492,7 @@ func assign(f reflect.Value, s string) error {
 			f.SetInt(0)
 			return nil
 		}
-		n, err := strconv.ParseInt(strings.ReplaceAll(s, ".", ""), 10, 64)
+		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			return err
 		}
@@ -449,7 +505,7 @@ func assign(f reflect.Value, s string) error {
 			f.SetFloat(0)
 			return nil
 		}
-		n, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64)
+		n, err := strconv.ParseFloat(s, 64)
 		if err != nil {
 			return err
 		}
@@ -484,4 +540,17 @@ func title(s string) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// atMidnight moves a plain date to midnight in loc.
+func atMidnight(v reflect.Value, loc *time.Location) {
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return
+		}
+		v = v.Elem()
+	}
+	if t, ok := v.Interface().(time.Time); ok && !t.IsZero() {
+		v.Set(reflect.ValueOf(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).UTC()))
+	}
 }

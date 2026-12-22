@@ -176,11 +176,7 @@ func (s *Settings) save(c *web.Context) error {
 		return s.page(c, values, errs)
 	}
 	for _, f := range s.Form {
-		v := strings.TrimSpace(values[f.Col])
-		if f.kind == "money" {
-			v = strings.ReplaceAll(v, ".", "")
-		}
-		values[f.Col] = v
+		values[f.Col] = strings.TrimSpace(values[f.Col])
 	}
 	if s.Store != nil {
 		err = s.Store(ctx, values)

@@ -368,7 +368,25 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 - **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
 - **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
-- **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR. Untuk login pakai `step, ok := auth.VerifyTOTPStep(secret, kode, u.TOTPLastStep)` lalu simpan `step` (kolom BIGINT, mulai 0), sehingga kode yang sudah dipakai tidak bisa dipakai lagi. `auth.VerifyTOTP` tetap ada untuk cek sekali tanpa riwayat. Simpan secret di kolom `secure.Encrypted`.
+- **2FA siap pakai:** `auth.RegisterTwoFactorMigrations()` membuat tabel `user_two_factors` (tabel users tidak berubah). Menyalakan: `auth.SetupTwoFactor` (secret untuk QR), lalu `auth.EnableTwoFactor(ctx, db, id, kode)` yang memberi 8 kode cadangan. Saat login, setelah password benar:
+
+```go
+if on, err := auth.TwoFactorOn(ctx, db, u.ID); err != nil {
+    return err
+} else if on {
+    auth.BeginTwoFactor(c, u.ID, 0) // belum masuk: auth.ID(c) tetap 0
+    return c.Redirect("/login/kode")
+}
+auth.Login(c, u.ID)
+
+// di halaman kode
+id, ok := auth.PendingTwoFactor(c)                       // !ok: kembali ke /login
+ok, err := auth.CheckTwoFactor(ctx, app.DB, id, f.Kode)  // kode aplikasi atau kode cadangan
+if ok { auth.FinishTwoFactor(c) }
+```
+
+  Setiap kode hanya berlaku sekali. Setelah 5 kode salah berturut-turut, `CheckTwoFactor` mengembalikan `auth.ErrTwoFactorPaused` selama 15 menit untuk pengguna itu. `auth.DisableTwoFactor` mematikannya (minta password dulu).
+- **2FA dengan penyimpanan sendiri:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR. Untuk login pakai `step, ok := auth.VerifyTOTPStep(secret, kode, u.TOTPLastStep)` lalu simpan `step` (kolom BIGINT, mulai 0), sehingga kode yang sudah dipakai tidak bisa dipakai lagi. `auth.VerifyTOTP` tetap ada untuk cek sekali tanpa riwayat. Simpan secret di kolom `secure.Encrypted`.
 
 ### Keamanan akun lainnya
 
@@ -753,7 +771,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 - `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
-- Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
+- Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`, 2FA siap pakai di `auth/twofactor.go`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.
 - Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
@@ -1161,6 +1179,7 @@ Dari pemeriksaan app nyata yang memakai ARVES GO.
 | 3 | Password lebih dari 72 byte lolos formulir lalu menjadi error 500. | `auth.Hash`, stub `make:auth` | FIXED: aturan `maxbytes`, `auth.ErrPasswordTooLong`. | TestLongPasswordIsAMessageNotAnErrorPage |
 | 4 | Email lupa password dikirim di dalam request, jadi lama jawaban menunjukkan email yang terdaftar. | stub `make:auth` | FIXED: `app.MailLater`, isi email dienkripsi di antrean. | TestMailLaterDoesNotWaitForTheMailServer, TestMailLaterEncryptsTheJob |
 | 5 | Reset password di app baru tidak mengeluarkan perangkat lain. | stub `make:auth` | FIXED: `auth.Track` dan `auth.LogoutEverywhere` terpasang. | app hasil `make:auth` dibangun di CI |
+| 6 | 2FA hanya berupa fungsi hitung kode; setiap app harus membuat sendiri langkah login, kode sekali pakai, dan batas tebakan. | `auth` | FIXED: `auth/twofactor.go` (tabel sendiri, secret terenkripsi, jeda 15 menit setelah 5 kode salah). | `tests/twofactor_test.go` |
 
 ## Nilai per modul
 
@@ -1414,6 +1433,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 ## Login dan akses
 
 - [ ] Password memakai `auth.Hash` (bcrypt), dan formulir password baru memakai `maxbytes=72`.
+- [ ] Akun admin memakai 2FA (`auth.TwoFactorOn`, `auth.CheckTwoFactor`, lihat README).
 - [ ] Pengguna yang bisa diblokir dijaga dengan `auth.Active`, supaya langsung keluar saat dinonaktifkan.
 - [ ] Email lupa password dikirim lewat `app.MailLater`, supaya lama jawaban tidak menunjukkan email yang terdaftar.
 - [ ] 2FA memakai `auth.VerifyTOTPStep` dan menyimpan langkah terakhir, supaya kode tidak bisa dipakai ulang.
@@ -1980,4 +2000,4 @@ Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
 | `auth.Hash` mengembalikan `auth.ErrPasswordTooLong` untuk password lebih dari 72 byte. | Sebelumnya juga gagal, dengan error dari bcrypt. | Pakai `maxbytes=72` di formulir password baru. |
 | `arves make:auth` mendaftarkan tabel `user_sessions`, memasang `auth.Track`, dan reset password mengeluarkan semua perangkat. | Hanya app baru. | App lama: `auth.RegisterMigrations()`, `arves migrate`, `auth.Track(app.DB)` di grup halaman login, lalu `auth.LogoutEverywhere` di reset password. |
 | `make:auth` mengirim email lewat `app.MailLater`. | Hanya app baru. Dengan `QUEUE_DRIVER=database`, email keluar lewat `arves queue:work`. | App lama: ganti `app.Mailer.Send` dengan `app.MailLater`. |
-| Fitur baru opsional: `auth.Active`, `app.MailLater`, aturan `maxbytes`. | Tidak ada sampai dipakai. | Lihat README. |
+| Fitur baru opsional: `auth.Active`, `app.MailLater`, aturan `maxbytes`, 2FA siap pakai (`auth.TwoFactorOn`, tabel `user_two_factors` lewat `auth.RegisterTwoFactorMigrations()`). | Tidak ada sampai dipakai. | Lihat README. |

@@ -16,24 +16,30 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # GitHub refuses a Pages deployment from a job without this environment.
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
       - run: go run ./internal/docsgen -site _site
-      # GitHub Pages must be turned on once (Settings > Pages > Source: GitHub Actions).
-      # Until then the site is built but not published, and this workflow stays green.
-      - name: is GitHub Pages turned on?
+      # GitHub Pages must be set once to Settings > Pages > Source: GitHub Actions.
+      # While it is off, or set to "Deploy from a branch", the site is built but
+      # not published here, and this workflow says so instead of failing.
+      - name: is GitHub Pages set to GitHub Actions?
         id: pages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+          kind=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || true)
+          if [ "$kind" = "workflow" ]; then
             echo "on=true" >> "$GITHUB_OUTPUT"
           else
             echo "on=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::GitHub Pages is off. Turn it on in Settings > Pages > Source: GitHub Actions to publish the docs site."
+            echo "::notice::GitHub Pages source is '${kind:-off}'. Set Settings > Pages > Source: GitHub Actions to publish the docs site."
           fi
       - if: steps.pages.outputs.on == 'true'
         uses: actions/upload-pages-artifact@v3

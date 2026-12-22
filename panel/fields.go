@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/url"
@@ -21,6 +22,14 @@ type Column struct {
 	searchable bool
 	sortable   bool
 	format     func(raw string) string
+	compute    func(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
+// Computed is a column that the table does not have, such as the number of
+// products in a category. fn gets the ids of all rows shown and answers the
+// text of each, so one query is enough. It cannot be searched or sorted.
+func Computed(label string, fn func(ctx context.Context, ids []int64) (map[int64]string, error)) *Column {
+	return &Column{label: label, kind: "text", compute: fn}
 }
 
 // Text shows a column as text.

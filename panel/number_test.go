@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,10 @@ func couponPanel(t *testing.T) (*arvestest.Client, func() Coupon) {
 	p := panel.New(app, panel.Config{Home: "/admin/ringkasan"})
 	p.AddLink(panel.Link{Label: "Pesanan", Href: "/admin/pesanan", Icon: "receipt"})
 	panel.Add(p, panel.Resource[Coupon]{
-		Label: "Kupon", Table: []*panel.Column{panel.Text("code"), panel.Money("least"), panel.Date("valid_from"), panel.Text("value")},
+		Label: "Kupon", Table: []*panel.Column{panel.Text("code"), panel.Money("least"), panel.Date("valid_from"), panel.Text("value"),
+			panel.Computed("Dipakai", func(_ context.Context, ids []int64) (map[int64]string, error) {
+				return map[int64]string{ids[0]: "sudah " + strconv.Itoa(len(ids)) + " kali"}, nil
+			})},
 		Form: []*panel.Field{
 			panel.TextInput("code").Required(),
 			panel.NumberInput("value").Min(0).Max(100),
@@ -111,8 +115,8 @@ func TestPanelNumbersAndDates(t *testing.T) {
 		!it.Born.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) || !it.From.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, jakarta)) {
 		t.Fatalf("saved %+v", it)
 	}
-	c.Get("/admin/coupons").AssertOK().AssertSee("1.250.000", "2026-12-01", "2.5").AssertDontSee("e+06", "2026-11-30")
-	c.Get("/admin/coupons/export.csv").AssertSee("1250000,2026-12-01").AssertDontSee("e+06")
+	c.Get("/admin/coupons").AssertOK().AssertSee("1.250.000", "2026-12-01", "2.5", "sudah 1 kali", "Dipakai").AssertDontSee("e+06", "2026-11-30")
+	c.Get("/admin/coupons/export.csv").AssertSee("1250000,2026-12-01,2.5,sudah 1 kali", ",Dipakai").AssertDontSee("e+06")
 	c.Get("/admin/coupons/1/edit").AssertSee(`value="1250000"`, `value="2.5"`, `value="2026-12-01"`).AssertDontSee("2026-11-30")
 	c.Post("/admin/coupons/1", arvestest.Form{"code": "HEMAT", "value": "2.5", "least": "1250000", "uses": "1000", "born": "2026-12-01", "valid_from": "2026-12-01"}).AssertStatus(303)
 	if again := last(); again.Value != 2.5 || again.Least != it.Least || !again.Born.Equal(it.Born) || !again.From.Equal(it.From) {

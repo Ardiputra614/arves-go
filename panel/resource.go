@@ -220,13 +220,17 @@ func (r *Resource[T]) index(c *web.Context) error {
 	if err != nil {
 		return err
 	}
+	raws, err := r.raws(c.Context(), page.Items)
+	if err != nil {
+		return err
+	}
 	rows := make([]row, len(page.Items))
 	for i, it := range page.Items {
 		rv := reflect.ValueOf(it)
 		id, _ := strconv.ParseInt(getString(rv, "id"), 10, 64)
 		rw := row{ID: id, Trashed: r.soft && getString(rv, "deleted_at") != ""}
-		for _, col := range r.Table {
-			raw := textIn(rv, col.Col, r.zone())
+		for n, col := range r.Table {
+			raw := raws[i][n]
 			text := raw
 			switch col.kind {
 			case "money":
@@ -281,6 +285,33 @@ func (r *Resource[T]) index(c *web.Context) error {
 	return r.panel.page(c, "list", data)
 }
 
+// raws reads the columns of the list for these items, before Format.
+func (r *Resource[T]) raws(ctx context.Context, items []T) ([][]string, error) {
+	ids := make([]int64, len(items))
+	out := make([][]string, len(items))
+	for i, it := range items {
+		ids[i], _ = strconv.ParseInt(getString(reflect.ValueOf(it), "id"), 10, 64)
+		out[i] = make([]string, len(r.Table))
+	}
+	for n, col := range r.Table {
+		var computed map[int64]string
+		if col.compute != nil && len(ids) > 0 {
+			var err error
+			if computed, err = col.compute(ctx, ids); err != nil {
+				return nil, err
+			}
+		}
+		for i, it := range items {
+			if col.compute != nil {
+				out[i][n] = computed[ids[i]]
+			} else {
+				out[i][n] = textIn(reflect.ValueOf(it), col.Col, r.zone())
+			}
+		}
+	}
+	return out, nil
+}
+
 func cloneValues(v url.Values) url.Values {
 	out := url.Values{}
 	for k, vals := range v {
@@ -297,7 +328,7 @@ func (r *Resource[T]) export(c *web.Context) error {
 	}
 	q := r.filtered(c.Request.URL.Query())
 	c.SetHeader("Content-Type", "text/csv; charset=utf-8")
-	c.SetHeader("Content-Disposition", `attachment; filename="`+r.Slug+`.csv"`)
+	c.SetHeader("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(r.Slug, "/", "-")+`.csv"`)
 	w := csv.NewWriter(c.Response)
 	head := []string{"id"}
 	for _, col := range r.Table {
@@ -305,11 +336,14 @@ func (r *Resource[T]) export(c *web.Context) error {
 	}
 	w.Write(head)
 	err := q.Chunk(c.Context(), 500, func(items []T) error {
-		for _, it := range items {
-			rv := reflect.ValueOf(it)
-			line := []string{getString(rv, "id")}
-			for _, col := range r.Table {
-				line = append(line, csvSafe(textIn(rv, col.Col, r.zone())))
+		raws, err := r.raws(c.Context(), items)
+		if err != nil {
+			return err
+		}
+		for i, it := range items {
+			line := []string{getString(reflect.ValueOf(it), "id")}
+			for _, raw := range raws[i] {
+				line = append(line, csvSafe(raw))
 			}
 			w.Write(line)
 		}

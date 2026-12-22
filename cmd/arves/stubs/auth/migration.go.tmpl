@@ -21,6 +21,8 @@ func init() {
 				t.ForeignID("user_id").Constrained().OnDelete("cascade")
 				t.String("name")
 				t.String("token_hash", 64).Unique()
+				t.Text("scopes").Nullable()
+				t.String("tenant", 64).Nullable()
 				t.DateTime("last_used_at").Nullable()
 				t.DateTime("expires_at").Nullable()
 				t.Timestamps()

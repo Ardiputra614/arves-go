@@ -15,6 +15,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +38,11 @@ type Options struct {
 	Dir  string // where backup files go; default storage/backups
 	Keep int    // keep the newest N files; 0 keeps all
 	DSN  string // connection string; default DB_DSN
+	// Direct restores MySQL and MariaDB straight into the live database,
+	// statement by statement, as before staging existed. Use it only when
+	// the database user may not create databases; a failure half way then
+	// leaves some tables restored and others not.
+	Direct bool
 }
 
 func (o *Options) defaults() {
@@ -53,7 +60,9 @@ func Run(ctx context.Context, db *database.DB, o Options) (string, error) {
 	if err := os.MkdirAll(o.Dir, 0o750); err != nil {
 		return "", err
 	}
-	stamp := time.Now().UTC().Format("2006-01-02_150405")
+	// Microseconds and a random part keep two backups that start in the same
+	// second (two servers, an overlapping cron) from sharing a file name.
+	stamp := time.Now().UTC().Format("2006-01-02_150405.000000") + "-" + randomHex(3)
 	kind := db.Dialect.Name()
 	out := filepath.Join(o.Dir, fmt.Sprintf("%s_%s.%s.gz", db.Name, stamp, ext(kind)))
 	var err error
@@ -164,16 +173,19 @@ func cleanArgs(args []string) []string {
 // gzipTo writes r compressed to out. It writes to out.part first and renames
 // it at the end, so a crash or a full disk never leaves a file under the
 // final name that looks like a complete backup.
+//
+// The .part file has a unique name, so two backups running at once never
+// write into or remove each other's file, and the final name is taken with
+// a hard link, which fails instead of replacing a file that already exists.
 func gzipTo(out string, r io.Reader) error {
 	if _, err := os.Stat(out); err == nil {
 		return fmt.Errorf("backup: %s already exists", out)
 	}
-	part := out + ".part"
-	os.Remove(part)
-	f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(out), filepath.Base(out)+".*.part")
 	if err != nil {
 		return err
 	}
+	part := f.Name()
 	fail := func(err error) error {
 		f.Close()
 		os.Remove(part)
@@ -193,7 +205,17 @@ func gzipTo(out string, r io.Reader) error {
 		os.Remove(part)
 		return err
 	}
-	return os.Rename(part, out)
+	defer os.Remove(part)
+	if err := os.Link(part, out); err != nil {
+		return fmt.Errorf("backup: cannot finish %s: %w", out, err)
+	}
+	return nil
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // pgArgs passes a PostgreSQL DSN to pg_dump and pg_restore with its password
@@ -284,8 +306,19 @@ func prune(dir, conn string, keep int) error {
 // refused before anything changes. SQLite: the current database (with its
 // -wal and -shm files) is kept beside it as NAME.before-restore-TIME, and the
 // new file replaces it in one rename. PostgreSQL restores in one transaction,
-// so a failure leaves the database as it was. MySQL and MariaDB load the dump
-// statement by statement; a failure there can leave some tables restored.
+// so a failure leaves the database as it was.
+//
+// MySQL and MariaDB cannot restore a whole dump in one transaction, so the
+// dump is loaded into a new staging database first (NAME_rs_TIME). Only when
+// it loaded completely are all tables swapped in with one RENAME TABLE
+// statement, which MySQL runs as one atomic step; the old tables move to
+// NAME_old_TIME, kept so you can go back (drop it when you no longer need
+// it). A failure before the swap leaves the live database untouched and the
+// staging database is dropped. This needs the right to create databases,
+// and does not support views, triggers, procedures or events in the live
+// or dumped database (RENAME TABLE cannot move them); such a restore is
+// refused before anything changes. Options.Direct loads straight into the
+// live database instead, statement by statement, which is not atomic.
 func Restore(ctx context.Context, db *database.DB, file, target string, o Options) error {
 	o.defaults()
 	if err := Verify(file); err != nil {
@@ -317,7 +350,10 @@ func Restore(ctx context.Context, db *database.DB, file, target string, o Option
 		if err != nil {
 			return err
 		}
-		return feed(ctx, zr, "mysql", args...)
+		if o.Direct {
+			return feed(ctx, zr, "mysql", args...)
+		}
+		return restoreMySQLStaged(ctx, db, zr, args)
 	}
 	return fmt.Errorf("backup: restore for %s is not supported yet", db.Dialect.Name())
 }

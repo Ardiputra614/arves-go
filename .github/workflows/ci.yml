@@ -94,7 +94,7 @@ jobs:
           cd examples/halo && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/halo .
           size=$(stat -c%s /tmp/halo); echo "binary: $size bytes"; test "$size" -lt 20000000
       - name: benchmarks still run (once each, not measured)
-        run: go test -run '^$' -bench . -benchtime 1x ./foundation ./middleware ./database
+        run: go test -run '^$' -bench . -benchtime 1x ./foundation ./middleware ./database ./realtime
       - name: new apps from the CLI build and pass vet
         run: |
           go build -o /tmp/arves ./cmd/arves
@@ -225,7 +225,7 @@ jobs:
       - name: backup and restore with the real dump tools
         run: |
           pg_dump --version || true; mysqldump --version || true
-          go test -count=1 -run Live -v ./backup
+          go test -count=1 -run 'Live|Staged' -v ./backup
         env:
           ARVES_TEST_DB: ${{ matrix.db }}
           ARVES_TEST_DSN: ${{ matrix.dsn }}
@@ -237,8 +237,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
-      - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      # govulncheck runs in its own job (vulncheck) for the core and every package
       - name: gosec framework (high severity, all rules)
         run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd -exclude-dir internal ./...
       # The arves CLI writes files and runs go/npm from the developer's own

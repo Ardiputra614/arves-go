@@ -35,9 +35,11 @@ type Query[T any] struct {
 	err     error
 	quiet   bool // Delete and Restore report their own change
 
-	noTenant   bool   // WithoutTenant was called
-	tenantCond string // the tenant condition, once scoped
-	tenantVal  any
+	noTenant    bool   // WithoutTenant was called
+	tenantCond  string // the tenant condition, once scoped
+	tenantVal   any
+	crossReason string // what WithoutTenant was given, for the audit trail
+	audited     bool   // the cross-tenant audit already ran for this call
 }
 
 // For starts a query for model T on db.
@@ -176,10 +178,67 @@ var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_", "[", "!["
 // never inside the text: cond is sent to the database as it is, so text
 // from a request (a search box, a sort field) must never be part of it.
 // Column names from users belong in Where or OrderBy, which check them.
+//
+// cond must be one complete condition: parentheses must balance, and
+// comments (-- or /*) and ";" are refused outside quotes, so a raw
+// condition can never close the query's own parentheses and escape the
+// tenant or soft delete scope that is added after it.
 func (q *Query[T]) WhereRaw(cond string, args ...any) *Query[T] {
 	c := q.clone()
+	if n := q.db.Dialect.Name(); !rawCondOK(cond, n == "mysql" || n == "mariadb") {
+		return c.fail(errs.New("ARV-DB-020", cond))
+	}
 	c.add("AND", "("+cond+")", args...)
 	return c
+}
+
+// rawCondOK reports whether cond is one self-contained condition: balanced
+// parentheses, closed quotes, and no comment or statement break outside
+// quotes.
+func rawCondOK(cond string, hashComments bool) bool {
+	depth := 0
+	var quote byte // the quote we are inside, or 0
+	for i := 0; i < len(cond); i++ {
+		ch := cond[i]
+		if quote != 0 {
+			if ch == quote {
+				if i+1 < len(cond) && cond[i+1] == quote { // '' inside a string
+					i++
+					continue
+				}
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '[':
+			quote = ']'
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case ';', 0:
+			return false
+		case '-':
+			if i+1 < len(cond) && cond[i+1] == '-' {
+				return false
+			}
+		case '/':
+			if i+1 < len(cond) && cond[i+1] == '*' {
+				return false
+			}
+		case '#': // a comment in MySQL, an operator in PostgreSQL
+			if hashComments {
+				return false
+			}
+		}
+	}
+	return depth == 0 && quote == 0
 }
 
 // Select limits the columns read. Each name must be a plain column name.
@@ -294,7 +353,7 @@ func (q *Query[T]) ToSQL() (string, []any) { return q.selectSQL(false) }
 
 // Get reads all matching rows.
 func (q *Query[T]) Get(ctx context.Context) ([]T, error) {
-	q, err := q.scoped(ctx)
+	q, err := q.scoped(ctx, "read")
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +403,7 @@ func IsNotFound(err error) bool {
 
 // Count returns how many rows match.
 func (q *Query[T]) Count(ctx context.Context) (int64, error) {
-	q, err := q.scoped(ctx)
+	q, err := q.scoped(ctx, "count")
 	if err != nil {
 		return 0, err
 	}
@@ -458,6 +517,7 @@ func (q *Query[T]) Create(ctx context.Context, row *T) error {
 	if q.err != nil {
 		return q.err
 	}
+	q.auditCross(ctx, "create")
 	v := reflect.ValueOf(row).Elem()
 	if err := q.stampTenant(ctx, v); err != nil {
 		return err
@@ -550,6 +610,7 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 	if len(rows) == 0 {
 		return 0, nil
 	}
+	q.auditCross(ctx, "create")
 	d := q.db.Dialect
 	cols := q.writable()
 	names := make([]string, len(cols))
@@ -612,6 +673,7 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 	if q.m.pk == nil {
 		return errs.New("ARV-DB-012", q.m.typ.Name())
 	}
+	q.auditCross(ctx, "save")
 	v := reflect.ValueOf(row).Elem()
 	var tenantVal any
 	if q.m.tenant != nil && !q.noTenant {
@@ -648,7 +710,7 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 // Update changes columns on every matching row, in one query.
 // It returns how many rows changed.
 func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, error) {
-	q, err := q.scoped(ctx)
+	q, err := q.scoped(ctx, "update")
 	if err != nil {
 		return 0, err
 	}
@@ -690,7 +752,7 @@ func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, er
 // Delete removes every matching row. For models with SoftDeletes it fills
 // deleted_at instead, and relations marked cascade_soft follow.
 func (q *Query[T]) Delete(ctx context.Context) (int64, error) {
-	q, err := q.scoped(ctx)
+	q, err := q.scoped(ctx, "delete")
 	if err != nil {
 		return 0, err // never touch related rows for a query that is already wrong
 	}
@@ -720,7 +782,7 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 	if q.m.deleted == nil {
 		return 0, errs.New("ARV-DB-013", q.m.typ.Name())
 	}
-	q, err := q.scoped(ctx)
+	q, err := q.scoped(ctx, "restore")
 	if err != nil {
 		return 0, err
 	}
@@ -745,7 +807,7 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 
 // ForceDelete removes matching rows for good, soft deleted ones included.
 func (q *Query[T]) ForceDelete(ctx context.Context) (int64, error) {
-	q, err := q.scoped(ctx)
+	q, err := q.scoped(ctx, "delete")
 	if err != nil {
 		return 0, err
 	}

@@ -205,7 +205,8 @@ func CORS(o CORSOptions) func(http.Handler) http.Handler {
 // unless key says otherwise, for example the logged-in user id.
 //
 // Counts are kept in memory, per app instance: with several servers behind a
-// load balancer each server counts on its own. At most 100,000 clients are
+// load balancer each server counts on its own. RateLimitWith with
+// RedisRateStore shares one limit between servers. At most 100,000 clients are
 // tracked; when more arrive at once, the extra ones are refused until old
 // entries expire, so a flood of new addresses cannot use up the memory.
 func RateLimit(limit int, window time.Duration, key func(*http.Request) string) func(http.Handler) http.Handler {
@@ -277,6 +278,11 @@ func (l *limiter) middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// ClientKey is the default rate limit key: the client IP, with IPv6
+// addresses cut to their /64 network so one host cannot dodge a limit by
+// changing addresses.
+func ClientKey(r *http.Request) string { return clientNet(r) }
 
 // clientNet is ClientIP, with IPv6 addresses cut to their /64 network.
 func clientNet(r *http.Request) string {

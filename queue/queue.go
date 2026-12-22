@@ -124,8 +124,11 @@ func (o Options) jobContext(worker context.Context) (context.Context, context.Ca
 }
 
 // envelope carries the tenant of the request that pushed a job, so the job
-// runs for the same tenant. Jobs pushed without a tenant are stored as the
-// plain payload, as before.
+// runs for the same tenant. Every job is wrapped, also jobs without a tenant
+// (Tenant is then empty): a payload built from user input, such as a map
+// with an "_arves_tenant" key, therefore always stays inside _arves_payload
+// and can never choose the tenant its job runs for. Jobs queued by older
+// versions as a plain payload still run, without a tenant.
 type envelope struct {
 	Tenant  string          `json:"_arves_tenant"`
 	Payload json.RawMessage `json:"_arves_payload"`
@@ -136,10 +139,8 @@ func encode(ctx context.Context, payload any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if id, ok := tenant.ID(ctx); ok {
-		return json.Marshal(envelope{Tenant: id, Payload: b})
-	}
-	return b, nil
+	id, _ := tenant.ID(ctx)
+	return json.Marshal(envelope{Tenant: id, Payload: b})
 }
 
 func decode(ctx context.Context, b []byte) (context.Context, []byte) {
@@ -147,10 +148,13 @@ func decode(ctx context.Context, b []byte) (context.Context, []byte) {
 		return ctx, b
 	}
 	var e envelope
-	if json.Unmarshal(b, &e) != nil || !tenant.Valid(e.Tenant) {
+	if json.Unmarshal(b, &e) != nil || e.Payload == nil {
 		return ctx, b
 	}
-	return tenant.With(ctx, e.Tenant), e.Payload
+	if e.Tenant != "" && tenant.Valid(e.Tenant) {
+		ctx = tenant.With(ctx, e.Tenant)
+	}
+	return ctx, e.Payload
 }
 
 func run(ctx context.Context, name string, payload []byte) (err error) {
@@ -310,6 +314,34 @@ func registerMigrations() {
 			}
 			return s.Drop("jobs")
 		})
+}
+
+// Check is a readiness check: it fails when the memory queue is more than
+// nine tenths full, which means workers do not keep up.
+func (m *Memory) Check(context.Context) error {
+	if n, c := len(m.jobs), cap(m.jobs); n*10 > c*9 {
+		return fmt.Errorf("queue: %d of %d places used", n, c)
+	}
+	return nil
+}
+
+// Check returns a readiness check that fails when jobs wait more than late
+// past their time (default 10 minutes), which means no worker runs or the
+// workers do not keep up, or when the jobs table cannot be read.
+func (q *Database) Check(late time.Duration) func(ctx context.Context) error {
+	if late <= 0 {
+		late = 10 * time.Minute
+	}
+	return func(ctx context.Context) error {
+		n, err := database.For[Job](q.DB).Where("reserved_at", nil).Where("available_at", "<", time.Now().UTC().Add(-late)).Count(ctx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return fmt.Errorf("queue: %d jobs wait longer than %s", n, late)
+		}
+		return nil
+	}
 }
 
 // Database stores jobs in the jobs table.

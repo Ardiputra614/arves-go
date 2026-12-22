@@ -87,7 +87,12 @@ type App struct {
 	// Schedule runs tasks at set times with `arves schedule:work`.
 	Schedule *schedule.Scheduler
 
+	// Metrics counts requests when METRICS_ENABLED=true (nil otherwise);
+	// it is served on /metrics, see middleware.Metrics.
+	Metrics *middleware.Metrics
+
 	commands map[string]Command
+	health   *healthChecks
 }
 
 // Command is a custom command run with `go run . name args...`.
@@ -158,6 +163,10 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if v, ok := os.LookupEnv("TRUSTED_PROXIES"); ok {
 		proxies = v
 	}
+	if config.Bool("METRICS_ENABLED", false) {
+		a.Metrics = middleware.NewMetrics()
+		r.Use(a.Metrics.Middleware)
+	}
 	r.Use(middleware.TrustProxies(strings.Split(proxies, ",")...), middleware.RequestID, middleware.Logger(log),
 		middleware.SecureHeaders(cfg.IsProduction(), csp), middleware.BodyLimit(limit),
 		middleware.Maintenance(MaintenanceFile))
@@ -204,9 +213,13 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if opt.Public != nil {
 		r.Static("/assets", opt.Public)
 	}
-	r.Get("/healthz", func(c *web.Context) error {
-		return c.JSON(http.StatusOK, web.Map{"status": "ok", "app": cfg.Name})
-	}).Name("healthz")
+	a.addHealthRoutes()
+	if a.DB != nil {
+		a.HealthCheck("database", a.DB.SQL().PingContext)
+	}
+	if a.Metrics != nil {
+		r.Mount("/metrics", a.Metrics.Handler(os.Getenv("METRICS_TOKEN")))
+	}
 	return a, nil
 }
 
@@ -260,6 +273,11 @@ func (a *App) Run() error {
 	closing := make(chan struct{})
 	srv.BaseContext = func(net.Listener) context.Context { return web.WithClosing(context.Background(), closing) }
 	srv.RegisterOnShutdown(func() { close(closing) })
+	stopping := func() {
+		if a.health != nil {
+			a.health.stopping.Store(true) // /readyz answers 503 from now on
+		}
+	}
 
 	fail := make(chan error, 1)
 	go func() {
@@ -274,6 +292,7 @@ func (a *App) Run() error {
 	case <-ctx.Done():
 	}
 	a.Logger.Info("stopping")
+	stopping()
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err := srv.Shutdown(shutdown)

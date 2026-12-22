@@ -169,6 +169,12 @@ func TestDebugInProductionIsWarned(t *testing.T) {
 	var logs strings.Builder
 	c := cfg()
 	c.Env, c.Key, c.Debug = "production", "base64:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", true
+	// Debug in production is refused at startup...
+	if _, err := New(c, Options{Logger: discard()}); err == nil || !strings.Contains(err.Error(), "ARV-CFG-008") {
+		t.Fatalf("APP_DEBUG=true in production must stop the app: %v", err)
+	}
+	// ...unless asked for on purpose, and then it is still warned about.
+	t.Setenv("APP_DEBUG_IN_PRODUCTION", "true")
 	newApp(t, c, Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	if !strings.Contains(logs.String(), "APP_DEBUG=true in production") {
 		t.Fatal("no warning for APP_DEBUG in production")

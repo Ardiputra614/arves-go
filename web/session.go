@@ -74,6 +74,13 @@ func (s *Session) Regenerate() {
 	s.changed = true
 }
 
+// RenewToken gives the session a new CSRF token and keeps its values, for
+// a privilege change. Forms opened before need a reload.
+func (s *Session) RenewToken() {
+	s.Token = secure.RandomToken(32)
+	s.changed = true
+}
+
 type sessionKey struct{}
 
 // SessionFrom returns the session of a request, or nil when Sessions is not used.

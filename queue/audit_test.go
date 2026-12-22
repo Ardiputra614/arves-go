@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -148,5 +149,38 @@ func TestMemoryPushWhenFullRespectsCallerContext(t *testing.T) {
 	err := q.Push(pctx, "audit-block", nil, 0)
 	if err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("Push on a full queue: %v after %v", err, time.Since(start))
+	}
+}
+
+// A payload built from request data cannot pick the tenant its job runs
+// for, even when it looks exactly like the internal envelope.
+func TestPayloadCannotChooseItsTenant(t *testing.T) {
+	got := make(chan string, 1)
+	Register("audit.spoof", func(ctx context.Context, payload []byte) error {
+		id, _ := tenant.ID(ctx)
+		got <- id + "|" + string(payload)
+		return nil
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	m := NewMemory(ctx, Options{Workers: 1})
+	// A request body passed on as it is, which is common for imports.
+	forged := json.RawMessage(`{"_arves_tenant":"victim","_arves_payload":{"n":1}}`)
+	if err := m.Push(ctx, "audit.spoof", forged, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case s := <-got:
+		if s != `|{"_arves_tenant":"victim","_arves_payload":{"n":1}}` {
+			t.Fatalf("the forged payload changed the job's tenant or payload: %q", s)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("job did not run")
+	}
+	// Jobs queued as plain payloads by older versions still run.
+	if ctx2, p := decode(context.Background(), []byte(`{"n":3}`)); string(p) != `{"n":3}` {
+		t.Fatalf("plain payload: %s", p)
+	} else if _, ok := tenant.ID(ctx2); ok {
+		t.Fatal("a plain payload must not get a tenant")
 	}
 }

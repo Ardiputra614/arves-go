@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"crypto/subtle"
 	"net"
 	"net/http"
 	"strings"
@@ -117,4 +118,16 @@ func forwardedClient(r *http.Request, trusted func(string) bool) string {
 		return ip.String()
 	}
 	return ""
+}
+
+// metricsAllowed checks a metrics or health detail request: the bearer token
+// when one is set, otherwise a client on this machine.
+func metricsAllowed(r *http.Request, token string) bool {
+	if token != "" {
+		h := r.Header.Get("Authorization")
+		return len(h) > 7 && strings.EqualFold(h[:7], "bearer ") &&
+			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(h[7:])), []byte(token)) == 1
+	}
+	ip := net.ParseIP(ClientIP(r))
+	return ip != nil && ip.IsLoopback()
 }

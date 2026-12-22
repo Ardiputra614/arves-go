@@ -20,7 +20,7 @@ race:
 
 # benchmarks are separate from the tests and never run in `make test`
 bench:
-	go test -run '^$$' -bench . -benchmem ./foundation ./middleware ./database
+	go test -run '^$$' -bench . -benchmem ./foundation ./middleware ./database ./realtime
 
 docs:
 	go run ./internal/docsgen

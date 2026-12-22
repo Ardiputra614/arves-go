@@ -175,6 +175,9 @@ var (
 	ErrNotConfigured = errors.New("payment: the gateway has no keys in .env")
 	// ErrNotFound means that the gateway does not know the payment (yet).
 	ErrNotFound = errors.New("payment: the gateway does not know this payment")
+	// ErrUnreachable means that the gateway could not be reached or did not
+	// answer in time. After Create, the payment may exist all the same.
+	ErrUnreachable = errors.New("payment: the gateway could not be reached")
 	// ErrSignature means that a notice was not signed with our key.
 	ErrSignature = errors.New("payment: the signature is wrong")
 	// ErrNotice means that a notice could not be read.
@@ -285,11 +288,14 @@ func request(ctx context.Context, c *http.Client, method, address string, payloa
 		if errors.As(err, &ue) {
 			err = ue.Err // without the address, which may hold an order number
 		}
-		return 0, nil, fmt.Errorf("payment: %s: %w", req.URL.Host, err)
+		return 0, nil, fmt.Errorf("%w: %s: %w", ErrUnreachable, req.URL.Host, err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	return res.StatusCode, raw, err
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %s: %w", ErrUnreachable, req.URL.Host, err)
+	}
+	return res.StatusCode, raw, nil
 }
 
 func encode(v any) ([]byte, error) {

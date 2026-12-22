@@ -387,6 +387,15 @@ func TestFromEnv(t *testing.T) {
 	}
 }
 
+func TestUnreachable(t *testing.T) {
+	f := newFake(t)
+	f.Close()
+	_, err := (&Midtrans{ServerKey: "K", APIURL: f.URL, SnapURL: f.URL}).Status(ctx, Ref{OrderID: "INV-RAHASIA"})
+	if !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), "RAHASIA") {
+		t.Fatal(err)
+	}
+}
+
 func TestPhone(t *testing.T) {
 	for in, want := range map[string]string{"0812-34": "6281234", "+62 812 34": "6281234", "81234": "6281234", "": ""} {
 		if got := Phone(in); got != want {

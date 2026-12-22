@@ -7,7 +7,7 @@
 //	}
 //
 // Rules: required, omitempty, min, max, len, maxbytes (for new passwords:
-// maxbytes=72, the most bcrypt takes), email, url, in=a|b|c, numeric,
+// maxbytes=72, the most bcrypt takes), slug, email, url, in=a|b|c, numeric,
 // alpha, alphanum, uuid, date (YYYY-MM-DD), confirmed (needs Field +
 // "Confirmation"), and regex is left out on purpose: write a Check method
 // for anything special.
@@ -62,6 +62,7 @@ var messages = map[string]map[string]string{
 	"en": {
 		"required": "is required", "min_s": "must be at least %s characters", "max_s": "may not be longer than %s characters",
 		"min_n": "must be at least %s", "max_n": "may not be greater than %s", "len": "must be exactly %s characters", "maxbytes": "is too long",
+		"slug":  "may only contain lowercase letters, digits and single dashes",
 		"email": "must be a valid email address", "url": "must be a valid URL", "in": "must be one of: %s",
 		"numeric": "must be a number", "alpha": "may only contain letters", "alphanum": "may only contain letters and digits",
 		"uuid": "must be a valid UUID", "date": "must be a date like 2026-12-31", "confirmed": "confirmation does not match",
@@ -69,6 +70,7 @@ var messages = map[string]map[string]string{
 	"id": {
 		"required": "wajib diisi", "min_s": "minimal %s karakter", "max_s": "maksimal %s karakter",
 		"min_n": "minimal %s", "max_n": "maksimal %s", "len": "harus tepat %s karakter", "maxbytes": "terlalu panjang",
+		"slug":  "hanya boleh huruf kecil, angka dan satu tanda hubung di antaranya",
 		"email": "harus alamat email yang benar", "url": "harus URL yang benar", "in": "harus salah satu dari: %s",
 		"numeric": "harus angka", "alpha": "hanya boleh huruf", "alphanum": "hanya boleh huruf dan angka",
 		"uuid": "harus UUID yang benar", "date": "harus tanggal seperti 2026-12-31", "confirmed": "konfirmasi tidak sama",
@@ -76,6 +78,8 @@ var messages = map[string]map[string]string{
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Struct checks v (a struct or pointer to one) and returns Errors, or nil.
 // lang picks the message language: "en" or "id".
@@ -162,6 +166,10 @@ func check(rule, arg string, v reflect.Value, empty bool, parent reflect.Value, 
 		}
 		if (rule == "min" && got < n) || (rule == "max" && got > n) {
 			return rule + suffix
+		}
+	case "slug":
+		if !slugRe.MatchString(s) {
+			return "slug"
 		}
 	case "maxbytes":
 		if n, _ := strconv.Atoi(arg); len(s) > n {

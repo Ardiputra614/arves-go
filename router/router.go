@@ -6,6 +6,7 @@
 package router
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -108,6 +110,31 @@ func (r *Router) Group(prefix string, fn func(g *Router)) {
 	}
 	r.mux.Route(prefix, func(sub chi.Router) {
 		fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix + prefix, reg: r.reg})
+	})
+}
+
+// Sibling makes a router with its own URLs that shares names and the route
+// list with r. foundation uses it for App.Stateless.
+func (r *Router) Sibling() *Router {
+	return &Router{mux: chi.NewRouter(), kernel: r.kernel, reg: r.reg}
+}
+
+// Match reports whether a route answers this method and path.
+func (r *Router) Match(method, path string) bool {
+	return r.mux.Match(chi.NewRouteContext(), method, path)
+}
+
+// File serves one file of fsys at an exact path, for files that must sit at
+// the root of the site: r.File("/favicon.ico", public, "favicon.ico").
+func (r *Router) File(pattern string, fsys fs.FS, name string) *Route {
+	return r.Get(pattern, func(c *web.Context) error {
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return errs.New("ARV-ROUTE-404", c.Request.URL.Path)
+		}
+		c.Response.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeContent(c.Response, c.Request, name, time.Time{}, bytes.NewReader(b))
+		return nil
 	})
 }
 

@@ -47,12 +47,12 @@ Set the project up as a Go app:
 |---|---|
 | Preset | Go (detected from `go.mod`); ARVEDEPLOY builds and starts the binary itself |
 | Health check | `/readyz` (not `/healthz`, which passes before the database is ready) |
-| Environment | the settings above, plus `DB_MIGRATE_ON_START=true` and `APP_PORT=${PORT}` |
+| Environment | the settings above, plus `DB_MIGRATE_ON_START=true`. Leave `APP_PORT` out |
 
 ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
 database up to date when the new release starts. It gives every release its
-own port in `PORT`; `APP_PORT=${PORT}` passes it on. The old release keeps
-serving until the new one passes `/readyz`, then it gets SIGTERM after a
+own port in `PORT`, which the app uses when `APP_PORT` is empty. The old
+release keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
 short drain: let `Run` (or your own serve function) return, and let `main`
 end, so the process exits.
 

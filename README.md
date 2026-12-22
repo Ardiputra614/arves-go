@@ -48,7 +48,7 @@ errs.Exit(app.Run())
 
 | Bagian | Isi |
 |---|---|
-| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT, APP_KEY wajib di production). |
+| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT atau PORT, APP_KEY wajib di production). |
 | `router` | Route per method, route bernama, `URL(name, params...)`, group, static file, 404 dan 405 rapi. Nama rute ganda ketahuan saat start, lengkap dengan file dan baris. |
 | `web` | `Context`: `Param`, `Query`, `Form`, `View`, `JSON`, `Text`, `Redirect` (hanya ke path lokal, aman dari open redirect), dukungan htmx (`IsHTMX`, `HX-Redirect`). |
 | `view` | Layout, komponen, halaman dari `resources/views`. Data otomatis di-escape. Helper `asset`, `route`, `rupiah`, `date`, `datetime`, `dict`, `upper`, `lower`; tambah sendiri lewat `foundation.Options{Funcs: template.FuncMap{...}}`. Reload otomatis saat local. |
@@ -143,9 +143,22 @@ items, next, err := q.CursorPaginate(ctx, 0, 50) // cepat untuk tabel besar
 err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
 ```
 
+Hitungan dan perubahan angka langsung di database:
+
+```go
+total, err := q.Where("status", "lunas").Sum(ctx, "total")   // juga Avg, Min, Max; tanpa baris hasilnya 0
+perStatus, err := q.CountBy(ctx, "status")                   // map: status -> jumlah
+n, err := q.Where("id", id).Where("stock", ">", 0).Increment(ctx, "stock", -1) // n == 0: stok habis
+taken, err := database.Taken[Product](ctx, app.DB, "slug", in.Slug, p.ID)      // slug dipakai baris lain?
+rows, err := app.DB.Query(ctx, "SELECT ... WHERE status = ?", "lunas")         // ? berlaku di semua database
+```
+
+`Increment` aman untuk banyak request bersamaan. `Taken` untuk pesan yang ramah; index unik di kolomnya tetap wajib. SQL mentah yang memakai operator `?` milik PostgreSQL ditulis dengan `$1`, bukan `?`.
+
 - Semua nilai dikirim sebagai parameter, dan nama kolom dicek, jadi aman dari SQL injection.
 - `With(...)` memuat relasi dengan satu query per relasi, bukan satu per baris. Saat `APP_DEBUG=true`, query yang sama yang berjalan 5 kali atau lebih dalam satu request dicatat sebagai peringatan `ARV-DB-N1`.
-- Waktu disimpan dalam UTC dan ditampilkan sesuai `APP_TIMEZONE` lewat helper `date` dan `datetime`.
+- Waktu disimpan dalam UTC dan ditampilkan sesuai `APP_TIMEZONE` lewat helper `date` (5 Agu 2026), `date_long` (5 Agustus 2026) dan `datetime`; nama bulan mengikuti `APP_LANG`.
+- Jam milik database (`CURRENT_TIMESTAMP`, trigger, `ON UPDATE`) juga UTC di PostgreSQL, MySQL dan MariaDB. Untuk zona lain, tulis `timezone=` atau `time_zone=` sendiri di `DB_DSN`.
 
 ### CRUD banyak data sekaligus
 
@@ -211,6 +224,8 @@ if ok, err := s.HasTable("users"); err != nil || ok {
     return err
 }
 ```
+
+Untuk kolom dan index ada `s.HasColumn("users", "phone")` dan `s.HasIndex("users", "users_email_unique")`.
 
 **Data lama berjam lokal (misalnya WIB).** ARVES GO menyimpan waktu dalam UTC. Pindahkan data lama sekali saja:
 
@@ -339,8 +354,25 @@ return c.View("home", web.Map{"Title": "Toko", "Public": true})
 
 Kalau respons itu ternyata membawa cookie atau token, framework mengubahnya jadi `private` supaya tidak tersimpan di cache bersama. Untuk sekadar membaca sesi tanpa membuat cookie, pakai `web.PeekSession(c.Context())`. Jangan cache bersama halaman yang isinya berbeda per pengguna (nama, keranjang).
 
+### Webhook dan API publik
+
+Webhook dan API yang dipanggil server lain tidak punya token CSRF. Daftarkan lewat `app.Stateless`: tanpa sesi, tanpa cookie, tanpa cek CSRF, tetapi tetap dengan log, header keamanan, batas body dan IP asli pengunjung.
+
+```go
+app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(g *router.Router) {
+    g.Post("/webhook/pembayaran", hooks.Payment).Name("webhook.payment")
+})
+```
+
+- Pemeriksaan pengirim tetap tugasmu: tanda tangan untuk webhook, `auth.Bearer` untuk API.
+- `InMaintenance: true` membuat rute tetap jalan saat `arves down`, supaya pemberitahuan pembayaran tidak hilang.
+- API yang juga dipanggil halaman sendiri di alamat yang sama: isi `Only: web.NoSession`. Browser yang membawa cookie sesi masuk ke rute biasa dan tetap dicek CSRF.
+
 ### Lainnya
 
+- **HTML dari editor:** `htmlclean.Policy{Site: app.Config.URL}.HTML(post.Body)` menyisakan tag dan atribut di daftar izin saja; script, style, iframe, form dan SVG dibuang. `htmlclean.Text(post.Body, 160)` untuk cuplikan. Simpan isi aslinya, bersihkan saat ditampilkan.
+- **CSP per grup:** `g.Use(middleware.AllowCSP("img-src https:"))` menambah izin untuk sebagian halaman saja.
+- **Aturan `slug`:** hanya huruf kecil, angka dan tanda hubung.
 - **Rate limit:** `r.Use(middleware.RateLimit(5, time.Minute, nil))`, jawab 429 dengan `Retry-After`. Disimpan di memori per server, IPv6 dihitung per /64.
 - **Upload aman:** `name, err := c.SaveUpload("photo", "storage/uploads", web.UploadRules{Types: []string{"image/png", "image/jpeg"}})` mengecek isi file asli, ukuran, dan memberi nama acak.
 - **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
@@ -437,6 +469,13 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 
 ### Lainnya
 
+- **Situs publik:** `app.Wrap(middleware.Compress, middleware.OneHost(app.Config.URL), middleware.TrimSlash())` untuk gzip, mengarahkan `www` ke satu alamat, dan membuang garis miring akhir. Pengalihannya tidak pernah keluar dari situs. Lepas `Compress` kalau proxy di depan sudah mengompres.
+- **Berkas di akar situs:** `r.File("/favicon.ico", public, "favicon.ico")`. Upload untuk pengunjung: `r.Mount("/uploads", http.StripPrefix("/uploads", storage.Local{Root: "storage/uploads"}.Public()))`; gambar, video, audio dan PDF dibuka di browser, selain itu (termasuk SVG dan HTML) selalu diunduh.
+- **Data terstruktur dan RSS:** `seo.JSONLD(map[string]any{"@type": "Product", ...})`, `seo.Breadcrumbs(...)`, `seo.RSS(...)`, dan `seo.Slug("Kopi Susu")`.
+- **Hapus cache per kelompok:** `produk := cache.NewGroup(app.Cache, "produk")`, pakai seperti cache biasa, lalu `produk.Flush(ctx)` setelah data berubah. Dengan Redis berlaku untuk semua server.
+- **Jadwal di proses web:** `app.ScheduleInWeb = true` atau `SCHEDULE_IN_WEB=true`, tanpa `arves schedule:work` terpisah. Banyak server: tetap pakai `Schedule.UseLock` dan `.OnOneServer()`.
+- **Saat server berhenti:** `app.OnStop(fn)` jalan setelah request dan jadwal terakhir selesai, sebelum database ditutup (paling lama 30 detik).
+- **Password lewat perintah:** `foundation.AskPassword("Password admin", "ADMIN_PASSWORD")` bertanya dua kali tanpa menampilkannya, atau membaca environment.
 - **SEO:** `web.Map{"SEO": seo.Meta{Title, Description, Canonical, Image}}` dan `{{seo_tags .}}` di layout; `seo.Sitemap(...)` dan `seo.Robots(...)` (robots menolak semua crawler di luar production).
 - **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak, termasuk lewat symlink di dalam folder (memakai `os.Root`). File ditulis lengkap dulu baru dipindah, izinnya 0640, dan `URL` meng-escape nama.
 - **Notifikasi:** `notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Database(app.DB))`, daftar belum dibaca dengan `notify.Unread`.

@@ -535,7 +535,7 @@ Lihat [docs/deploy.md](docs/deploy.md): build, pengaturan server, ARVEDEPLOY, Do
 
 ### ARVES Panel
 
-Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, tiga warna aksen, ikon garis, tabel lega dengan aksi di menu, command palette (Ctrl+K), notifikasi toast, dan tampilan penuh di HP. CSS dan JS-nya ikut di dalam binary, jadi tidak ada request ke luar (cocok dengan CSP bawaan).
+Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, empat warna aksen (indigo, blue, teal, rose), ikon garis, tabel lega dengan aksi di menu, command palette (Ctrl+K), notifikasi toast, dan tampilan penuh di HP. CSS dan JS-nya ikut di dalam binary, jadi tidak ada request ke luar (cocok dengan CSP bawaan).
 
 ```bash
 arves make:auth            # panel butuh login

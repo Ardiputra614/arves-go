@@ -50,7 +50,7 @@ type Config struct {
 	Title     string // shown in the sidebar; default APP_NAME
 	Path      string // default "/admin"
 	LoginPath string // where guests go; default "/login"
-	Accent    string // indigo (default), teal or rose
+	Accent    string // indigo (default), blue, teal or rose
 	Activity  bool   // record create, update and delete in panel_activities (see RegisterMigrations)
 	Strict    bool   // refuse actions without a rule, such as "products.delete"; use it when panel users differ in rights
 	// Disk keeps the files of FileInput and ImageInput. The default is the

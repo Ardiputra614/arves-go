@@ -108,7 +108,8 @@ func (h *handlers) home(c *web.Context) error {
 		"Title": "Katalog", "Products": list.Items, "Page": list.Page, "LastPage": list.LastPage,
 		"PrevURL": pageURL(cat, search, list.Page-1), "NextURL": pageURL(cat, search, list.Page+1),
 		"Categories": categories, "Active": cat, "Q": search, "Stats": stats,
-		"SEO": seo.Meta{Title: "Katalog produk", Description: "Kopi, teh, roti dan camilan pilihan, dibuat segar setiap hari.", Canonical: h.app.Config.URL + "/"},
+		"Public": true, // no form here: no CSRF tag, so no cookie for new visitors
+		"SEO":    seo.Meta{Title: "Katalog produk", Description: "Kopi, teh, roti dan camilan pilihan, dibuat segar setiap hari.", Canonical: h.app.Config.URL + "/"},
 	})
 }
 
@@ -134,7 +135,7 @@ func (h *handlers) show(c *web.Context) error {
 		return err
 	}
 	return c.View("product", web.Map{
-		"Title": p.Name, "Product": p,
+		"Title": p.Name, "Product": p, "Public": true,
 		"SEO": seo.Meta{Title: p.Name + " · Katalog", Description: p.Description, Canonical: h.app.Config.URL + "/produk/" + p.Slug, Type: "product"},
 	})
 }

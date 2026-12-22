@@ -15,6 +15,11 @@ import (
 // Session keeps small values between requests in an encrypted cookie.
 // Nothing is stored on the server, so it works with many app instances.
 // Keep it small (the cookie limit is about 4 KB): ids and short messages.
+//
+// A new visitor gets the cookie only when the request needs it: something was
+// stored or flashed, the CSRF token was put in a page, or the handler asked for
+// the session with c.Session() or SessionFrom. Other pages carry no cookie, so
+// a CDN can share them.
 type Session struct {
 	Values  map[string]any `json:"v,omitempty"`
 	Flashes map[string]any `json:"f,omitempty"` // read once, on the next request
@@ -26,7 +31,29 @@ type Session struct {
 	old      map[string]any // flashes from the previous request
 	changed  bool
 	fresh    bool // no valid session cookie came with the request
+	inPage   bool // the CSRF token was written into the response
 }
+
+// use marks that the app holds this session, so a new visitor's cookie (and
+// with it the CSRF token) must be saved.
+func (s *Session) use() {
+	if s.fresh {
+		s.changed = true
+	}
+}
+
+// csrfToken is the CSRF token handed to views. Only printing it needs the
+// cookie, so a page without a form or meta tag stays free of one.
+type csrfToken struct{ s *Session }
+
+func (t csrfToken) String() string {
+	t.s.inPage = true
+	t.s.use()
+	return t.s.Token
+}
+
+// MarshalText lets the token be written as JSON or inside a script.
+func (t csrfToken) MarshalText() ([]byte, error) { return []byte(t.String()), nil }
 
 // Get returns a value, or nil.
 func (s *Session) Get(key string) any { return s.Values[key] }
@@ -44,7 +71,13 @@ func (s *Session) Put(key string, v any) {
 }
 
 // Forget removes a value.
-func (s *Session) Forget(key string) { delete(s.Values, key); s.changed = true }
+func (s *Session) Forget(key string) {
+	if _, ok := s.Values[key]; !ok && s.fresh {
+		return
+	}
+	delete(s.Values, key)
+	s.changed = true
+}
 
 // Flash stores a value for the next request only, such as "Produk disimpan".
 func (s *Session) Flash(key string, v any) {
@@ -83,10 +116,32 @@ func (s *Session) RenewToken() {
 
 type sessionKey struct{}
 
-// SessionFrom returns the session of a request, or nil when Sessions is not used.
+// SessionFrom returns the session of a request, or nil when Sessions is not
+// used. A new visitor then gets the session cookie; to only read values use
+// PeekSession.
 func SessionFrom(ctx context.Context) *Session {
+	s := PeekSession(ctx)
+	if s != nil {
+		s.use()
+	}
+	return s
+}
+
+// PeekSession is SessionFrom for code that only reads, such as a "logged in?"
+// check on a public page: it does not send a new visitor a cookie. Put, Flash
+// and Regenerate still save the session.
+func PeekSession(ctx context.Context) *Session {
 	s, _ := ctx.Value(sessionKey{}).(*Session)
 	return s
+}
+
+type tokenProbeKey struct{}
+
+// WithTokenProbe is for test clients such as arvestest: the request gets a
+// session cookie even on a page without a form, and got receives its CSRF
+// token. Only code inside this process can set it, never a network request.
+func WithTokenProbe(ctx context.Context, got func(token string)) context.Context {
+	return context.WithValue(ctx, tokenProbeKey{}, got)
 }
 
 // Session returns the request's session. It panics when the Sessions
@@ -117,7 +172,14 @@ func Sessions(keys *secure.Keyring, o SessionOptions) func(http.Handler) http.Ha
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s := load(keys, r, o)
-			sw := &sessionWriter{ResponseWriter: w, save: func() { saveSession(keys, w, s, o) }}
+			probe, _ := r.Context().Value(tokenProbeKey{}).(func(string))
+			sw := &sessionWriter{ResponseWriter: w, save: func() {
+				if probe != nil {
+					s.use()
+					probe(s.Token)
+				}
+				saveSession(keys, w, s, o)
+			}}
 			next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), sessionKey{}, s)))
 			sw.flush()
 		})
@@ -140,14 +202,35 @@ func load(keys *secure.Keyring, r *http.Request, o SessionOptions) *Session {
 			}
 		}
 	}
-	return &Session{Token: secure.RandomToken(32), changed: true, fresh: true}
+	return &Session{Token: secure.RandomToken(32), fresh: true}
 }
 
 // maxCookieBytes stays under the 4096 bytes browsers accept for one cookie,
 // leaving room for its attributes.
 const maxCookieBytes = 3900
 
+// keepPrivate stops a shared cache from storing a response that holds one
+// visitor's cookie or CSRF token, even if the handler marked it public.
+func keepPrivate(h http.Header) {
+	old := h.Get("Cache-Control")
+	if old == "" {
+		return
+	}
+	kept := []string{"private"}
+	for _, part := range strings.Split(old, ",") {
+		part = strings.TrimSpace(part)
+		name, _, _ := strings.Cut(strings.ToLower(part), "=")
+		if name != "public" && name != "private" && name != "s-maxage" && name != "" {
+			kept = append(kept, part)
+		}
+	}
+	h.Set("Cache-Control", strings.Join(kept, ", "))
+}
+
 func saveSession(keys *secure.Keyring, w http.ResponseWriter, s *Session, o SessionOptions) {
+	if s.changed || s.inPage {
+		keepPrivate(w.Header())
+	}
 	if !s.changed {
 		return
 	}
@@ -216,7 +299,7 @@ func CSRF(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		s := SessionFrom(r.Context())
+		s := PeekSession(r.Context())
 		sent := r.Header.Get("X-CSRF-Token")
 		if sent == "" {
 			sent = r.PostFormValue("_token")
@@ -235,6 +318,6 @@ func bearerOnly(r *http.Request) bool {
 	if len(h) < 8 || !strings.EqualFold(h[:7], "bearer ") {
 		return false
 	}
-	s := SessionFrom(r.Context())
+	s := PeekSession(r.Context())
 	return s == nil || s.fresh
 }

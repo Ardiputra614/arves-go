@@ -25,6 +25,7 @@ import (
 
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/database/migrate"
+	"github.com/Ardiputra614/arves-go/web"
 )
 
 // Form is form data for Post.
@@ -90,7 +91,7 @@ func (c *Client) Delete(path string) *Response { c.t.Helper(); return c.send("DE
 func (c *Client) send(method, path string, f Form) *Response {
 	c.t.Helper()
 	if c.token == "" {
-		c.Get("/")
+		c.loadToken()
 	}
 	v := url.Values{}
 	for k, val := range f {
@@ -103,6 +104,18 @@ func (c *Client) send(method, path string, f Form) *Response {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Referer", base.ResolveReference(&url.URL{Path: path}).String())
 	return c.Do(req)
+}
+
+// loadToken opens "/" to get a session and its CSRF token, also when that
+// page is a public one that carries neither.
+func (c *Client) loadToken() {
+	c.t.Helper()
+	probed := ""
+	req := httptest.NewRequest("GET", "/", nil)
+	c.Do(req.WithContext(web.WithTokenProbe(req.Context(), func(t string) { probed = t })))
+	if c.token == "" {
+		c.token = probed
+	}
 }
 
 // JSON sends a JSON body and asks for JSON back.

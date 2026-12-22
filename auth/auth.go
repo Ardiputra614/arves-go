@@ -77,7 +77,7 @@ func ID(c *web.Context) int64 {
 	if id, ok := c.Request.Context().Value(tokenUser{}).(int64); ok {
 		return id
 	}
-	s := web.SessionFrom(c.Request.Context())
+	s := web.PeekSession(c.Request.Context())
 	if s == nil {
 		return 0
 	}

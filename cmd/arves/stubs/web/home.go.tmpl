@@ -3,7 +3,9 @@ package controllers
 
 import "github.com/Ardiputra614/arves-go/web"
 
-// Home shows the start page.
+// Home shows the start page. "Public" leaves the CSRF tag out of the layout,
+// so visitors get no cookie and a CDN can share the page. Remove it from pages
+// that send POST requests outside a form.
 func Home(c *web.Context) error {
-	return c.View("home", web.Map{"Title": "[[.Title]]"})
+	return c.View("home", web.Map{"Title": "[[.Title]]", "Public": true})
 }

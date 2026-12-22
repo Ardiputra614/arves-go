@@ -33,6 +33,40 @@ type Schema struct {
 
 func (s *Schema) d() database.Dialect { return s.DB.Dialect }
 
+// HasTable reports whether a table exists, so a migration can skip what is
+// already there, for example when moving an app with an existing database.
+//
+//	if ok, err := s.HasTable("users"); err != nil || ok {
+//	    return err
+//	}
+func (s *Schema) HasTable(table string) (bool, error) {
+	d := s.d()
+	p := d.Placeholder(1)
+	var q string
+	switch d.Name() {
+	case "sqlite":
+		q = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = " + p + " COLLATE NOCASE"
+	case "postgres":
+		q = "SELECT COUNT(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY(current_schemas(false)) AND table_name = " + p
+	case "sqlserver":
+		q = "SELECT CASE WHEN OBJECT_ID(QUOTENAME(" + p + "), 'U') IS NULL THEN 0 ELSE 1 END"
+	default: // mysql, mariadb
+		q = "SELECT COUNT(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = DATABASE() AND table_name = " + p
+	}
+	rows, err := s.DB.Query(s.Ctx, q, table)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	n := 0
+	if rows.Next() {
+		if err := rows.Scan(&n); err != nil {
+			return false, err
+		}
+	}
+	return n > 0, rows.Err()
+}
+
 // Exec runs raw SQL, for anything the builder does not cover.
 func (s *Schema) Exec(sql string, args ...any) error {
 	_, err := s.DB.Exec(s.Ctx, sql, args...)

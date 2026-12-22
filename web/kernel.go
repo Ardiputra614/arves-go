@@ -133,7 +133,7 @@ func (k *Kernel) validationFailed(c *Context, e validate.Errors) {
 		})
 		return
 	}
-	if s := SessionFrom(c.Request.Context()); s != nil {
+	if s := PeekSession(c.Request.Context()); s != nil {
 		old := map[string]any{}
 		for key, v := range c.Request.PostForm {
 			if len(v) > 0 && !strings.Contains(strings.ToLower(key), "password") && key != "_token" {

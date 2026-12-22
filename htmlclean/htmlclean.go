@@ -30,7 +30,9 @@ type Policy struct {
 	Class func(name string) bool
 	// StyleClass turns the style attribute of a tag, which is always removed
 	// because the CSP refuses it, into CSS classes of your own. An editor
-	// writes style="text-align:center"; return "text-center" for it.
+	// writes style="text-align:center"; return "text-center" for it. The old
+	// align attribute arrives as the same style. The classes it returns are
+	// not checked by Class.
 	StyleClass func(tag, style string) []string
 }
 
@@ -136,6 +138,11 @@ func (p Policy) attrs(n *html.Node, allow []string) []html.Attribute {
 				classes = append(classes, p.StyleClass(n.Data, val)...)
 			}
 			continue
+		case "align": // how older editors wrote text-align
+			if p.StyleClass != nil {
+				classes = append(classes, p.StyleClass(n.Data, "text-align:"+val)...)
+			}
+			continue
 		}
 		if !slices.Contains(allow, a.Key) || !valid(a.Key, val) {
 			continue
@@ -159,8 +166,13 @@ func (p Policy) attrs(n *html.Node, allow []string) []html.Attribute {
 		out = append(out, html.Attribute{Key: "loading", Val: "lazy"}, html.Attribute{Key: "decoding", Val: "async"})
 	}
 	if len(classes) > 0 {
-		slices.Sort(classes)
-		out = append(out, html.Attribute{Key: "class", Val: strings.Join(slices.Compact(classes), " ")})
+		var once []string
+		for _, c := range classes {
+			if !slices.Contains(once, c) {
+				once = append(once, c)
+			}
+		}
+		out = append(out, html.Attribute{Key: "class", Val: strings.Join(once, " ")})
 	}
 	return out
 }
@@ -187,7 +199,7 @@ func safeURL(raw string, picture bool) bool {
 		return false
 	}
 	if lower := strings.ToLower(raw); strings.HasPrefix(lower, "data:") {
-		return picture && slices.ContainsFunc([]string{"png", "jpeg", "gif", "webp"}, func(t string) bool {
+		return picture && slices.ContainsFunc([]string{"png", "jpeg", "jpg", "gif", "webp"}, func(t string) bool {
 			return strings.HasPrefix(lower, "data:image/"+t+";")
 		})
 	}

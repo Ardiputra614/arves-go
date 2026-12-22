@@ -86,6 +86,7 @@ type Feed struct {
 // FeedItem is one article in a feed. Description is plain text.
 type FeedItem struct {
 	Title, Link, Description string
+	Category                 string
 	Published                time.Time
 }
 
@@ -100,6 +101,7 @@ type rssItem struct {
 	Link        string `xml:"link"`
 	GUID        string `xml:"guid"`
 	Description string `xml:"description,omitempty"`
+	Category    string `xml:"category,omitempty"`
 	PubDate     string `xml:"pubDate,omitempty"`
 }
 
@@ -124,7 +126,7 @@ func RSS(load func(r *http.Request) (Feed, error)) http.HandlerFunc {
 			ch.Self = &rssLink{Href: f.Self, Rel: "self", Type: "application/rss+xml"}
 		}
 		for _, it := range f.Items {
-			x := rssItem{Title: it.Title, Link: it.Link, GUID: it.Link, Description: it.Description}
+			x := rssItem{Title: it.Title, Link: it.Link, GUID: it.Link, Description: it.Description, Category: it.Category}
 			if !it.Published.IsZero() {
 				x.PubDate = it.Published.Format(time.RFC1123Z)
 			}

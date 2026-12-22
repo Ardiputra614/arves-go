@@ -47,8 +47,8 @@ func (l Local) Public() http.Handler {
 			return
 		}
 		h := w.Header()
-		ct := mime.TypeByExtension(strings.ToLower(path.Ext(p)))
-		if !opensInBrowser(ct) {
+		ct := shown[strings.ToLower(path.Ext(p))]
+		if ct == "" {
 			ct = "application/octet-stream"
 			h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(p)}))
 		}
@@ -60,8 +60,11 @@ func (l Local) Public() http.Handler {
 	})
 }
 
-func opensInBrowser(ct string) bool {
-	t, _, _ := strings.Cut(ct, ";")
-	return t == "application/pdf" || strings.HasPrefix(t, "video/") || strings.HasPrefix(t, "audio/") ||
-		strings.HasPrefix(t, "image/") && t != "image/svg+xml"
+// shown lists what opens in the browser. It is fixed here, because the list
+// of the operating system differs per server and a small image has none.
+var shown = map[string]string{
+	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+	".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon", ".bmp": "image/bmp",
+	".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".ogg": "audio/ogg",
+	".wav": "audio/wav", ".m4a": "audio/mp4", ".pdf": "application/pdf",
 }

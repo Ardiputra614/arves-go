@@ -32,7 +32,7 @@ func TestContentStays(t *testing.T) {
 	}
 	for src, want := range map[string]string{
 		`<h1>A</h1>`: `<h2>A</h2>`,
-		`<p class="note evil" style="text-align:center">a <b>b</b></p>`: `<p class="center note">a <b>b</b></p>`,
+		`<p class="note evil" style="text-align:center">a <b>b</b></p>`: `<p class="note center">a <b>b</b></p>`,
 		`<a href="https://lain.test/x" target="_blank">x</a>`:           `<a href="https://lain.test/x" target="_blank" rel="nofollow noopener noreferrer">x</a>`,
 		`<a href="https://www.toko.test/x">x</a>`:                       `<a href="https://www.toko.test/x">x</a>`,
 		`<img src="/a.png" width="10" height="9999999">`:                `<img src="/a.png" width="10" alt="" loading="lazy" decoding="async"/>`,

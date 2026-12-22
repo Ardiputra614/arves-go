@@ -55,3 +55,12 @@ Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
 | `{{._csrf}}` sekarang nilai yang bisa dicetak, bukan `string`. | `{{eq ._csrf "..."}}` di template tidak jalan lagi. | Pakai `{{csrf_token .}}`. |
 | Tabel baru `panel_settings` (lewat `panel.RegisterMigrations()`). | `arves migrate:status` menampilkan satu migrasi belum jalan. | `arves migrate`. |
 | Fitur baru opsional: `arves time:utc`, `Schema.HasTable`, `panel.ImageInput`/`FileInput`, `panel.Settings`, `c.StoreUpload`, `web.PeekSession`. | Tidak ada sampai dipakai. | Lihat README. App yang punya perintah sendiri bernama `time:utc` tetap memakai miliknya. |
+
+## Keamanan akun (Desember 2026, putaran 7)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `auth.Hash` mengembalikan `auth.ErrPasswordTooLong` untuk password lebih dari 72 byte. | Sebelumnya juga gagal, dengan error dari bcrypt. | Pakai `maxbytes=72` di formulir password baru. |
+| `arves make:auth` mendaftarkan tabel `user_sessions`, memasang `auth.Track`, dan reset password mengeluarkan semua perangkat. | Hanya app baru. | App lama: `auth.RegisterMigrations()`, `arves migrate`, `auth.Track(app.DB)` di grup halaman login, lalu `auth.LogoutEverywhere` di reset password. |
+| `make:auth` mengirim email lewat `app.MailLater`. | Hanya app baru. Dengan `QUEUE_DRIVER=database`, email keluar lewat `arves queue:work`. | App lama: ganti `app.Mailer.Send` dengan `app.MailLater`. |
+| Fitur baru opsional: `auth.Active`, `app.MailLater`, aturan `maxbytes`, 2FA siap pakai (`auth.TwoFactorOn`, tabel `user_two_factors` lewat `auth.RegisterTwoFactorMigrations()`). | Tidak ada sampai dipakai. | Lihat README. |

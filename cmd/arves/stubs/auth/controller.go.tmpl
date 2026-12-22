@@ -22,7 +22,7 @@ type AuthController struct{ App *foundation.App }
 type registerForm struct {
 	Name                 string `form:"name" validate:"required,max=120"`
 	Email                string `form:"email" validate:"required,email,max=191"`
-	Password             string `form:"password" validate:"required,min=8,confirmed"`
+	Password             string `form:"password" validate:"required,min=8,maxbytes=72,confirmed"`
 	PasswordConfirmation string `form:"password_confirmation"`
 }
 
@@ -37,7 +37,7 @@ type forgotForm struct {
 }
 
 type resetForm struct {
-	Password             string `form:"password" validate:"required,min=8,confirmed"`
+	Password             string `form:"password" validate:"required,min=8,maxbytes=72,confirmed"`
 	PasswordConfirmation string `form:"password_confirmation"`
 }
 
@@ -120,7 +120,7 @@ func (AuthController) Logout(c *web.Context) error {
 
 func (a AuthController) sendVerification(c *web.Context, u models.User) error {
 	link := auth.VerifyURL(a.App.Keys, a.App.Config.URL, u.ID, u.Email, time.Hour)
-	return a.App.Mailer.Send(c.Context(), mail.Message{
+	return a.App.MailLater(c.Context(), mail.Message{
 		To:      []string{u.Email},
 		Subject: "Verify your email",
 		Text:    "Hi " + u.Name + ",\n\nOpen this link within an hour to verify your email:\n" + link + "\n\nIf you did not register, ignore this email.",
@@ -212,7 +212,9 @@ func (a AuthController) SendReset(c *web.Context) error {
 	u, err := models.Users().Where("email", strings.ToLower(f.Email)).First(c.Context())
 	if err == nil {
 		link := auth.ResetURL(a.App.Keys, a.App.Config.URL, u.ID, u.Password, time.Hour)
-		if err := a.App.Mailer.Send(c.Context(), mail.Message{
+		// sent in the background, so the answer takes as long as for an
+		// email without an account
+		if err := a.App.MailLater(c.Context(), mail.Message{
 			To:      []string{u.Email},
 			Subject: "Reset your password",
 			Text:    "Hi " + u.Name + ",\n\nOpen this link within an hour to choose a new password:\n" + link + "\n\nIf you did not ask for this, ignore this email; your password stays the same.",
@@ -268,8 +270,11 @@ func (a AuthController) Reset(c *web.Context) error {
 	if err := models.Users().Save(c.Context(), &u); err != nil {
 		return err
 	}
-	// Old API tokens stop working with the old password. If you track devices
-	// (auth.Track), also call auth.LogoutEverywhere here.
+	// Old API tokens and logged-in devices stop working with the old
+	// password. Devices need auth.Track on the logged-in routes.
+	if err := auth.LogoutEverywhere(c.Context(), a.App.DB, u.ID); err != nil {
+		return err
+	}
 	if _, err := auth.RevokeTokens(c.Context(), a.App.DB, u.ID); err != nil {
 		return err
 	}

@@ -21,9 +21,12 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 ## Login dan akses
 
-- [ ] Password memakai `auth.Hash` (bcrypt).
+- [ ] Password memakai `auth.Hash` (bcrypt), dan formulir password baru memakai `maxbytes=72`.
+- [ ] Akun admin memakai 2FA (`auth.TwoFactorOn`, `auth.CheckTwoFactor`, lihat README).
+- [ ] Pengguna yang bisa diblokir dijaga dengan `auth.Active`, supaya langsung keluar saat dinonaktifkan.
+- [ ] Email lupa password dikirim lewat `app.MailLater`, supaya lama jawaban tidak menunjukkan email yang terdaftar.
 - [ ] 2FA memakai `auth.VerifyTOTPStep` dan menyimpan langkah terakhir, supaya kode tidak bisa dipakai ulang.
-- [ ] Saat password diganti: `auth.RevokeTokens` (sudah ada di `make:auth`), dan `auth.LogoutEverywhere` kalau memakai daftar perangkat.
+- [ ] Saat password diganti: `auth.RevokeTokens` dan `auth.LogoutEverywhere` (keduanya sudah ada di `make:auth`), dengan `auth.Track` di semua grup halaman yang butuh login.
 - [ ] Izin dicek di handler atau gate, bukan hanya disembunyikan di tampilan.
 - [ ] Redirect setelah login memakai `auth.Intended`, yang hanya menerima path di situs sendiri.
 

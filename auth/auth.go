@@ -31,8 +31,20 @@ import (
 
 const sessionKey = "auth_user_id"
 
-// Hash turns a password into a bcrypt hash for storing.
+// MaxPassword is the longest password bcrypt takes, in bytes. Letters with
+// accents and emoji use more than one byte. Use the rule maxbytes=72 on new
+// password fields so people see a message instead of an error page.
+const MaxPassword = 72
+
+// ErrPasswordTooLong means the password is longer than MaxPassword bytes.
+var ErrPasswordTooLong = errors.New("auth: password is longer than 72 bytes")
+
+// Hash turns a password into a bcrypt hash for storing. It returns
+// ErrPasswordTooLong for more than MaxPassword bytes.
 func Hash(password string) (string, error) {
+	if len(password) > MaxPassword {
+		return "", ErrPasswordTooLong
+	}
 	b, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	return string(b), err
 }
@@ -111,6 +123,45 @@ func Required(loginPath string) func(http.Handler) http.Handler {
 			if strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("Authorization") != "" || loginPath == "" {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				http.Error(w, "401 unauthenticated", http.StatusUnauthorized)
+				return
+			}
+			http.Redirect(w, r, loginPath, http.StatusSeeOther)
+		})
+	}
+}
+
+// Active logs out users who may no longer use the app: isActive answers
+// false, or the user was deleted (ARV-DB-404). Guests pass, so it can sit on
+// every page; combine it with Required where a login is needed. Without it a
+// blocked user keeps working until the session ends. Browsers go to
+// loginPath; API clients get 403.
+//
+//	g.Use(auth.Active("/login", func(c *web.Context) (bool, error) {
+//	    u, err := auth.User[models.User](c, app.DB)
+//	    return u.IsActive, err
+//	}))
+func Active(loginPath string, isActive func(c *web.Context) (bool, error)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := web.NewContext(nil, w, r)
+			if ID(c) == 0 {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ok, err := isActive(c)
+			if err != nil && !database.IsNotFound(err) {
+				http.Error(w, "500 internal server error", http.StatusInternalServerError)
+				return
+			}
+			if ok && err == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !isTokenLogin(c) {
+				Logout(c)
+			}
+			if strings.Contains(r.Header.Get("Accept"), "application/json") || r.Header.Get("Authorization") != "" || loginPath == "" {
+				http.Error(w, "403 account is not active", http.StatusForbidden)
 				return
 			}
 			http.Redirect(w, r, loginPath, http.StatusSeeOther)

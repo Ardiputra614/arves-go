@@ -143,42 +143,45 @@ func makeAuth() error {
 Add these routes to routes/web.go:
 
 	a := controllers.AuthController{App: app}
-	r.Group("", func(g *router.Router) {
-		g.Use(auth.Guest("/"), middleware.RateLimit(10, time.Minute, nil))
-		g.Get("/register", a.ShowRegister).Name("register")
-		g.Post("/register", a.Register)
-		g.Get("/login", a.ShowLogin).Name("login")
-		g.Post("/login", a.Login)
-		g.Get("/password/forgot", a.ShowForgot).Name("password.forgot")
-		g.Post("/password/forgot", a.SendReset)
-		g.Get("/password/reset/{id}/{hash}", a.ShowReset).Name("password.reset")
-		g.Post("/password/reset/{id}/{hash}", a.Reset)
-	})
-	r.Post("/logout", a.Logout).Name("logout")
-	r.Get("/email/verify/{id}/{hash}", a.Verify).Name("verification.verify")
-	r.Group("", func(g *router.Router) {
-		g.Use(auth.Required("/login"))
-		g.Get("/email/verify", a.VerifyNotice).Name("verification.notice")
-		g.Get("/password/confirm", a.ShowConfirm).Name("password.confirm")
-		g.Post("/password/confirm", a.Confirm)
-		g.Group("", func(l *router.Router) {
-			l.Use(middleware.RateLimit(6, time.Minute, nil))
-			l.Post("/email/verification-notification", a.Resend)
+	r.Group("", func(r *router.Router) {
+		r.Use(auth.Track(app.DB)) // logged-in devices, can be logged out
+		r.Group("", func(g *router.Router) {
+			g.Use(auth.Guest("/"), middleware.RateLimit(10, time.Minute, nil))
+			g.Get("/register", a.ShowRegister).Name("register")
+			g.Post("/register", a.Register)
+			g.Get("/login", a.ShowLogin).Name("login")
+			g.Post("/login", a.Login)
+			g.Get("/password/forgot", a.ShowForgot).Name("password.forgot")
+			g.Post("/password/forgot", a.SendReset)
+			g.Get("/password/reset/{id}/{hash}", a.ShowReset).Name("password.reset")
+			g.Post("/password/reset/{id}/{hash}", a.Reset)
+		})
+		r.Post("/logout", a.Logout).Name("logout")
+		r.Get("/email/verify/{id}/{hash}", a.Verify).Name("verification.verify")
+		r.Group("", func(g *router.Router) {
+			g.Use(auth.Required("/login"))
+			g.Get("/email/verify", a.VerifyNotice).Name("verification.notice")
+			g.Get("/password/confirm", a.ShowConfirm).Name("password.confirm")
+			g.Post("/password/confirm", a.Confirm)
+			g.Group("", func(l *router.Router) {
+				l.Use(middleware.RateLimit(6, time.Minute, nil))
+				l.Post("/email/verification-notification", a.Resend)
+			})
 		})
 	})
 
 Pages that need a verified email, and steps that need the password again:
 
 	r.Group("/akun", func(g *router.Router) {
-		g.Use(auth.Required("/login"), auth.Verified("/email/verify", a.IsVerified))
+		g.Use(auth.Track(app.DB), auth.Required("/login"), auth.Verified("/email/verify", a.IsVerified))
 		g.Group("/hapus", func(d *router.Router) {
 			d.Use(auth.PasswordConfirmed("/password/confirm", 3*time.Hour))
 		})
 	})
 
-Devices and "log out other devices": add auth.RegisterMigrations() to your
-migrations and g.Use(auth.Track(app.DB)) to logged-in routes; then use
-auth.Devices, auth.LogoutOthers and auth.LogoutDevice.
+Put auth.Track(app.DB) on every group with logged-in pages: a password reset
+then logs out all devices, and auth.Devices, auth.LogoutOthers and
+auth.LogoutDevice work. To block users, add auth.Active.
 
 Set MAIL_DRIVER=smtp and APP_URL in .env so the verify email is really sent.
 

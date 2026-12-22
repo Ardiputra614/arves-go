@@ -303,7 +303,7 @@ func (ProductController) Store(c *web.Context) error {
 }
 ```
 
-Aturan: `required`, `omitempty`, `min`, `max`, `len`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
+Aturan: `required`, `omitempty`, `min`, `max`, `len`, `maxbytes`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
 
 Di view:
 
@@ -343,7 +343,7 @@ Kalau respons itu ternyata membawa cookie atau token, framework mengubahnya jadi
 
 ### Auth
 
-`arves make:auth` membuat tabel users dan api_tokens, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
+`arves make:auth` membuat tabel users, api_tokens dan user_sessions, model `User`, `AuthController` (daftar, masuk, keluar, verifikasi email) dan halaman login, register serta verifikasi, lalu mencetak rute yang perlu ditambahkan.
 
 Juga ada lupa password (link 1 jam yang mati setelah dipakai karena terikat ke password lama, jawaban sama untuk email terdaftar atau tidak), kotak "ingat saya" (sesi 30 hari, `auth.Remember`), dan halaman konfirmasi password untuk langkah penting (`auth.PasswordConfirmed`).
 
@@ -357,10 +357,30 @@ r.Use(auth.Required("/login"))      // tamu dialihkan ke /login, klien API dapat
 r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 ```
 
-- **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama.
-- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password).
+- **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama. Untuk password baru pakai aturan `maxbytes=72` (batas bcrypt), supaya password yang terlalu panjang mendapat pesan, bukan halaman error.
+- **Pengguna nonaktif:** `g.Use(auth.Active("/login", func(c *web.Context) (bool, error) { ... }))` mengeluarkan pengguna yang diblokir atau dihapus di request berikutnya, tanpa menunggu sesinya habis.
+- **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
-- **2FA:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR. Untuk login pakai `step, ok := auth.VerifyTOTPStep(secret, kode, u.TOTPLastStep)` lalu simpan `step` (kolom BIGINT, mulai 0), sehingga kode yang sudah dipakai tidak bisa dipakai lagi. `auth.VerifyTOTP` tetap ada untuk cek sekali tanpa riwayat. Simpan secret di kolom `secure.Encrypted`.
+- **2FA siap pakai:** `auth.RegisterTwoFactorMigrations()` membuat tabel `user_two_factors` (tabel users tidak berubah). Menyalakan: `auth.SetupTwoFactor` (secret untuk QR), lalu `auth.EnableTwoFactor(ctx, db, id, kode)` yang memberi 8 kode cadangan. Saat login, setelah password benar:
+
+```go
+if on, err := auth.TwoFactorOn(ctx, db, u.ID); err != nil {
+    return err
+} else if on {
+    auth.BeginTwoFactor(c, u.ID, 0) // belum masuk: auth.ID(c) tetap 0
+    return c.Redirect("/login/kode")
+}
+auth.Login(c, u.ID)
+
+// di halaman kode
+id, ok := auth.PendingTwoFactor(c)                       // !ok: kembali ke /login
+ok, err := auth.CheckTwoFactor(ctx, app.DB, id, f.Kode)  // kode aplikasi atau kode cadangan
+if ok { auth.FinishTwoFactor(c) }
+```
+
+  Setiap kode hanya berlaku sekali. Setelah 5 kode salah berturut-turut, `CheckTwoFactor` mengembalikan `auth.ErrTwoFactorPaused` selama 15 menit untuk pengguna itu. `auth.DisableTwoFactor` mematikannya (minta password dulu).
+- **2FA dengan penyimpanan sendiri:** `auth.NewTOTPSecret`, `auth.TOTPURL` untuk QR. Untuk login pakai `step, ok := auth.VerifyTOTPStep(secret, kode, u.TOTPLastStep)` lalu simpan `step` (kolom BIGINT, mulai 0), sehingga kode yang sudah dipakai tidak bisa dipakai lagi. `auth.VerifyTOTP` tetap ada untuk cek sekali tanpa riwayat. Simpan secret di kolom `secure.Encrypted`.
 
 ### Keamanan akun lainnya
 

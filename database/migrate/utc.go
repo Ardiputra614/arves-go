@@ -48,6 +48,7 @@ var utcTables = map[string]string{
 	"panel_activities": "0000_00_00_000040_create_panel_activities_table",
 	"panel_settings":   "0000_00_00_000041_create_panel_settings_table",
 	"user_sessions":    "0000_00_00_000050_create_user_sessions_table",
+	"user_two_factors": "0000_00_00_000051_create_user_two_factors_table",
 	"schedule_locks":   "0000_00_00_000060_create_schedule_locks_table",
 }
 

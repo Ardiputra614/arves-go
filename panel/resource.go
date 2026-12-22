@@ -1,7 +1,9 @@
 package panel
 
 import (
+	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/validate"
 	"github.com/Ardiputra614/arves-go/view"
 	"github.com/Ardiputra614/arves-go/web"
 )
@@ -27,11 +30,31 @@ type Resource[T any] struct {
 	PerPage  int                                           // default 15
 	DB       *database.DB                                  // default app.DB
 	Scope    func(q *database.Query[T]) *database.Query[T] // optional: limit what the panel shows and changes
+	OrderBy  []string                                      // first order of the list, "-" for descending; default "-id"
+
+	// Check looks at the whole record before it is saved, after every field
+	// was right on its own. Return the mistakes by column:
+	//
+	//	return validate.Errors{"ends_on": {"harus setelah tanggal mulai"}}, nil
+	Check func(ctx context.Context, item *T) (validate.Errors, error)
+	// CanDelete may refuse to delete a record: return panel.Refuse with the
+	// reason, which the user sees.
+	CanDelete func(ctx context.Context, item T) error
+	// ViewURL is the public page of a record, linked in its menu. "" hides
+	// the link.
+	ViewURL func(item T) string
 
 	typ   reflect.Type
 	soft  bool
 	panel *Panel
 }
+
+// Refuse is an error whose text the user of the panel sees.
+func Refuse(reason string) error { return refusal(reason) }
+
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
 
 // Add registers a resource in the panel.
 func Add[T any](p *Panel, r Resource[T]) {
@@ -124,6 +147,7 @@ type cell struct {
 type row struct {
 	ID      int64
 	Cells   []cell
+	View    string
 	Trashed bool
 }
 
@@ -178,6 +202,10 @@ func (r *Resource[T]) index(c *web.Context) error {
 	}
 	if sortOK {
 		q = q.OrderBy(sortCol, dir)
+	} else if len(r.OrderBy) > 0 {
+		for _, col := range r.OrderBy {
+			q = q.OrderBy(col)
+		}
 	} else {
 		q = q.OrderBy("-id")
 	}
@@ -201,7 +229,13 @@ func (r *Resource[T]) index(c *web.Context) error {
 			case "bool":
 				text = map[bool]string{true: "Ya", false: "Tidak"}[raw == "1" || raw == "true"]
 			}
+			if col.format != nil {
+				text = col.format(raw)
+			}
 			rw.Cells = append(rw.Cells, cell{Kind: col.kind, Text: text, Raw: raw})
+		}
+		if r.ViewURL != nil && !rw.Trashed {
+			rw.View = r.ViewURL(it)
 		}
 		rows[i] = rw
 	}
@@ -223,7 +257,7 @@ func (r *Resource[T]) index(c *web.Context) error {
 	}
 	var filters []filterView
 	for _, f := range r.Filters {
-		filters = append(filters, filterView{f.Col, f.Heading(), v.Get("f_" + f.Col), f.options})
+		filters = append(filters, filterView{f.Col, f.Heading(), v.Get("f_" + f.Col), f.Choices()})
 	}
 	pageLink := func(n int) string {
 		nv := cloneValues(v)
@@ -296,6 +330,8 @@ func (r *Resource[T]) formPage(c *web.Context, item reflect.Value, id int64, val
 		for _, f := range r.Form {
 			if item.IsValid() {
 				values[f.Col] = getString(item, f.Col)
+			} else if f.def != nil {
+				values[f.Col] = f.def()
 			}
 		}
 	}
@@ -332,7 +368,7 @@ func (r *Resource[T]) find(c *web.Context) (T, int64, error) {
 
 // fill copies the submitted form into item and returns the values, the errors
 // and the new uploads.
-func (r *Resource[T]) fill(c *web.Context, item reflect.Value) (values, errs map[string]string, stored []string, err error) {
+func (r *Resource[T]) fill(c *web.Context, item reflect.Value, id int64) (values, errs map[string]string, stored []string, err error) {
 	values, errs, err = readForm(c, r.Form, func(col string) string { return getString(item, col) })
 	if err != nil {
 		return nil, nil, nil, err
@@ -347,6 +383,33 @@ func (r *Resource[T]) fill(c *web.Context, item reflect.Value) (values, errs map
 	for _, f := range r.Form {
 		if !f.isFile() {
 			set(f)
+		}
+	}
+	for _, f := range r.Form {
+		if !f.unique || errs[f.Col] != "" || values[f.Col] == "" {
+			continue
+		}
+		v, _ := fieldByCol(item, f.Col)
+		q := database.For[T](r.db()).Where(f.Col, v.Interface())
+		if r.soft {
+			q = q.WithTrashed()
+		}
+		if id != 0 {
+			q = q.Where("id", "!=", id)
+		}
+		if taken, err := q.Exists(c.Context()); err != nil {
+			return nil, nil, nil, err
+		} else if taken {
+			errs[f.Col] = "sudah dipakai " + strings.ToLower(r.Singular) + " lain"
+		}
+	}
+	if len(errs) == 0 && r.Check != nil {
+		found, err := r.Check(c.Context(), item.Addr().Interface().(*T))
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for col, msgs := range found {
+			errs[col] = strings.Join(msgs, ", ")
 		}
 	}
 	// Files are stored only when everything else is right.
@@ -377,7 +440,7 @@ func (r *Resource[T]) store(c *web.Context) error {
 	}
 	var item T
 	rv := reflect.ValueOf(&item).Elem()
-	values, errs, stored, err := r.fill(c, rv)
+	values, errs, stored, err := r.fill(c, rv, 0)
 	if err != nil {
 		return err
 	}
@@ -389,7 +452,9 @@ func (r *Resource[T]) store(c *web.Context) error {
 		return err
 	}
 	id, _ := strconv.ParseInt(getString(rv, "id"), 10, 64)
-	r.panel.record(c, "create", r.Slug, id)
+	if err := r.changed(c, "create", id); err != nil {
+		return err
+	}
 	return r.toast(c, r.Singular+" disimpan", r.url())
 }
 
@@ -419,7 +484,7 @@ func (r *Resource[T]) update(c *web.Context) error {
 			old[f.Col] = getString(rv, f.Col)
 		}
 	}
-	values, errs, stored, err := r.fill(c, rv)
+	values, errs, stored, err := r.fill(c, rv, id)
 	if err != nil {
 		return err
 	}
@@ -433,27 +498,87 @@ func (r *Resource[T]) update(c *web.Context) error {
 		r.panel.discard(stored)
 		return err
 	}
-	r.panel.record(c, "update", r.Slug, id)
+	for _, f := range r.Form {
+		if f.delOld && old[f.Col] != "" && old[f.Col] != getString(rv, f.Col) {
+			r.panel.discard([]string{old[f.Col]})
+		}
+	}
+	if err := r.changed(c, "update", id); err != nil {
+		return err
+	}
 	return r.toast(c, r.Singular+" diperbarui", r.url())
+}
+
+// changed records what was done and tells the app (Config.Changed).
+func (r *Resource[T]) changed(c *web.Context, action string, id int64) error {
+	r.panel.record(c, action, r.Slug, id)
+	return r.panel.changed(c.Context())
+}
+
+// remove deletes items, all or none: when CanDelete refuses one of them the
+// others stay as well. forever skips the soft delete.
+func (r *Resource[T]) remove(c *web.Context, items []T, forever bool) error {
+	ctx := c.Context()
+	ids := make([]any, len(items))
+	var files []string
+	for i, it := range items {
+		if r.CanDelete != nil {
+			if err := r.CanDelete(ctx, it); err != nil {
+				return err
+			}
+		}
+		rv := reflect.ValueOf(it)
+		ids[i] = getString(rv, "id")
+		for _, f := range r.Form {
+			if name := getString(rv, f.Col); f.delOld && name != "" && (forever || !r.soft) {
+				files = append(files, name)
+			}
+		}
+	}
+	q := r.query().WhereIn("id", ids...)
+	var err error
+	if forever {
+		if r.soft {
+			q = q.WithTrashed()
+		}
+		_, err = q.ForceDelete(ctx)
+	} else {
+		_, err = q.Delete(ctx)
+	}
+	if err == nil {
+		r.panel.discard(files)
+	}
+	return err
+}
+
+// removed answers after remove: a refusal is shown to the user.
+func (r *Resource[T]) removed(c *web.Context, err error, action string, id int64, msg, to string) error {
+	var no refusal
+	if errors.As(err, &no) {
+		return r.toast(c, string(no), to)
+	}
+	if err != nil {
+		return err
+	}
+	if err := r.changed(c, action, id); err != nil {
+		return err
+	}
+	return r.toast(c, msg, to)
 }
 
 func (r *Resource[T]) destroy(c *web.Context) error {
 	if err := r.can(c, "delete"); err != nil {
 		return err
 	}
-	_, id, err := r.find(c)
+	item, id, err := r.find(c)
 	if err != nil {
 		return err
 	}
-	if _, err := r.query().Destroy(c.Context(), id); err != nil {
-		return err
-	}
-	r.panel.record(c, "delete", r.Slug, id)
 	msg := r.Singular + " dihapus"
 	if r.soft {
 		msg += ". Bisa dipulihkan dari filter Terhapus"
 	}
-	return r.toast(c, msg, r.url())
+	return r.removed(c, r.remove(c, []T{item}, false), "delete", id, msg, r.url())
 }
 
 func (r *Resource[T]) restore(c *web.Context) error {
@@ -467,7 +592,9 @@ func (r *Resource[T]) restore(c *web.Context) error {
 	if _, err := r.query().Where("id", id).Restore(c.Context()); err != nil {
 		return err
 	}
-	r.panel.record(c, "restore", r.Slug, id)
+	if err := r.changed(c, "restore", id); err != nil {
+		return err
+	}
 	return r.toast(c, r.Singular+" dipulihkan", r.url())
 }
 
@@ -475,15 +602,11 @@ func (r *Resource[T]) forceDelete(c *web.Context) error {
 	if err := r.can(c, "delete"); err != nil {
 		return err
 	}
-	_, id, err := r.find(c)
+	item, id, err := r.find(c)
 	if err != nil {
 		return err
 	}
-	if _, err := r.query().WithTrashed().Where("id", id).ForceDelete(c.Context()); err != nil {
-		return err
-	}
-	r.panel.record(c, "force-delete", r.Slug, id)
-	return r.toast(c, r.Singular+" dihapus permanen", r.url("?trashed=only"))
+	return r.removed(c, r.remove(c, []T{item}, true), "force-delete", id, r.Singular+" dihapus permanen", r.url("?trashed=only"))
 }
 
 func (r *Resource[T]) bulkDelete(c *web.Context) error {
@@ -500,10 +623,12 @@ func (r *Resource[T]) bulkDelete(c *web.Context) error {
 	if len(ids) == 0 {
 		return r.toast(c, "Tidak ada yang dipilih", r.url())
 	}
-	n, err := r.query().Destroy(c.Context(), ids...)
+	items, err := r.query().WhereIn("id", ids...).Get(c.Context())
 	if err != nil {
 		return err
 	}
-	r.panel.record(c, "bulk-delete", r.Slug, 0)
-	return r.toast(c, fmt.Sprintf("%d %s dihapus", n, strings.ToLower(r.Label)), r.url())
+	if len(items) == 0 {
+		return r.toast(c, "Tidak ada yang dihapus", r.url())
+	}
+	return r.removed(c, r.remove(c, items, false), "bulk-delete", 0, fmt.Sprintf("%d %s dihapus", len(items), strings.ToLower(r.Label)), r.url())
 }

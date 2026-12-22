@@ -1,0 +1,30 @@
+<div class="head"><div><h1>Akun</h1><p class="muted">{{.Login}}</p></div></div>
+{{$csrf := .CSRF}}{{$err := .Err}}
+{{with .Recovery}}<div class="card pad fields note-codes"><h2 class="sec">Simpan kode cadangan ini</h2>
+  <p class="muted">Setiap kode bisa dipakai sekali untuk masuk kalau HP kamu hilang. Kode ini tidak ditampilkan lagi.</p>
+  <ul class="codes">{{range .}}<li>{{.}}</li>{{end}}</ul></div><br>{{end}}
+<div class="form-two">
+  <form method="post" action="{{path}}/account/password" class="card pad fields" novalidate>
+    <input type="hidden" name="_token" value="{{$csrf}}">
+    <h2 class="sec">Ganti password</h2>
+    <label class="fld {{if index $err "current"}}bad{{end}}"><span>Password sekarang</span><input type="password" name="current" autocomplete="current-password" required>{{with index $err "current"}}<small class="err">{{.}}</small>{{end}}</label>
+    <label class="fld {{if index $err "password"}}bad{{end}}"><span>Password baru</span><input type="password" name="password" autocomplete="new-password" required>{{with index $err "password"}}<small class="err">{{.}}</small>{{else}}<small class="muted">Minimal {{.Min}} karakter. Perangkat lain akan dikeluarkan.</small>{{end}}</label>
+    <label class="fld {{if index $err "again"}}bad{{end}}"><span>Ulangi password baru</span><input type="password" name="again" autocomplete="new-password" required>{{with index $err "again"}}<small class="err">{{.}}</small>{{end}}</label>
+    <button class="btn">Ganti password</button>
+  </form>
+  <form method="post" action="{{path}}/account/two-factor/{{if .On}}off{{else}}on{{end}}" class="card pad fields" novalidate>
+    <input type="hidden" name="_token" value="{{$csrf}}">
+    <h2 class="sec">Verifikasi dua langkah</h2>
+    {{with index $err "two"}}<div class="alert">{{.}}</div>{{end}}
+    {{if .On}}
+    <p class="muted">Menyala. Sisa kode cadangan: {{.Left}}. Untuk mematikan, isi password dan satu kode.</p>
+    {{else}}
+    <p class="muted">Selain password, masuk butuh kode dari aplikasi autentikator di HP, misalnya Google Authenticator. {{if .QR}}Pindai gambar ini, lalu isi kode yang muncul.{{else}}Masukkan kunci ini di aplikasinya, lalu isi kode yang muncul.{{end}}</p>
+    {{with .QR}}<img class="qr" src="{{.}}" alt="Kode QR untuk aplikasi autentikator">{{end}}
+    <div class="fld"><span>Kunci</span><div class="secret">{{.Secret}}</div></div>
+    {{end}}
+    <label class="fld"><span>Password</span><input type="password" name="pass" autocomplete="current-password" required></label>
+    <label class="fld"><span>Kode</span><input name="code" inputmode="{{if .On}}text{{else}}numeric{{end}}" autocomplete="one-time-code" required></label>
+    <button class="btn {{if .On}}danger{{end}}">{{if .On}}Matikan{{else}}Nyalakan{{end}}</button>
+  </form>
+</div>

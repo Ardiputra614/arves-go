@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ardiputra614/arves-go/seo"
 	"github.com/Ardiputra614/arves-go/validate"
 	"github.com/Ardiputra614/arves-go/web"
 )
@@ -70,7 +71,7 @@ func readForm(c *web.Context, fields []*Field, current func(col string) string) 
 	values, errs = map[string]string{}, map[string]string{}
 	last := func(name string) string {
 		if vals := c.Request.PostForm[name]; len(vals) > 0 {
-			return vals[len(vals)-1] // a toggle sends a hidden "" first, then "1" when on
+			return strings.ReplaceAll(vals[len(vals)-1], "\r\n", "\n") // a toggle sends a hidden "" first, then "1" when on
 		}
 		return ""
 	}
@@ -89,6 +90,9 @@ func readForm(c *web.Context, fields []*Field, current func(col string) string) 
 			continue
 		}
 		values[f.Col] = last(f.Col)
+		if f.from != "" && strings.TrimSpace(values[f.Col]) == "" {
+			values[f.Col] = seo.Slug(last(f.from))
+		}
 		if msg := f.check(values[f.Col]); msg != "" {
 			errs[f.Col] = msg
 		}

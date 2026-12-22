@@ -58,7 +58,21 @@ type Config struct {
 	// storage.Local{Root: "public/uploads", BaseURL: "/uploads"} or S3 for
 	// files that visitors must see.
 	Disk storage.Disk
+	// LogoutPath is where the Keluar button posts to; default "/logout".
+	LogoutPath string
+	// Changed runs after every change made in the panel, for example to empty
+	// a cache of what the public pages show.
+	Changed func(ctx context.Context) error
+	// Account adds a page where users change their own password and turn on
+	// two-factor login.
+	Account *Account
+	// Notices are shown on top of the dashboard, such as settings that still
+	// need filling in.
+	Notices func(c *web.Context) ([]Notice, error)
 }
+
+// Notice is a message on the dashboard with an optional link.
+type Notice struct{ Title, Text, Href, Action string }
 
 // Stat is a number card on the dashboard.
 type Stat struct {
@@ -113,6 +127,9 @@ func New(app *foundation.App, cfg Config) *Panel {
 	if cfg.LoginPath == "" {
 		cfg.LoginPath = "/login"
 	}
+	if cfg.LogoutPath == "" {
+		cfg.LogoutPath = "/logout"
+	}
 	if cfg.Accent == "" {
 		cfg.Accent = "indigo"
 	}
@@ -135,8 +152,23 @@ func (p *Panel) AddStat(s Stat) { p.stats = append(p.stats, s) }
 func (p *Panel) AddChart(c Chart) { p.charts = append(p.charts, c) }
 
 // Mount registers the panel routes on the app router.
-func (p *Panel) Mount() {
-	r := p.App.Router
+func (p *Panel) Mount() { p.MountOn(p.App.Router) }
+
+func (p *Panel) changed(ctx context.Context) error {
+	if p.cfg.Changed == nil {
+		return nil
+	}
+	return p.cfg.Changed(ctx)
+}
+
+// MountOn registers the panel routes on r, a group with middleware the panel
+// needs as well, such as auth.Track:
+//
+//	app.Router.Group("", func(r *router.Router) {
+//	    r.Use(auth.Track(app.DB))
+//	    p.MountOn(r)
+//	})
+func (p *Panel) MountOn(r *router.Router) {
 	assets, _ := fs.Sub(files, "assets")
 	r.Static(p.cfg.Path+"/assets", assets)
 	r.Group(p.cfg.Path, func(g *router.Router) {
@@ -144,6 +176,9 @@ func (p *Panel) Mount() {
 		g.Get("/", p.dashboard).Name("panel.dashboard")
 		if p.cfg.Disk == nil {
 			g.Get("/files/*", p.file)
+		}
+		if p.cfg.Account != nil {
+			p.cfg.Account.mount(g, p)
 		}
 		for _, res := range p.resources {
 			res.mount(g, p)
@@ -223,11 +258,16 @@ func (p *Panel) page(c *web.Context, name string, data web.Map) error {
 			continue
 		}
 		href := p.cfg.Path + "/" + i.Slug
-		nav = append(nav, navItem{href, i.Label, i.Icon, strings.HasPrefix(cur, "/"+i.Slug)})
+		nav = append(nav, navItem{href, i.Label, i.Icon, cur == "/"+i.Slug || strings.HasPrefix(cur, "/"+i.Slug+"/")})
 		palette = append(palette, paletteItem{href, "Buka " + i.Label, i.Icon})
 		if !i.NoCreate && allowed(c, i.Slug+".create") {
 			palette = append(palette, paletteItem{href + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
 		}
+	}
+	if p.cfg.Account != nil {
+		href := p.cfg.Path + "/account"
+		nav = append(nav, navItem{href, "Akun", "user", cur == "/account"})
+		palette = append(palette, paletteItem{href, "Buka Akun", "user"})
 	}
 	data["Panel"] = p.cfg
 	data["Nav"] = nav
@@ -246,6 +286,7 @@ func (p *Panel) page(c *web.Context, name string, data web.Map) error {
 	}
 	c.SetHeader("Content-Type", "text/html; charset=utf-8")
 	c.SetHeader("Cache-Control", "no-store")
+	c.SetHeader("X-Robots-Tag", "noindex, nofollow")
 	c.Response.WriteHeader(c.StatusCode())
 	_, err := c.Response.Write([]byte(b.String()))
 	return err
@@ -289,7 +330,24 @@ func (p *Panel) dashboard(c *web.Context) error {
 	if p.cfg.Activity && p.App.DB != nil {
 		acts, _ = database.For[Activity](p.App.DB).OrderBy("-id").Limit(8).Get(ctx)
 	}
-	return p.page(c, "dashboard", web.Map{"Title": "Dasbor", "Stats": stats, "Charts": charts, "Activity": acts})
+	var notices []Notice
+	if p.cfg.Account != nil {
+		on, err := auth.TwoFactorOn(ctx, p.App.DB, auth.ID(c))
+		if err != nil {
+			return err
+		}
+		if !on {
+			notices = append(notices, Notice{"Amankan akun ini", "Akun ini belum memakai verifikasi dua langkah, jadi siapa pun yang tahu password bisa masuk.", p.cfg.Path + "/account", "Nyalakan sekarang"})
+		}
+	}
+	if p.cfg.Notices != nil {
+		more, err := p.cfg.Notices(c)
+		if err != nil {
+			return err
+		}
+		notices = append(notices, more...)
+	}
+	return p.page(c, "dashboard", web.Map{"Title": "Dasbor", "Notices": notices, "ShowActivity": p.cfg.Activity, "Stats": stats, "Charts": charts, "Activity": acts})
 }
 
 // bars lays a chart out in a 600x220 SVG box.

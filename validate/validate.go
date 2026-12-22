@@ -79,6 +79,9 @@ var messages = map[string]map[string]string{
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// Slug reports whether s is a URL part such as "kopi-susu".
+func Slug(s string) bool { return slugRe.MatchString(s) }
+
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Struct checks v (a struct or pointer to one) and returns Errors, or nil.

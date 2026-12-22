@@ -293,6 +293,9 @@ func (tr *tracking) forget(c *web.Context) {
 	}
 }
 
+// Tracked reports whether the request passed Track, so devices are recorded.
+func Tracked(c *web.Context) bool { return trackingOf(c) != nil }
+
 // RotateSession gives the session a new CSRF token and, with Track, a new
 // device key, keeping the login and other values. Call it after a privilege
 // change (a role granted, a password confirmed, 2FA turned on): copies of

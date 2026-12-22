@@ -5,6 +5,7 @@
   <div class="card pad fields">
     {{if .HasErrors}}<div class="alert">Ada isian yang perlu diperbaiki.</div>{{end}}
     {{range .Fields}}
+    {{with .SectionTitle}}<h2 class="sec">{{.}}</h2>{{end}}
     {{if or (eq .Kind "file") (eq .Kind "image")}}
     <div class="fld {{if .Error}}bad{{end}}"><span>{{.Heading}}{{if .IsRequired}} <i>*</i>{{end}}</span>
       {{if .Preview}}<img class="preview" src="{{.Preview}}" alt="">{{end}}
@@ -15,12 +16,13 @@
     </div>
     {{else}}
     <label class="fld {{if .Error}}bad{{end}}"><span>{{.Heading}}{{if .IsRequired}} <i>*</i>{{end}}</span>
-      {{if eq .Kind "textarea"}}<textarea name="{{.Col}}" rows="4">{{.Value}}</textarea>
+      {{if eq .Kind "textarea"}}<textarea name="{{.Col}}" rows="{{.RowCount}}">{{.Value}}</textarea>
       {{else if eq .Kind "select"}}{{$v := .Value}}<select name="{{.Col}}"><option value="">Pilih…</option>{{range .Choices}}<option value="{{.Value}}" {{if eq .Value $v}}selected{{end}}>{{.Label}}</option>{{end}}</select>
       {{else if eq .Kind "toggle"}}<span class="switch"><input type="hidden" name="{{.Col}}" value=""><input type="checkbox" name="{{.Col}}" value="1" {{if .Value}}checked{{end}}><b></b></span>
       {{else if eq .Kind "money"}}<span class="money"><em>Rp</em><input name="{{.Col}}" value="{{.Value}}" inputmode="numeric"></span>
       {{else if eq .Kind "number"}}<input name="{{.Col}}" value="{{.Value}}" inputmode="decimal">
       {{else if eq .Kind "date"}}<input type="date" name="{{.Col}}" value="{{.Value}}">
+      {{else if eq .Kind "url"}}<input type="url" name="{{.Col}}" value="{{.Value}}" placeholder="https://">
       {{else if eq .Kind "email"}}<input type="email" name="{{.Col}}" value="{{.Value}}">
       {{else}}<input name="{{.Col}}" value="{{.Value}}">{{end}}
       {{if .Error}}<small class="err">{{.Error}}</small>{{else if .HelpText}}<small class="muted">{{.HelpText}}</small>{{end}}

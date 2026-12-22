@@ -3,10 +3,13 @@ package panel
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Ardiputra614/arves-go/validate"
 )
 
 // Column is one column of the list table.
@@ -16,6 +19,7 @@ type Column struct {
 	kind       string // text, money, badge, date, bool
 	searchable bool
 	sortable   bool
+	format     func(raw string) string
 }
 
 // Text shows a column as text.
@@ -41,6 +45,10 @@ func (c *Column) Searchable() *Column { c.searchable = true; return c }
 
 // Sortable lets users sort by the column.
 func (c *Column) Sortable() *Column { c.sortable = true; return c }
+
+// Format changes the text shown for a stored value, for example the name of a
+// category instead of its id. A badge keeps its colour from the stored value.
+func (c *Column) Format(fn func(raw string) string) *Column { c.format = fn; return c }
 
 // Heading returns the label or a title made from the column name.
 func (c *Column) Heading() string {
@@ -72,9 +80,44 @@ type Field struct {
 	dir      string   // file and image: folder on the disk
 	types    []string // file and image: allowed content types
 	maxSize  int64    // file and image: bytes
+	delOld   bool     // file and image: remove the file that was replaced
+	rows     int
+	section  string
+	def      func() string
+	from     string // slug: column to make it from
+	unique   bool
+	rule     func(v string) string
 }
 
 func field(col, kind string) *Field { return &Field{Col: col, kind: kind} }
+
+// SlugInput is the URL part of a record. Left empty, it is made from the
+// column from: SlugInput("slug", "title"). Add Unique, and a unique index in
+// the migration.
+func SlugInput(col, from string) *Field {
+	f := field(col, "text")
+	f.from = from
+	f.rule = func(v string) string {
+		if validate.Slug(v) {
+			return ""
+		}
+		return "pakai huruf kecil, angka, dan tanda hubung, misalnya kopi-susu"
+	}
+	return f
+}
+
+// URLInput is a full web address that starts with https://.
+func URLInput(col string) *Field {
+	f := field(col, "url")
+	f.rule = func(v string) string {
+		u, err := url.Parse(v)
+		if err == nil && u.Scheme == "https" && u.Host != "" && !strings.ContainsAny(v, " \"'<>") {
+			return ""
+		}
+		return "isi alamat lengkap yang diawali https://"
+	}
+	return f
+}
 
 // TextInput is a one-line text input.
 func TextInput(col string) *Field { return field(col, "text") }
@@ -126,6 +169,11 @@ func (f *Field) Types(types ...string) *Field { f.types = types; return f }
 // BodyLimit too for files near 10 MB.
 func (f *Field) MaxSize(n int64) *Field { f.maxSize = n; return f }
 
+// DeleteOld removes the stored file when it is replaced, removed from the
+// record, or when the record itself is deleted for good. Leave it out when
+// old records elsewhere still show the file.
+func (f *Field) DeleteOld() *Field { f.delOld = true; return f }
+
 func (f *Field) isFile() bool { return f.kind == "file" || f.kind == "image" }
 
 // Select is a dropdown with fixed choices: Select("status", "aktif", "draf").
@@ -149,6 +197,27 @@ func (f *Field) Label(s string) *Field { f.label = s; return f }
 
 // Help sets a short hint under the input.
 func (f *Field) Help(s string) *Field { f.help = s; return f }
+
+// Rows sets the height of a textarea.
+func (f *Field) Rows(n int) *Field { f.rows = n; return f }
+
+// Section starts a group with this heading above the field.
+func (f *Field) Section(heading string) *Field { f.section = heading; return f }
+
+// Default fills in the value of a new record.
+func (f *Field) Default(v string) *Field { f.def = func() string { return v }; return f }
+
+// DefaultFrom is Default for a value that changes, such as today's date.
+func (f *Field) DefaultFrom(fn func() string) *Field { f.def = fn; return f }
+
+// Unique refuses a value that another record already has, deleted records
+// included. Keep a unique index in the migration too: two people can save at
+// the same moment.
+func (f *Field) Unique() *Field { f.unique = true; return f }
+
+// Rule adds your own check of a filled-in value. It returns a message, or ""
+// when the value is right. To compare several fields, use Resource.Check.
+func (f *Field) Rule(fn func(v string) string) *Field { f.rule = fn; return f }
 
 // Required makes the field required.
 func (f *Field) Required() *Field { f.required = true; return f }
@@ -183,6 +252,12 @@ func (f *Field) Choices() []Option {
 
 // HelpText returns the hint.
 func (f *Field) HelpText() string { return f.help }
+
+// SectionTitle returns the heading set with Section.
+func (f *Field) SectionTitle() string { return f.section }
+
+// RowCount returns the height of a textarea.
+func (f *Field) RowCount() int { return max(f.rows, 4) }
 
 // check validates a submitted value and returns a message, or "".
 func (f *Field) check(v string) string {
@@ -226,6 +301,9 @@ func (f *Field) check(v string) string {
 			return fmt.Sprintf("maksimal %v karakter", *f.max)
 		}
 	}
+	if f.rule != nil {
+		return f.rule(v)
+	}
 	return ""
 }
 
@@ -234,6 +312,7 @@ type Filter struct {
 	Col     string
 	label   string
 	options []Option
+	load    func() []Option
 }
 
 // SelectFilter filters by one of the values.
@@ -256,8 +335,19 @@ func (f *Filter) Heading() string {
 	return title(f.Col)
 }
 
+// Options replaces the choices, for labels that differ from values.
+func (f *Filter) Options(o ...Option) *Filter { f.options = o; return f }
+
+// OptionsFrom loads the choices each time the list is shown.
+func (f *Filter) OptionsFrom(fn func() []Option) *Filter { f.load = fn; return f }
+
 // Choices returns the options.
-func (f *Filter) Choices() []Option { return f.options }
+func (f *Filter) Choices() []Option {
+	if f.load != nil {
+		return f.load()
+	}
+	return f.options
+}
 
 // ---- reflection helpers: read and write a model's db columns ----
 

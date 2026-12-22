@@ -89,3 +89,13 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Helper `date` dan `datetime` memakai nama bulan Indonesia saat `APP_LANG=id`. | "Aug" menjadi "Agu", "Dec" menjadi "Des". | Tidak ada. |
 | `PORT` dipakai kalau `APP_PORT` kosong. | Hanya di server yang mengisi `PORT` tanpa `APP_PORT`. | Tidak ada. |
 | Fitur baru opsional: `app.Stateless`, `app.Wrap`, `app.OnStop`, `app.ScheduleInWeb`, `Router.File`, `middleware.TrimSlash`/`OneHost`/`Compress`/`AllowCSP`, `storage.Local.Public`, `htmlclean`, `cache.NewGroup`, `seo.JSONLD`/`Breadcrumbs`/`RSS`/`Slug`, `Sum`/`Avg`/`Min`/`Max`/`CountBy`/`Increment`, `database.Taken`, `HasColumn`/`HasIndex`, aturan `slug`, `foundation.AskPassword`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## ARVES Panel (Desember 2026, putaran 9)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| **Keamanan:** hapus banyak, pulihkan, dan hapus permanen sekarang mengikuti `Resource.Scope`. | Sebelumnya pengguna panel yang dibatasi `Scope` bisa menghapus atau memulihkan data di luar batasnya dengan mengirim id-nya sendiri. | Naikkan versi kalau memakai `Scope`. |
+| Id yang tidak ada atau di luar `Scope` dijawab 404 saat dipulihkan atau dihapus permanen. | Sebelumnya dijawab "berhasil" tanpa melakukan apa pun. | Tidak ada. |
+| Kartu "Aktivitas terbaru" di dasbor hanya tampil dengan `Activity: true`. | Dasbor tanpa log aktivitas lebih ringkas. | Tidak ada. |
+| Isian teks panjang disimpan dengan baris baru `\n`, bukan `\r\n`. | Hanya data yang disimpan setelah upgrade. | Tidak ada. |
+| Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Changed`, `Account`, `Notices`, `LogoutPath`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |

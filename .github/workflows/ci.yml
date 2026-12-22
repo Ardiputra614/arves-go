@@ -101,7 +101,7 @@ jobs:
           cd "$RUNNER_TEMP"
           for kind in web api; do
             flag=""; [ "$kind" = api ] && flag="--api"
-            /tmp/arves new "app$kind" $flag --framework "$GITHUB_WORKSPACE" --no-tailwind
+            /tmp/arves new "app$kind" $flag --module "github.com/contoh/app$kind" --framework "$GITHUB_WORKSPACE" --no-tailwind
             (cd "app$kind" && /tmp/arves make:auth && /tmp/arves make:model Produk && /tmp/arves make:controller ProdukController && go vet ./... && go build ./...)
           done
 

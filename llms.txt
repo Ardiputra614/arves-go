@@ -6,7 +6,7 @@ Semua isi dokumentasi dalam satu file: https://raw.githubusercontent.com/Ardiput
 
 ## README
 
-- [Coba dalam 1 menit](https://github.com/Ardiputra614/arves-go#coba-dalam-1-menit): Buka http://localhost:8080.
+- [Mulai proyek baru](https://github.com/Ardiputra614/arves-go#mulai-proyek-baru): Seperti laravel new, proyekmu memakai namamu sendiri.
 - [Contoh kode](https://github.com/Ardiputra614/arves-go#contoh-kode)
 - [Yang sudah ada di tahap 1](https://github.com/Ardiputra614/arves-go#yang-sudah-ada-di-tahap-1)
 - [API JSON](https://github.com/Ardiputra614/arves-go#api-json): Bentuk JSON: arves make:api-resource Product membuat app/resources/product.go dari field model, tanpa field json:"-" seperti password.

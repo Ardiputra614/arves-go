@@ -60,3 +60,41 @@ func TestNewRefusesBadInput(t *testing.T) {
 		t.Error("unknown database should fail")
 	}
 }
+
+// A new project carries its own name everywhere it is shown, like
+// `laravel new`; the framework is only a dependency.
+func TestNewProjectUsesItsOwnName(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	t.Chdir(t.TempDir())
+	if err := newProject([]string{"toko-baju", "--module", "github.com/kamu/toko-baju", "--framework", root, "--no-tailwind", "--db", "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(f string) string {
+		b, err := os.ReadFile(filepath.Join("toko-baju", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if !strings.HasPrefix(read("go.mod"), "module github.com/kamu/toko-baju\n") {
+		t.Errorf("go.mod:\n%s", read("go.mod"))
+	}
+	if !strings.Contains(read("main.go"), `"github.com/kamu/toko-baju/routes"`) {
+		t.Errorf("main.go does not import the project's own packages:\n%s", read("main.go"))
+	}
+	env := read(".env")
+	if !strings.Contains(env, `APP_NAME="Toko Baju"`) || !strings.Contains(env, "/toko_baju?") {
+		t.Errorf(".env:\n%s", env)
+	}
+	if !strings.HasPrefix(read("README.md"), "# Toko Baju") {
+		t.Errorf("README:\n%s", read("README.md"))
+	}
+	if strings.Contains(read("resources/views/home.html"), "ARVES GO") {
+		t.Errorf("welcome page shows the framework name:\n%s", read("resources/views/home.html"))
+	}
+	for _, bad := range []string{"/abs", "a//b", "a/../b", "spasi di", "trailing/"} {
+		if err := newProject([]string{"x" + strings.ReplaceAll(bad, "/", "")[:1], "--module", bad}); err == nil {
+			t.Errorf("module %q accepted", bad)
+		}
+	}
+}

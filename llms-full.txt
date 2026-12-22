@@ -10,15 +10,22 @@ Framework web Go bergaya Laravel. HTML dirender di server (siap untuk htmx), mud
 
 > Status: **tahap 16 (situs dokumentasi, uji layanan asli)**. Fitur di README sudah jalan. Situs dokumentasi: https://ardiputra614.github.io/arves-go/ (aktif setelah GitHub Pages dinyalakan, lihat [Situs dokumentasi](#situs-dokumentasi-dan-uji-layanan-asli-tahap-16)). Lihat [Tahapan](#tahapan).
 
-## Coba dalam 1 menit
+## Mulai proyek baru
+
+Seperti `laravel new`, proyekmu memakai namamu sendiri. Framework ini hanya jadi dependency di `go.mod`, seperti `laravel/framework` di Composer.
 
 ```bash
-git clone https://github.com/Ardiputra614/arves-go
-cd arves-go/examples/halo
-go run .
+go install github.com/Ardiputra614/arves-go/cmd/arves@main   # sekali saja
+arves new toko                                               # folder toko/, module toko
+cd toko
+arves serve
 ```
 
 Buka http://localhost:8080. Butuh Go 1.26 atau lebih baru.
+
+Nama proyek dipakai di folder, `module` di `go.mod`, import di dalam proyek, `APP_NAME` di `.env`, judul halaman dan README. Mau module seperti repo GitHub-mu? `arves new toko --module github.com/kamu/toko`. Pilihan lain: `--api` (backend API saja), `--db postgres`, `--lang id`. Lihat [CLI](#cli-arves-tahap-3).
+
+Hanya ingin melihat contoh tanpa membuat proyek: `git clone https://github.com/Ardiputra614/arves-go && cd arves-go/examples/halo && go run .`
 
 ## Contoh kode
 
@@ -226,7 +233,7 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 
 | Perintah | Fungsi |
 |---|---|
-| `arves new <nama> [--api] [--db ...] [--lang id]` | proyek baru lengkap dengan `.env`, `APP_KEY`, AGENTS.md |
+| `arves new <nama> [--module path] [--api] [--db ...] [--lang id]` | proyek baru atas namamu (folder, module, `APP_NAME`, README), lengkap dengan `.env`, `APP_KEY`, AGENTS.md. `--module github.com/kamu/toko` memilih path module; bawaannya nama proyek |
 | `arves serve` | build, jalankan, dan restart saat `.go`, `.html`, `.css`, `.js` atau `.env` berubah |
 | `arves make:controller Product` | `app/controllers/product.go` |
 | `arves make:model Product -m` | `app/models/product.go` dan migrasi `create_products` |
@@ -709,11 +716,12 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
+- `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
-- Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): branch `audit-8-produksi`.
+- Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.
 - Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
-- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`. PR #22 (`audit-6-produksi`).
-- Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
+- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): PR #22. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`.
+- Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): PR #21. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
 - Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.
 
 <!-- docs/api-token-scopes.md -->

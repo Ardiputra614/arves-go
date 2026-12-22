@@ -22,6 +22,9 @@ var stubs embed.FS
 
 var nameRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 
+// moduleRule accepts Go module paths such as "toko" or "github.com/you/toko".
+var moduleRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~-]*(/[A-Za-z0-9._~-]+)*$`)
+
 type project struct {
 	Name, Title, Module, Replace string
 	API                          bool
@@ -41,7 +44,7 @@ var dbDefaults = map[string][2]string{
 // newProject makes a ready-to-run project folder.
 func newProject(args []string) error {
 	p := project{Lang: "en", Tailwind: true}
-	var name string
+	var name, module string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() string {
@@ -64,6 +67,10 @@ func newProject(args []string) error {
 			p.Lang = next()
 		case a == "--framework":
 			p.Replace = next()
+		case a == "--module":
+			module = next()
+		case strings.HasPrefix(a, "--module="):
+			module = strings.TrimPrefix(a, "--module=")
 		case strings.HasPrefix(a, "-"):
 			return errs.New("ARV-CLI-001", a)
 		default:
@@ -72,6 +79,12 @@ func newProject(args []string) error {
 	}
 	if !nameRule.MatchString(name) {
 		return errs.New("ARV-CLI-003", name)
+	}
+	if module == "" {
+		module = strings.ToLower(name)
+	}
+	if !moduleRule.MatchString(module) || strings.Contains(module, "..") {
+		return errs.New("ARV-CLI-012", module)
 	}
 	if _, err := os.Stat(name); err == nil {
 		return errs.New("ARV-CLI-002", name)
@@ -86,7 +99,7 @@ func newProject(args []string) error {
 		}
 		p.Replace = abs
 	}
-	p.Name, p.Module = name, strings.ToLower(name)
+	p.Name, p.Module = name, module
 	p.Title = titleCase(name)
 	if p.DB != "" {
 		d, ok := dbDefaults[p.DB]
@@ -95,7 +108,7 @@ func newProject(args []string) error {
 		}
 		p.DSN = d[0]
 		if strings.Contains(d[0], "%s") {
-			p.DSN = fmt.Sprintf(d[0], strings.ReplaceAll(p.Module, "-", "_"))
+			p.DSN = fmt.Sprintf(d[0], strings.ReplaceAll(strings.ToLower(name), "-", "_"))
 		}
 		p.DBImport = d[1]
 	}

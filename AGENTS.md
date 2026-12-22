@@ -67,8 +67,9 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit Desember 2026 (P0/P1 keamanan dan ketahanan, paket `tenant`, job CI govulncheck): PR #17 (`audit-1-keamanan`), laporan di docs/audit-2026-12.md.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
-- Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): branch `audit-8-produksi`.
+- `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
+- Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.
 - Putaran 4 produksi (angka di Bind dan panel menolak overflow/NaN/Inf, password PostgreSQL lewat PGPASSWORD, tes backup asli `backup/live_test.go`, restore PostgreSQL klien lebih baru lewat psql, `--column-statistics=0` untuk MariaDB): PR #23 (`audit-7-produksi`).
-- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): branch `audit-6-produksi`. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`. PR #22 (`audit-6-produksi`).
-- Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): branch `audit-5-produksi`. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
+- Putaran 3 produksi (`TrustProxies`/`TRUSTED_PROXIES`, SSRF NAT64/6to4, panic OnMessage, hub channel kosong, batas parameter SQL Server 2000): PR #22. Kode baru yang memakai IP pengunjung wajib lewat `middleware.ClientIP`.
+- Putaran 2 produksi (cache memori dibatasi, timeout SMTP, idle WebSocket, SSE, sesi besar, `WhereContains`, retry Redis, queue penuh): PR #21. Pencarian teks selalu lewat `WhereContains`, jangan `LIKE` dengan backslash.
 - Audit tahap 4 (Makefile, benchmark terpisah, CI membangun app baru, docs arsitektur/keamanan/performa/upgrade): PR #20 (`audit-4-cli`). Benchmark tidak boleh dijalankan sebagai tes; tulis angka RAM hanya dari pengukuran nyata.

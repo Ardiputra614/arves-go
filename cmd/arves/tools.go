@@ -435,7 +435,7 @@ func install(args []string) error {
 	if kind != "react" && kind != "vue" {
 		return installPackage(args)
 	}
-	data := map[string]any{"Kind": kind, "Module": filepath.Base(mod)}
+	data := map[string]any{"Kind": kind, "Module": strings.ToLower(filepath.Base(mod))}
 	files := [][2]string{
 		{"package.json", "frontend/package.json.tmpl"},
 		{"vite.config.js", "frontend/vite.config.js.tmpl"},

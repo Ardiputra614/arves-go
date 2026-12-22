@@ -20,7 +20,7 @@ var Version = "v0.4.0"
 const help = `ARVES GO %s
 
 Usage:
-  arves new <name> [--api] [--no-tailwind] [--db sqlite|postgres|mysql|mariadb|sqlserver] [--lang en|id]
+  arves new <name> [--module path] [--api] [--no-tailwind] [--db sqlite|postgres|mysql|mariadb|sqlserver] [--lang en|id]
   arves serve                      run the app and restart it when files change
   arves make:controller <Name> [--api]
   arves make:model <Name> [-m]     -m also makes a migration

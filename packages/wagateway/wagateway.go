@@ -239,6 +239,9 @@ func (c *Client) json(ctx context.Context, method, path string, body, out any) e
 	if status >= 300 {
 		return refused(status, raw)
 	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil // accepted without details
+	}
 	return json.Unmarshal(raw, out)
 }
 

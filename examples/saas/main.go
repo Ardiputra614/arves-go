@@ -148,7 +148,7 @@ func Routes(app *foundation.App, db *database.DB, rate middleware.RateStore) {
 				if err := c.Bind(&p); err != nil {
 					return err
 				}
-				p.TenantID = 0 // never from the request: the query builder fills it
+				// Bind never fills id or tenant_id; the query builder sets them.
 				if err := database.For[Product](db).Create(c.Context(), &p); err != nil {
 					return err
 				}

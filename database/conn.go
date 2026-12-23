@@ -165,6 +165,14 @@ func Wrap(name string, sqldb *sql.DB, d Dialect) *DB {
 // SQL returns the write pool for anything the builder does not cover.
 func (db *DB) SQL() *sql.DB { return db.write }
 
+// Primary is db with its reads sent to the write server too, for what must
+// see the last write at once: a read server (DB_READ_DSN) can lag behind.
+func (db *DB) Primary() *DB {
+	p := *db
+	p.read = db.write
+	return &p
+}
+
 // Close closes the pools.
 func (db *DB) Close() error {
 	if db.read != db.write {

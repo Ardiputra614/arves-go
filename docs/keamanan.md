@@ -16,7 +16,8 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Semua form POST memakai `{{csrf_field .}}`; CSRF dicek otomatis.
 - [ ] Sesi diganti saat login (`auth.Login`) dan logout.
 - [ ] Batas body bawaan 10 MB (`foundation.Options{BodyLimit: ...}`); lebih dari itu dijawab 413.
-- [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas global pakai proxy.
+- [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas bersama pakai `middleware.RedisRateStore`.
+- [ ] Login dan konfirmasi password juga dibatasi per akun dengan `auth.NewGuard` (sudah ada di `make:auth`), karena batas per IP bisa dihindari dengan banyak alamat.
 - [ ] CORS: tulis origin satu per satu kalau butuh cookie. `"*"` tidak pernah mengirim credentials.
 
 ## Login dan akses
@@ -26,14 +27,15 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Pengguna yang bisa diblokir dijaga dengan `auth.Active`, supaya langsung keluar saat dinonaktifkan.
 - [ ] Email lupa password dikirim lewat `app.MailLater`, supaya lama jawaban tidak menunjukkan email yang terdaftar.
 - [ ] 2FA memakai `auth.VerifyTOTPStep` dan menyimpan langkah terakhir, supaya kode tidak bisa dipakai ulang.
-- [ ] Saat password diganti: `auth.RevokeTokens` dan `auth.LogoutEverywhere` (keduanya sudah ada di `make:auth`), dengan `auth.Track` di semua grup halaman yang butuh login.
+- [ ] Saat password diganti: `auth.RevokeTokens` dan `auth.LogoutEverywhere` (keduanya sudah ada di `make:auth`). Tabel `user_sessions` harus ada (`arves migrate`); kalau belum, log menulis peringatan.
 - [ ] Izin dicek di handler atau gate, bukan hanya disembunyikan di tampilan.
+- [ ] Panel dengan pengguna yang haknya berbeda memakai `panel.Config{Strict: true}`, atau log tidak lagi menyebut aksi tanpa aturan.
 - [ ] Redirect setelah login memakai `auth.Intended`, yang hanya menerima path di situs sendiri.
 
 ## Data
 
 - [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
-- [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin` atau `tenant_id`.
+- [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin`. Field tanpa tag, `id` dan `tenant_id` sudah ditolak, tetapi tag `json` di model tetap membuka field itu.
 - [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).

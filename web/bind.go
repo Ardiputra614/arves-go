@@ -17,13 +17,26 @@ import (
 )
 
 // Bind fills v from a JSON body or a form, by the form:"..." (or json:"...")
-// tag of each field. Unknown fields are ignored, so users cannot set fields
-// you did not list (mass assignment).
+// tag of each field. Everything else is ignored, so users cannot set fields
+// you did not list (mass assignment). For forms and JSON alike, and at every
+// depth of the JSON, a request never fills:
+//
+//   - a field without a name in its form or json tag, or with form:"-"
+//   - database.Model, SoftDeletes, BelongsToTenant and BelongsToTenantKey
+//   - a field for the column id, tenant_id, created_at, updated_at or
+//     deleted_at (its db tag)
+//
+// Still bind to a struct made for the input rather than to a model: a model
+// often has json tags for output, and those open the field.
 func (c *Context) Bind(v any) error {
 	ct, _, _ := mime.ParseMediaType(c.Request.Header.Get("Content-Type"))
 	if ct == "application/json" {
-		dec := json.NewDecoder(c.Request.Body)
-		if err := dec.Decode(v); err != nil {
+		rv := reflect.ValueOf(v)
+		if rv.Kind() != reflect.Pointer || rv.IsNil() {
+			return errors.New("web: Bind needs a pointer, such as c.Bind(&form)")
+		}
+		b := jsonBinder{dec: json.NewDecoder(c.Request.Body)}
+		if err := b.value(rv.Elem()); err != nil {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
 				return errs.New("ARV-HTTP-413")
@@ -61,14 +74,8 @@ func bindValues(form url.Values, v any) error {
 	rt := rv.Type()
 	for i := 0; i < rt.NumField(); i++ {
 		f := rt.Field(i)
-		if !f.IsExported() {
-			continue
-		}
-		name, _, _ := strings.Cut(f.Tag.Get("form"), ",")
+		name := formName(f)
 		if name == "" {
-			name, _, _ = strings.Cut(f.Tag.Get("json"), ",")
-		}
-		if name == "" || name == "-" {
 			continue
 		}
 		vals, ok := form[name]

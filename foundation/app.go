@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ardiputra614/arves-go/auth"
 	"github.com/Ardiputra614/arves-go/cache"
 	"github.com/Ardiputra614/arves-go/config"
 	"github.com/Ardiputra614/arves-go/database"
@@ -62,6 +63,10 @@ type Options struct {
 	Logger *slog.Logger
 	// Lang holds translation files such as en.json and id.json.
 	Lang fs.FS
+	// Untracked turns off the list of logged-in devices (the user_sessions
+	// table, see auth.TrackDefault). Logging out then only clears the cookie
+	// in that browser: a copy of it works until it expires.
+	Untracked bool
 }
 
 // App is a running ARVES GO application.
@@ -183,6 +188,9 @@ func New(cfg config.App, opt Options) (*App, error) {
 	secure.SetDefault(keys)
 	if !cfg.API {
 		r.Use(web.Sessions(keys, web.SessionOptions{Secure: cfg.IsProduction()}), web.CSRF)
+		if !opt.Untracked {
+			r.Use(auth.TrackDefault(func() *database.DB { return a.DB }, log))
+		}
 	}
 
 	if dbc := database.ConfigFromEnv(""); dbc.Connection != "" {
@@ -193,6 +201,9 @@ func New(cfg config.App, opt Options) (*App, error) {
 		db.Logger = log
 		database.Add("default", db)
 		a.DB = db
+		if !cfg.API && !opt.Untracked {
+			auth.RegisterMigrations() // user_sessions
+		}
 		if cfg.Debug {
 			r.Use(database.DetectN1(log, 5))
 		}

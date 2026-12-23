@@ -6,7 +6,7 @@ import (
 )
 
 func init() {
-	auth.RegisterMigrations() // user_sessions, for auth.Track
+	auth.RegisterMigrations() // user_sessions: the logged-in devices
 	migrate.Register("[[.Stamp]]_create_users_table",
 		func(s *migrate.Schema) error {
 			if err := s.Create("users", func(t *migrate.Table) {

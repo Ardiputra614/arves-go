@@ -66,7 +66,7 @@ Log JSON otomatis di production, satu baris per request dengan `request_id` (hea
 1. `arves key:generate`, `APP_ENV=production`, `APP_DEBUG=false`.
 2. `TRUSTED_PROXIES` sesuai proxy (Nginx/Caddy/load balancer).
 3. Arahkan health check load balancer ke `/readyz`, liveness container ke `/livez`.
-4. Banyak instance: `QUEUE_DRIVER=database`, `schedule.DatabaseLock` atau `RedisLock`, `hub.UseRedis`, `middleware.RedisRateStore`, `auth.Track` untuk sesi yang bisa dicabut.
+4. Banyak instance: `QUEUE_DRIVER=database`, `schedule.DatabaseLock` atau `RedisLock`, `hub.UseRedis`, `middleware.RedisRateStore`, `auth.GuardOptions{Store: ...}` untuk batas login per akun. Sesi yang bisa dicabut sudah berlaku di semua server.
 5. Multi-tenant: lihat [multi-tenant-security.md](multi-tenant-security.md).
 6. Backup terjadwal dan uji restore di salinan: [backup-restore.md](backup-restore.md).
 7. `arves check` sebelum rilis.

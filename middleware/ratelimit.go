@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/redis"
@@ -20,6 +21,67 @@ import (
 // RedisRateStore shares the counts between servers.
 type RateStore interface {
 	Hit(ctx context.Context, key string, window time.Duration) (count int64, reset time.Duration, err error)
+}
+
+// RateClearer is a RateStore that can forget a key before its window ends.
+// Both stores of this package can; auth.Guard uses it to count only the
+// wrong passwords.
+type RateClearer interface {
+	Clear(ctx context.Context, key string, window time.Duration) error
+}
+
+// MemoryRateStore counts in this server's memory. It holds at most 100,000
+// keys; when full it drops expired keys, then any other, so a flood of made-up
+// keys cannot lock out everyone else.
+func MemoryRateStore() RateStore {
+	return &memoryRate{keys: map[string]*rateBucket{}, max: maxRateKeys}
+}
+
+type memoryRate struct {
+	mu    sync.Mutex
+	keys  map[string]*rateBucket
+	max   int
+	swept time.Time
+}
+
+func (m *memoryRate) Hit(_ context.Context, key string, window time.Duration) (int64, time.Duration, error) {
+	key = rateKey(key, window)
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if now.Sub(m.swept) >= time.Minute || len(m.keys) >= m.max && now.Sub(m.swept) >= time.Second {
+		for k, b := range m.keys {
+			if !now.Before(b.reset) {
+				delete(m.keys, k)
+			}
+		}
+		m.swept = now
+	}
+	b := m.keys[key]
+	if b == nil || !now.Before(b.reset) {
+		if b == nil && len(m.keys) >= m.max {
+			for k := range m.keys {
+				delete(m.keys, k)
+				break
+			}
+		}
+		b = &rateBucket{reset: now.Add(window)}
+		m.keys[key] = b
+	}
+	b.count++
+	return int64(b.count), b.reset.Sub(now), nil
+}
+
+func (m *memoryRate) Clear(_ context.Context, key string, window time.Duration) error {
+	m.mu.Lock()
+	delete(m.keys, rateKey(key, window))
+	m.mu.Unlock()
+	return nil
+}
+
+func rateKey(key string, window time.Duration) string {
+	sum := sha256.Sum256([]byte(key))
+	return strconv.FormatInt(window.Milliseconds(), 10) + ":" + hex.EncodeToString(sum[:16])
 }
 
 // RateFailure says what RateLimitWith does when its store fails (Redis is
@@ -155,9 +217,7 @@ type redisRate struct {
 }
 
 func (s redisRate) Hit(ctx context.Context, key string, window time.Duration) (int64, time.Duration, error) {
-	sum := sha256.Sum256([]byte(key))
-	k := s.prefix + strconv.FormatInt(window.Milliseconds(), 10) + ":" + hex.EncodeToString(sum[:16])
-	v, err := s.c.Eval(ctx, rateScript, []string{k}, strconv.FormatInt(max(window.Milliseconds(), 1), 10))
+	v, err := s.c.Eval(ctx, rateScript, []string{s.prefix + rateKey(key, window)}, strconv.FormatInt(max(window.Milliseconds(), 1), 10))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -168,4 +228,9 @@ func (s redisRate) Hit(ctx context.Context, key string, window time.Duration) (i
 	n, _ := arr[0].(int64)
 	ttl, _ := arr[1].(int64)
 	return n, time.Duration(ttl) * time.Millisecond, nil
+}
+
+func (s redisRate) Clear(ctx context.Context, key string, window time.Duration) error {
+	_, err := s.c.Eval(ctx, `return redis.call('DEL', KEYS[1])`, []string{s.prefix + rateKey(key, window)})
+	return err
 }

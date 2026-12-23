@@ -28,6 +28,10 @@ app.Router.Group("/login", func(g *router.Router) {
 - **Batas waktu:** setiap panggilan ke Redis paling lama `Timeout` (bawaan 250 ms) atau deadline request, mana yang lebih cepat.
 - **Tanpa goroutine atau timer** tambahan per limiter.
 
+## Batas login per akun
+
+`auth.NewGuard(auth.GuardOptions{Store: store})` memakai penyimpanan yang sama. Kalau Redis gagal, server itu menghitung di memorinya sendiri. Penyimpanan buatan sendiri sebaiknya juga punya `Clear` (`middleware.RateClearer`), supaya password yang benar menghapus hitungan. `middleware.MemoryRateStore()` adalah versi memorinya.
+
 ## Saat Redis gagal
 
 | `OnStoreError` | Perilaku |

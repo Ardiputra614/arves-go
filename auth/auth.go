@@ -89,7 +89,12 @@ func ID(c *web.Context) int64 {
 	if id, ok := c.Request.Context().Value(tokenUser{}).(int64); ok {
 		return id
 	}
-	s := web.PeekSession(c.Request.Context())
+	return sessionUser(c.Request)
+}
+
+// sessionUser is the user logged in with the session cookie, or 0.
+func sessionUser(r *http.Request) int64 {
+	s := web.PeekSession(r.Context())
 	if s == nil {
 		return 0
 	}

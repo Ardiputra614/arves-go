@@ -154,6 +154,9 @@ func (h *handlers) sitemap(r *http.Request) ([]seo.URL, error) {
 
 // ---- login ----
 
+// loginGuard stops password guessing per account, from any number of addresses.
+var loginGuard = auth.NewGuard(auth.GuardOptions{})
+
 type loginForm struct {
 	Email    string `form:"email" validate:"required,email"`
 	Password string `form:"password" validate:"required"`
@@ -168,6 +171,11 @@ func (h *handlers) login(c *web.Context) error {
 	if err := c.Validate(&f); err != nil {
 		return err
 	}
+	if wait := loginGuard.Allow(c, f.Email); wait > 0 {
+		e := validate.Errors{}
+		e.Add("email", auth.TooManyTries(wait))
+		return e
+	}
 	u, err := database.For[User](h.app.DB).Where("email", strings.ToLower(f.Email)).First(c.Context())
 	hash := auth.DummyHash
 	if err == nil {
@@ -180,6 +188,7 @@ func (h *handlers) login(c *web.Context) error {
 		e.Add("email", "email atau password salah")
 		return e
 	}
+	loginGuard.Passed(c, f.Email)
 	auth.Login(c, u.ID)
 	return c.Redirect("/admin")
 }

@@ -26,7 +26,7 @@ type Resource[T any] struct {
 	Form     []*Field
 	PerPage  int                                           // default 15
 	DB       *database.DB                                  // default app.DB
-	Scope    func(q *database.Query[T]) *database.Query[T] // optional: limit what the panel shows
+	Scope    func(q *database.Query[T]) *database.Query[T] // optional: limit what the panel shows and changes
 
 	typ   reflect.Type
 	soft  bool
@@ -72,10 +72,13 @@ func (r *Resource[T]) db() *database.DB {
 	return r.panel.App.DB
 }
 
+// query starts every read and every action on existing records, so Scope
+// holds everywhere. Grouped keeps an OrWhere in Scope together: "id = ?"
+// added later must narrow all of it.
 func (r *Resource[T]) query() *database.Query[T] {
 	q := database.For[T](r.db())
 	if r.Scope != nil {
-		q = r.Scope(q)
+		q = r.Scope(q).Grouped()
 	}
 	return q
 }
@@ -442,7 +445,7 @@ func (r *Resource[T]) destroy(c *web.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := database.For[T](r.db()).Destroy(c.Context(), id); err != nil {
+	if _, err := r.query().Destroy(c.Context(), id); err != nil {
 		return err
 	}
 	r.panel.record(c, "delete", r.Slug, id)
@@ -457,8 +460,11 @@ func (r *Resource[T]) restore(c *web.Context) error {
 	if err := r.can(c, "delete"); err != nil {
 		return err
 	}
-	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	if _, err := database.For[T](r.db()).Where("id", id).Restore(c.Context()); err != nil {
+	_, id, err := r.find(c) // inside Scope, like every other action
+	if err != nil {
+		return err
+	}
+	if _, err := r.query().Where("id", id).Restore(c.Context()); err != nil {
 		return err
 	}
 	r.panel.record(c, "restore", r.Slug, id)
@@ -469,8 +475,11 @@ func (r *Resource[T]) forceDelete(c *web.Context) error {
 	if err := r.can(c, "delete"); err != nil {
 		return err
 	}
-	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	if _, err := database.For[T](r.db()).Where("id", id).ForceDelete(c.Context()); err != nil {
+	_, id, err := r.find(c)
+	if err != nil {
+		return err
+	}
+	if _, err := r.query().WithTrashed().Where("id", id).ForceDelete(c.Context()); err != nil {
 		return err
 	}
 	r.panel.record(c, "force-delete", r.Slug, id)
@@ -491,7 +500,7 @@ func (r *Resource[T]) bulkDelete(c *web.Context) error {
 	if len(ids) == 0 {
 		return r.toast(c, "Tidak ada yang dipilih", r.url())
 	}
-	n, err := database.For[T](r.db()).Destroy(c.Context(), ids...)
+	n, err := r.query().Destroy(c.Context(), ids...)
 	if err != nil {
 		return err
 	}

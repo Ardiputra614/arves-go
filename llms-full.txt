@@ -159,6 +159,7 @@ err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
 n, err := q.CreateMany(ctx, rows)  // dipecah per batch sesuai batas parameter tiap database, dalam satu transaksi
 n, err = q.Where("category_id", 2).Update(ctx, map[string]any{"price": 0}) // update massal
 n, err = q.Where("stock", 0).Delete(ctx)                                    // hapus massal (soft jika model SoftDeletes)
+q.Where("toko", 1).OrWhere("toko", 2).Grouped().Where("id", id)              // (toko = 1 OR toko = 2) AND id = ...
 n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY / MERGE (SQL Server)
 report, err := database.Bulk(ctx, app.DB, rows, validate, database.BulkOptions{}) // untuk POST /api/v1/products/bulk
 ```
@@ -309,7 +310,9 @@ func (ProductController) Store(c *web.Context) error {
 }
 ```
 
-Aturan: `required`, `omitempty`, `min`, `max`, `len`, `maxbytes`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
+Aturan: `required`, `omitempty`, `min`, `max`, `len`, `maxbytes`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Angka seperti `125.000` dibaca sebagai 125000.
+
+**Field yang diisi.** `c.Bind` dan `c.Validate` hanya mengisi field yang punya nama di tag `form` atau `json`, sama untuk formulir dan JSON, termasuk objek di dalam objek dan di dalam daftar. Yang tidak pernah diisi dari request: field tanpa tag, `form:"-"`, `database.Model`, `SoftDeletes`, `BelongsToTenant`, serta field dengan `db:"id"`, `db:"tenant_id"`, `db:"created_at"`, `db:"updated_at"` dan `db:"deleted_at"`. Butuh id dari request? Tulis di struct input sendiri, tanpa tag `db`. Tetap pakai struct khusus untuk input, bukan model: tag `json` di model yang dibuat untuk jawaban API juga membuka field itu untuk diisi.
 
 Di view:
 
@@ -364,6 +367,22 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 ```
 
 - **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama. Untuk password baru pakai aturan `maxbytes=72` (batas bcrypt), supaya password yang terlalu panjang mendapat pesan, bukan halaman error.
+- **Batas tebakan password per akun:** `auth.NewGuard(auth.GuardOptions{})`, dipakai otomatis oleh `make:auth`. Rate limit per IP tidak cukup kalau penebak memakai banyak alamat. Bawaannya, untuk satu akun: 5 password salah per jaringan dan 50 dari semua jaringan, per 15 menit. Orang lain tidak bisa mengunci pemilik akun: jaringan yang sudah berhenti tidak lagi menambah hitungan akun, browser yang pernah berhasil masuk punya hitungan sendiri (cookie `arves_known`), dan reset password lewat email langsung membuka jalan masuk. Banyak server? Isi `Store: middleware.RedisRateStore(...)`.
+
+```go
+var guard = auth.NewGuard(auth.GuardOptions{})
+
+if wait := guard.Allow(c, f.Email); wait > 0 { // sebelum memeriksa password
+    e := validate.Errors{}
+    e.Add("email", auth.TooManyTries(wait))
+    return e
+}
+// ... periksa password ...
+guard.Passed(c, f.Email)
+auth.Login(c, u.ID)
+```
+
+  Untuk halaman konfirmasi password pengguna yang sudah masuk, pakai `guard.AllowUser(c)` dan `guard.PassedUser(c)`.
 - **Pengguna nonaktif:** `g.Use(auth.Active("/login", func(c *web.Context) (bool, error) { ... }))` mengeluarkan pengguna yang diblokir atau dihapus di request berikutnya, tanpa menunggu sesinya habis.
 - **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
 - **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
@@ -390,7 +409,7 @@ if ok { auth.FinishTwoFactor(c) }
 
 ### Keamanan akun lainnya
 
-- **Perangkat yang sedang login:** `auth.RegisterMigrations()` dan `g.Use(auth.Track(app.DB))`, lalu `auth.Devices(c, db)`, `auth.LogoutOthers(c, db)` (misalnya setelah ganti password), `auth.LogoutDevice` dan `auth.LogoutEverywhere`. Sesi yang barisnya dihapus langsung keluar di request berikutnya.
+- **Perangkat yang sedang login:** dicatat otomatis di tabel `user_sessions` untuk semua app dengan database (jalankan `arves migrate`), jadi salinan cookie mati setelah logout. Pakai `auth.Devices(c, db)`, `auth.LogoutOthers(c, db)` (misalnya setelah ganti password), `auth.LogoutDevice` dan `auth.LogoutEverywhere`. Sesi yang barisnya dihapus langsung keluar di request berikutnya.
 - **Kode cadangan 2FA:** `plain, hashes := auth.RecoveryCodes(8)`; tampilkan `plain` sekali, simpan `hashes`. `auth.UseRecoveryCode(hashes, kode)` mengembalikan sisa hash; satu kode hanya berlaku sekali.
 - **Login Google dan GitHub:** paket `oauth` (alur authorization code dengan PKCE dan state sekali pakai):
 
@@ -493,11 +512,12 @@ p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 ```
 
 - **Upload file:** `panel.ImageInput("photo").Dir("products")` dan `panel.FileInput("brief")` (gambar dan PDF; atur `Types` dan `MaxSize`, bawaan 2 MB). Kolomnya menyimpan nama file acak. Bawaannya file disimpan privat di `storage/uploads` dan hanya bisa dibuka pengguna panel. Untuk file yang dilihat pengunjung, isi `panel.Config{Disk: storage.Local{Root: "public/uploads", BaseURL: "/uploads"}}` atau disk S3. File lama tidak dihapus saat diganti.
-- **Halaman pengaturan:** `p.AddSettings(panel.Settings{Form: ...})` sebelum `Mount`, lalu baca nilainya dengan `panel.Setting(ctx, app.DB, "shop_name", "Toko")` atau `panel.AllSettings`. Butuh `panel.RegisterMigrations()` dan `arves migrate` (tabel `panel_settings`). Aturan `settings.view` dan `settings.update` dipakai jika didefinisikan.
+- **Halaman pengaturan:** `p.AddSettings(panel.Settings{Form: ...})` sebelum `Mount`, lalu baca nilainya dengan `panel.Setting(ctx, app.DB, "shop_name", "Toko")` atau `panel.AllSettings`. Butuh `panel.RegisterMigrations()` dan `arves migrate` (tabel `panel_settings`). Aturannya `settings.view` dan `settings.update`.
 - **Pilihan dari tabel:** `panel.Select("category_id").OptionsFrom(loadCategories)` memuat pilihan setiap form dibuka, jadi kategori baru langsung muncul.
 - **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
 - **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.
-- **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource seperti `products.delete` dipakai jika didefinisikan.
+- **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource: `products.view`, `products.create`, `products.update` dan `products.delete`. Aksi tanpa aturan terbuka untuk semua pengguna panel, dan log menyebut daftarnya sekali supaya salah ketik nama aturan ketahuan. Kalau hak pengguna panel berbeda-beda, pakai `panel.Config{Strict: true}`: aksi tanpa aturan ditolak.
+- **Batas data:** `Resource.Scope` membatasi data yang tampil dan semua aksinya (ubah, hapus, hapus banyak, pulihkan, hapus permanen). Data di luar batas dijawab 404.
 - **Log aktivitas:** tambah, ubah, hapus dan pulihkan tercatat di `panel_activities` dan tampil di dasbor.
 
 ### Paket
@@ -657,7 +677,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 Ringkasan: [docs/production-hardening.md](docs/production-hardening.md). Laporan: bagian "Putaran 6" di [docs/audit-2026-12.md](docs/audit-2026-12.md).
 
 - **Token API dengan scope:** `auth.IssueTokenWith(ctx, db, userID, auth.TokenOptions{Scopes: []string{"products:read"}, TTL: ..., Tenant: "acme"})`, lalu `auth.RequireScopes("products:read")` atau `auth.ResourceScopes("products")`. Token tanpa scope tidak mendapat izin. [docs/api-token-scopes.md](docs/api-token-scopes.md)
-- **Sesi yang bisa dicabut:** dengan `auth.Track`/`auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})`, logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
+- **Sesi yang bisa dicabut:** bawaan di semua app dengan database. Logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})` menambah batas perangkat dan batas waktu diam; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
 - **Rate limit Redis** untuk banyak server, atomik, dengan kebijakan gagal `RateFailClosed` (bawaan), `RateFailOpen` atau `RateFailLocal`; kunci per pengguna/token lewat `auth.RateKey`. [docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)
 - **Presence lintas server:** `hub.UseRedis` membagi daftar anggota, dengan heartbeat dan TTL; `realtime.InTenant` dan `realtime.TenantChannel` untuk channel per tenant. [docs/realtime-presence.md](docs/realtime-presence.md)
 - **Health:** `/livez`, `/readyz` (cek database otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
@@ -726,7 +746,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `foundation/console.go` perintah app: serve, migrate, migrate:rollback, migrate:status, db:seed, route:list.
 - `secure` enkripsi AES-GCM, tanda tangan HMAC, link bertanda tangan, rotasi kunci, kolom `Encrypted`.
 - `validate` aturan tag `validate:"..."`, pesan EN/ID.
-- `web/session.go` sesi cookie terenkripsi dan CSRF (cookie pengunjung baru hanya dikirim kalau perlu: kode framework yang cuma membaca wajib memakai `PeekSession`, bukan `SessionFrom`/`c.Session()`); `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
+- `web/session.go` sesi cookie terenkripsi dan CSRF (cookie pengunjung baru hanya dikirim kalau perlu: kode framework yang cuma membaca wajib memakai `PeekSession`, bukan `SessionFrom`/`c.Session()`); `web/bind.go` Bind dan Validate; `web/bindjson.go` isi JSON disaring dengan daftar field yang sama seperti form (jalur bind baru wajib memakai `formName`/`jsonFields`, tes `web/bind_json_test.go`); `web/upload.go` upload aman.
 - `safehttp` klien HTTP anti SSRF.
 - `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
@@ -736,7 +756,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
-- `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `Track`/`TrackWith`, `RotateSession`; `Login`/`Logout` memakai tracking dari context.
+- `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `TrackDefault` (dipasang foundation), `Track`/`TrackWith`, `RotateSession`; `auth/guard.go` batas password salah per akun; `Login`/`Logout` memakai tracking dari context.
 - `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
@@ -745,7 +765,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
 - `docs/deploy.md` panduan deploy.
 - Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
-- `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
+- `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; setiap baca dan aksi atas data yang sudah ada wajib lewat `r.query()`/`r.find` supaya tetap di dalam `Scope` (tes `panel/scope_test.go`); tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
 - `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
 - `examples/saas` contoh API multi-tenant (tenant + keanggotaan, scope token, LockAccount) dengan tes;
 - `examples/halo` contoh terkecil; `examples/katalog` contoh nyata lengkap (web, panel, API bulk, realtime, jadwal) dengan tes di `katalog_test.go`. Ubah framework? Pastikan tes katalog tetap lulus.
@@ -771,6 +791,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 - `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
+- Putaran 11 (Bind JSON, `Scope` Panel, batas login per akun, sesi bisa dicabut sebagai bawaan): branch `putaran-11-temuan-audit`, perubahan perilaku di docs/upgrade.md.
 - Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`, 2FA siap pakai di `auth/twofactor.go`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.
@@ -1377,6 +1398,10 @@ app.Router.Group("/login", func(g *router.Router) {
 - **Batas waktu:** setiap panggilan ke Redis paling lama `Timeout` (bawaan 250 ms) atau deadline request, mana yang lebih cepat.
 - **Tanpa goroutine atau timer** tambahan per limiter.
 
+## Batas login per akun
+
+`auth.NewGuard(auth.GuardOptions{Store: store})` memakai penyimpanan yang sama. Kalau Redis gagal, server itu menghitung di memorinya sendiri. Penyimpanan buatan sendiri sebaiknya juga punya `Clear` (`middleware.RateClearer`), supaya password yang benar menghapus hitungan. `middleware.MemoryRateStore()` adalah versi memorinya.
+
 ## Saat Redis gagal
 
 | `OnStoreError` | Perilaku |
@@ -1427,7 +1452,8 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Semua form POST memakai `{{csrf_field .}}`; CSRF dicek otomatis.
 - [ ] Sesi diganti saat login (`auth.Login`) dan logout.
 - [ ] Batas body bawaan 10 MB (`foundation.Options{BodyLimit: ...}`); lebih dari itu dijawab 413.
-- [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas global pakai proxy.
+- [ ] Rute login, daftar dan lupa password diberi `middleware.RateLimit`. Batas ini per server; untuk batas bersama pakai `middleware.RedisRateStore`.
+- [ ] Login dan konfirmasi password juga dibatasi per akun dengan `auth.NewGuard` (sudah ada di `make:auth`), karena batas per IP bisa dihindari dengan banyak alamat.
 - [ ] CORS: tulis origin satu per satu kalau butuh cookie. `"*"` tidak pernah mengirim credentials.
 
 ## Login dan akses
@@ -1437,14 +1463,15 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Pengguna yang bisa diblokir dijaga dengan `auth.Active`, supaya langsung keluar saat dinonaktifkan.
 - [ ] Email lupa password dikirim lewat `app.MailLater`, supaya lama jawaban tidak menunjukkan email yang terdaftar.
 - [ ] 2FA memakai `auth.VerifyTOTPStep` dan menyimpan langkah terakhir, supaya kode tidak bisa dipakai ulang.
-- [ ] Saat password diganti: `auth.RevokeTokens` dan `auth.LogoutEverywhere` (keduanya sudah ada di `make:auth`), dengan `auth.Track` di semua grup halaman yang butuh login.
+- [ ] Saat password diganti: `auth.RevokeTokens` dan `auth.LogoutEverywhere` (keduanya sudah ada di `make:auth`). Tabel `user_sessions` harus ada (`arves migrate`); kalau belum, log menulis peringatan.
 - [ ] Izin dicek di handler atau gate, bukan hanya disembunyikan di tampilan.
+- [ ] Panel dengan pengguna yang haknya berbeda memakai `panel.Config{Strict: true}`, atau log tidak lagi menyebut aksi tanpa aturan.
 - [ ] Redirect setelah login memakai `auth.Intended`, yang hanya menerima path di situs sendiri.
 
 ## Data
 
 - [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
-- [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin` atau `tenant_id`.
+- [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin`. Field tanpa tag, `id` dan `tenant_id` sudah ditolak, tetapi tag `json` di model tetap membuka field itu.
 - [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).
@@ -1688,7 +1715,7 @@ Log JSON otomatis di production, satu baris per request dengan `request_id` (hea
 1. `arves key:generate`, `APP_ENV=production`, `APP_DEBUG=false`.
 2. `TRUSTED_PROXIES` sesuai proxy (Nginx/Caddy/load balancer).
 3. Arahkan health check load balancer ke `/readyz`, liveness container ke `/livez`.
-4. Banyak instance: `QUEUE_DRIVER=database`, `schedule.DatabaseLock` atau `RedisLock`, `hub.UseRedis`, `middleware.RedisRateStore`, `auth.Track` untuk sesi yang bisa dicabut.
+4. Banyak instance: `QUEUE_DRIVER=database`, `schedule.DatabaseLock` atau `RedisLock`, `hub.UseRedis`, `middleware.RedisRateStore`, `auth.GuardOptions{Store: ...}` untuk batas login per akun. Sesi yang bisa dicabut sudah berlaku di semua server.
 5. Multi-tenant: lihat [multi-tenant-security.md](multi-tenant-security.md).
 6. Backup terjadwal dan uji restore di salinan: [backup-restore.md](backup-restore.md).
 7. `arves check` sebelum rilis.
@@ -1747,23 +1774,34 @@ app.Router.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
 
 # Manajemen sesi
 
-Sesi ARVES GO disimpan di cookie terenkripsi (AES-GCM), jadi tidak butuh penyimpanan di server dan jalan di banyak instance. Kelemahannya: cookie saja tidak bisa dicabut dari server. `auth.Track` menambahkan tabel `user_sessions` (satu baris per perangkat) supaya sesi bisa dicabut sungguhan.
+Sesi ARVES GO disimpan di cookie terenkripsi (AES-GCM), jadi tidak butuh penyimpanan di server dan jalan di banyak instance. Kelemahannya: cookie saja tidak bisa dicabut dari server. Karena itu setiap app dengan database mencatat perangkat yang login di tabel `user_sessions` (satu baris per perangkat), supaya sesi bisa dicabut sungguhan.
 
 ## Memasang
 
+Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan.
+
+- Request pengguna yang login: satu query kecil ke `user_sessions`, dibaca dari server tulis supaya tidak tertinggal replika. Pengunjung biasa: tanpa query.
+- Sesi yang sudah dikeluarkan menjadi pengunjung biasa; `auth.Required` lalu mengarahkannya ke halaman login.
+- Kalau database tidak menjawab, pengguna yang login mendapat 503, bukan dianggap masih login.
+- App API (`APP_API=true`) tidak punya sesi, jadi tidak mencatat apa-apa.
+- Database lain untuk pengguna, atau memang tidak mau mencatat? `foundation.Options{Untracked: true}`.
+
+Batas perangkat dan batas waktu diam dipasang di grup yang memerlukannya:
+
 ```go
-auth.RegisterMigrations() // tabel user_sessions
 r.Use(auth.TrackWith(app.DB, auth.TrackOptions{
     MaxSessions: 5,             // opsional: perangkat ke-6 mengeluarkan yang paling lama tidak aktif
     IdleTimeout: 7 * 24 * time.Hour, // opsional: tidak aktif selama ini = keluar, di server
 }))
 ```
 
-`auth.Track(db)` sama dengan tanpa batas. Pasang setelah `Sessions` (foundation memasangnya otomatis) dan sebelum handler.
+`auth.Track(db)` di app lama boleh tetap ada: tidak menambah query, dan sesi yang dikeluarkan tetap diarahkan ulang.
+
+Baris perangkat yang tidak pernah kembali tidak hilang sendiri. Jadwalkan `auth.PruneDevices` harian dengan umur sepanjang masa "ingat saya" (misalnya 30 hari).
 
 ## Yang terjadi
 
-| Aksi | Dengan Track |
+| Aksi | Yang terjadi |
 |---|---|
 | `auth.Login(c, id)` | Sesi diganti (anti session fixation) dan perangkat langsung dicatat. |
 | `auth.Logout(c)` | Baris perangkat dihapus; salinan cookie lama tidak bisa dipakai lagi. |
@@ -1774,7 +1812,7 @@ r.Use(auth.TrackWith(app.DB, auth.TrackOptions{
 | `auth.LogoutEverywhere(ctx, db, userID)` | Keluarkan semua perangkat (misalnya admin mengunci akun). |
 | `auth.PruneDevices(ctx, db, umur)` | Hapus baris perangkat yang lama tidak aktif; jadwalkan harian. |
 
-Request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama (atau ke `/` kalau alamatnya bisa dibaca browser sebagai situs lain). Request yang login lewat token API tidak dicatat sebagai perangkat.
+Di grup dengan `Track` atau `TrackWith`, request dengan cookie yang barisnya sudah dihapus atau melewati `IdleTimeout` dikeluarkan dan diarahkan ulang ke URL yang sama (atau ke `/` kalau alamatnya bisa dibaca browser sebagai situs lain). Request yang login lewat token API tidak dicatat sebagai perangkat.
 
 Aktivitas (`last_seen_at`) ditulis paling sering tiap 5 menit, jadi `IdleTimeout` sebaiknya jauh di atas itu. Tabel ada di database, jadi berlaku sama di semua instance.
 
@@ -1782,9 +1820,9 @@ Aktivitas (`last_seen_at`) ditulis paling sering tiap 5 menit, jadi `IdleTimeout
 
 `auth.Active("/login", cek)` memeriksa pengguna di setiap request dan mengeluarkannya kalau `cek` menjawab false atau penggunanya sudah dihapus. Satu query kecil per request; kalau handler juga butuh datanya, simpan di context.
 
-## Tanpa Track
+## Tanpa pencatatan
 
-`auth.Logout` dan `auth.RotateSession` tetap mengganti sesi dan token CSRF di browser itu, tapi salinan cookie yang dicuri sebelumnya tetap berlaku sampai kedaluwarsa (bawaan 2 jam, atau masa "ingat saya"). Framework sengaja tidak membuat pencabutan palsu. Pakai Track kalau butuh "keluar dari semua perangkat".
+Berlaku untuk app tanpa database, dengan `Untracked: true`, atau yang belum menjalankan `arves migrate`. `auth.Logout` dan `auth.RotateSession` tetap mengganti sesi dan token CSRF di browser itu, tapi salinan cookie yang dicuri sebelumnya tetap berlaku sampai kedaluwarsa (bawaan 2 jam, atau masa "ingat saya").
 
 ## Contoh: keluar dari semua perangkat setelah ganti password
 
@@ -1800,7 +1838,7 @@ func updatePassword(c *web.Context) error {
 
 ## Tes
 
-`tests/hardening_test.go`: salinan cookie setelah logout (replay), rotasi, keluar satu dan semua perangkat, `MaxSessions`, `IdleTimeout`, dan 20 request bersamaan pada satu sesi (dengan `-race`).
+`tests/track_default_test.go`: pencatatan bawaan, jumlah query, tabel yang belum ada, dan batas waktu diam. `tests/hardening_test.go`: salinan cookie setelah logout (replay), rotasi, keluar satu dan semua perangkat, `MaxSessions`, `IdleTimeout`, dan 20 request bersamaan pada satu sesi (dengan `-race`).
 
 <!-- docs/uji-layanan.md -->
 
@@ -2001,3 +2039,18 @@ Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
 | `arves make:auth` mendaftarkan tabel `user_sessions`, memasang `auth.Track`, dan reset password mengeluarkan semua perangkat. | Hanya app baru. | App lama: `auth.RegisterMigrations()`, `arves migrate`, `auth.Track(app.DB)` di grup halaman login, lalu `auth.LogoutEverywhere` di reset password. |
 | `make:auth` mengirim email lewat `app.MailLater`. | Hanya app baru. Dengan `QUEUE_DRIVER=database`, email keluar lewat `arves queue:work`. | App lama: ganti `app.Mailer.Send` dengan `app.MailLater`. |
 | Fitur baru opsional: `auth.Active`, `app.MailLater`, aturan `maxbytes`, 2FA siap pakai (`auth.TwoFactorOn`, tabel `user_two_factors` lewat `auth.RegisterTwoFactorMigrations()`). | Tidak ada sampai dipakai. | Lihat README. |
+
+## Bind JSON, aksi Panel, login dan sesi (Desember 2026, putaran 11)
+
+Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua baris pertama di tabel ini.
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| **Memutus:** `c.Bind`/`c.Validate` dari JSON hanya mengisi field yang punya nama di tag `form` atau `json`, di semua kedalaman. Sebelumnya hanya formulir yang begitu. | Field tanpa tag yang selama ini terisi lewat nama Go-nya (`{"Name": ...}`) sekarang kosong. Field dengan tag `form` saja sekarang terisi lewat nama tag itu. | Tambahkan tag `json` di struct input. |
+| **Memutus:** request (JSON dan formulir) tidak pernah mengisi `database.Model`, `SoftDeletes`, `BelongsToTenant`, dan field dengan `db:"id"`, `db:"tenant_id"`, `db:"created_at"`, `db:"updated_at"`, `db:"deleted_at"`. | Endpoint yang mem-bind langsung ke model dan mengandalkan `id` dari isi request. | Ambil id dari URL, atau tulis di struct input tanpa tag `db`. |
+| App dengan database mencatat perangkat yang login (`user_sessions`), tanpa `auth.Track`. | Satu migrasi baru kalau belum punya tabelnya, satu query kecil per request pengguna yang login, dan salinan cookie mati setelah logout. Sesi yang sudah ada tetap masuk. | `arves migrate`, dan jadwalkan `auth.PruneDevices`. Tidak mau? `foundation.Options{Untracked: true}`. |
+| `auth.Track(db)` dengan database selain `app.DB`. | Perangkat dicari di dua database, dan pengguna bisa keluar sendiri. | `foundation.Options{Untracked: true}`. |
+| Hapus banyak, pulihkan dan hapus permanen di Panel mengikuti `Resource.Scope`; `Scope` yang memakai `OrWhere` dibaca sebagai satu kelompok. | Data di luar `Scope` dijawab 404 dan tidak berubah. | Tidak ada. |
+| Panel menulis satu peringatan di log untuk aksi tanpa aturan izin. | Perilaku izin tidak berubah. | Definisikan aturannya, atau `panel.Config{Strict: true}` untuk menolak. |
+| `arves make:auth` membatasi password salah per akun (`auth.NewGuard`) dan konfirmasi password per pengguna. | Hanya app baru. | App lama: pasang di controller login seperti contoh di README. |
+| Fitur baru opsional: `auth.NewGuard`, `middleware.MemoryRateStore`, `middleware.RateClearer`, `Query.Grouped`, `DB.Primary`, `panel.Config.Strict`. | Tidak ada sampai dipakai. | Lihat README. |

@@ -19,6 +19,10 @@ import (
 // AuthController handles register, login, logout and email verification.
 type AuthController struct{ App *foundation.App }
 
+// loginGuard stops password guessing per account, also from many addresses at
+// once. Several servers? Give it a shared Store (see auth.GuardOptions).
+var loginGuard = auth.NewGuard(auth.GuardOptions{})
+
 type registerForm struct {
 	Name                 string `form:"name" validate:"required,max=120"`
 	Email                string `form:"email" validate:"required,email,max=191"`
@@ -91,6 +95,11 @@ func (AuthController) Login(c *web.Context) error {
 	if err := c.Validate(&f); err != nil {
 		return err
 	}
+	if wait := loginGuard.Allow(c, f.Email); wait > 0 {
+		e := validate.Errors{}
+		e.Add("email", auth.TooManyTries(wait))
+		return e
+	}
 	u, err := models.Users().Where("email", strings.ToLower(f.Email)).First(c.Context())
 	hash := auth.DummyHash
 	if err == nil {
@@ -103,6 +112,7 @@ func (AuthController) Login(c *web.Context) error {
 		e.Add("email", "email or password is wrong")
 		return e
 	}
+	loginGuard.Passed(c, f.Email)
 	auth.Login(c, u.ID)
 	if f.Remember {
 		auth.Remember(c, 30*24*time.Hour)
@@ -271,7 +281,7 @@ func (a AuthController) Reset(c *web.Context) error {
 		return err
 	}
 	// Old API tokens and logged-in devices stop working with the old
-	// password. Devices need auth.Track on the logged-in routes.
+	// password.
 	if err := auth.LogoutEverywhere(c.Context(), a.App.DB, u.ID); err != nil {
 		return err
 	}
@@ -279,6 +289,7 @@ func (a AuthController) Reset(c *web.Context) error {
 		return err
 	}
 	auth.Logout(c)
+	loginGuard.Passed(c, u.Email) // a way in when someone else used up the tries
 	[[- if .API]]
 	return c.JSON(http.StatusOK, web.Map{"message": "Password changed. Log in with the new one."})
 	[[- else]]
@@ -304,6 +315,11 @@ func (a AuthController) Confirm(c *web.Context) error {
 	if err := c.Validate(&f); err != nil {
 		return err
 	}
+	if wait := loginGuard.AllowUser(c); wait > 0 {
+		e := validate.Errors{}
+		e.Add("password", auth.TooManyTries(wait))
+		return e
+	}
 	u, err := models.Users().Find(c.Context(), auth.ID(c))
 	if err != nil {
 		return err
@@ -313,6 +329,7 @@ func (a AuthController) Confirm(c *web.Context) error {
 		e.Add("password", "the password is wrong")
 		return e
 	}
+	loginGuard.PassedUser(c)
 	auth.ConfirmPassword(c)
 	return c.Redirect(auth.Intended(c, "/"))
 }

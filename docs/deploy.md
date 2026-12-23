@@ -35,12 +35,20 @@ Set the project up as a Go app:
 
 | Field | Value |
 |---|---|
-| Build command | `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/app .` |
-| Release command | `./bin/app migrate` |
-| Start command | `./bin/app` |
-| Port | the value of `APP_PORT` (8080) |
-| Health check | `/healthz` |
-| Environment | the settings above |
+| Package Go | `.` |
+| Port | nothing to set: ARVEDEPLOY gives each release its own port in `PORT`, and the app uses it even when `APP_PORT` is filled in |
+| Health check | `/health` |
+| Environment | the settings above, without `APP_PORT` |
+
+ARVEDEPLOY builds and starts the app itself and does not run migrations for
+Go apps. After a release with new migrations, open the project's **Terminal**
+tab and run `./app migrate`.
+
+When the health check fails, the deploy log ends with the last lines of the
+app's own output. `connection refused` means the app is not on the port in
+`PORT` (ARVES GO versions before this one only read `APP_PORT`; set
+`APP_PORT=${PORT}` in Environment there) or stopped at start, and the lines
+below it say why. `got 404` means the health check path does not exist.
 
 If the app uses the frontend islands, add `npm ci && npm run build` before the
 Go build command.

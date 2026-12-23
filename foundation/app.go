@@ -261,7 +261,7 @@ func (a *App) Command(name string, fn Command) {
 // Handler returns the app as an http.Handler, handy for tests.
 func (a *App) Handler() http.Handler { return a.Router }
 
-// Run starts the server on APP_PORT and stops cleanly on Ctrl+C or SIGTERM,
+// Run starts the server on PORT or APP_PORT and stops cleanly on Ctrl+C or SIGTERM,
 // letting running requests finish for up to 10 seconds.
 func (a *App) Run() error {
 	if err := a.Router.Err(); err != nil {

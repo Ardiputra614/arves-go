@@ -20,7 +20,7 @@ type App struct {
 	Env      string // APP_ENV: local, testing or production
 	Key      string // APP_KEY, required in production
 	URL      string // APP_URL
-	Port     int    // APP_PORT, 8080 by default
+	Port     int    // PORT from the hosting panel, else APP_PORT, else 8080
 	Lang     string // APP_LANG: en (default) or id
 	Timezone string // APP_TIMEZONE, UTC by default
 	Debug    bool   // APP_DEBUG, true by default outside production
@@ -50,9 +50,19 @@ func Load(files ...string) (App, error) {
 		Lang:     Env("APP_LANG", "en"),
 		Timezone: Env("APP_TIMEZONE", "UTC"),
 	}
-	port, err := intEnv("APP_PORT", 8080)
+	// Hosting panels give each release its own port in PORT and send visitors
+	// and health checks there. APP_PORT often still holds the 8080 copied
+	// from .env.example, so PORT wins.
+	name := "APP_PORT"
+	if Env("PORT", "") != "" {
+		name = "PORT"
+	}
+	port, err := intEnv(name, 8080)
 	if err != nil {
 		return cfg, err
+	}
+	if port < 0 || port > 65535 {
+		return cfg, errs.New("ARV-CFG-004", name, strconv.Itoa(port)).At(".env", 0)
 	}
 	cfg.Port = port
 	cfg.Debug = Bool("APP_DEBUG", cfg.Env != "production")

@@ -79,3 +79,11 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Panel menulis satu peringatan di log untuk aksi tanpa aturan izin. | Perilaku izin tidak berubah. | Definisikan aturannya, atau `panel.Config{Strict: true}` untuk menolak. |
 | `arves make:auth` membatasi password salah per akun (`auth.NewGuard`) dan konfirmasi password per pengguna. | Hanya app baru. | App lama: pasang di controller login seperti contoh di README. |
 | Fitur baru opsional: `auth.NewGuard`, `middleware.MemoryRateStore`, `middleware.RateClearer`, `Query.Grouped`, `DB.Primary`, `panel.Config.Strict`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## /health bawaan dan port dari panel hosting
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Setiap app punya `GET /health`, jawabannya sama dengan `/healthz` dan `/livez`. | App yang sudah punya rute `GET /health` sendiri tetap memakai miliknya. App dengan rute seperti `/{slug}`: halaman berslug `health` tertutup rute ini. | Jangan pakai `health` sebagai slug halaman. |
+| `/health` dan `/livez` tetap menjawab 200 saat `arves down`, seperti `/healthz`. | Pemantau tidak lagi me-restart app yang sedang dalam perawatan. | Tidak ada. |
+| `PORT` dipakai lebih dulu daripada `APP_PORT`. | Panel seperti ARVEDEPLOY memberi port sendiri lewat `PORT`. Sebelumnya app tetap membuka `APP_PORT`, jadi health check gagal walau rutenya ada. Hanya terasa di server yang mengisi `PORT`. | Kalau `PORT` di servermu berisi hal lain, kosongkan. Baris `APP_PORT=${PORT}` di Environment panel boleh dihapus. |

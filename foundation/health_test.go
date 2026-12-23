@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Ardiputra614/arves-go/config"
+	"github.com/Ardiputra614/arves-go/web"
 )
 
 func TestHealthEndpoints(t *testing.T) {
@@ -19,7 +20,7 @@ func TestHealthEndpoints(t *testing.T) {
 		a.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w.Code, w.Body.String()
 	}
-	for _, p := range []string{"/healthz", "/livez"} {
+	for _, p := range []string{"/health", "/healthz", "/livez"} {
 		if code, body := get(p); code != 200 || !strings.Contains(body, `"ok"`) {
 			t.Fatalf("%s: %d %s", p, code, body)
 		}
@@ -49,6 +50,32 @@ func TestHealthEndpoints(t *testing.T) {
 	a.health.stopping.Store(true)
 	if code, _ := get("/readyz"); code != 503 {
 		t.Fatalf("stopping: %d", code)
+	}
+}
+
+// An app that had its own GET /health before it was built in keeps it, with
+// its name, and a catch-all page does not take /health over.
+func TestAppKeepsItsOwnHealthRoute(t *testing.T) {
+	get := func(a *App) string {
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/health", nil))
+		return w.Body.String()
+	}
+	page := func(text string) web.Handler {
+		return func(c *web.Context) error { return c.Text(200, text) }
+	}
+	a := newApp(t, cfg(), Options{})
+	a.Router.Get("/health", page("milik app")).Name("health")
+	if err := a.Router.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(a); body != "milik app" {
+		t.Fatalf("own route: %q", body)
+	}
+	b := newApp(t, cfg(), Options{})
+	b.Router.Get("/{slug}", page("halaman"))
+	if body := get(b); !strings.Contains(body, `"status":"ok"`) {
+		t.Fatalf("catch-all: %q", body)
 	}
 }
 

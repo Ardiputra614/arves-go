@@ -304,9 +304,14 @@ func ClientIP(r *http.Request) string {
 	return host
 }
 
+// isAlivePath tells the paths that say the process runs. They answer during
+// maintenance too, or a monitor would restart an app that is down on purpose.
+func isAlivePath(p string) bool { return p == "/health" || p == "/healthz" || p == "/livez" }
+
 // Maintenance answers 503 while file exists (made by `arves down`). A visitor
 // who opens /?secret=... with the secret from that file gets a cookie and
-// can use the site, so you can check it before going live again.
+// can use the site, so you can check it before going live again. /health,
+// /healthz and /livez keep answering.
 func Maintenance(file string) func(http.Handler) http.Handler {
 	var mu sync.Mutex
 	var checked time.Time
@@ -322,7 +327,7 @@ func Maintenance(file string) func(http.Handler) http.Handler {
 			}
 			isDown, sec := down, secret
 			mu.Unlock()
-			if !isDown || r.URL.Path == "/healthz" {
+			if !isDown || isAlivePath(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}

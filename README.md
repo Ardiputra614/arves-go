@@ -519,6 +519,7 @@ p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 | Perintah | Fungsi |
 |---|---|
 | `arves install telegram`, `arves install whatsapp` | paket resmi saluran notifikasi, dipakai dengan `notify.Via("telegram")` |
+| `arves install fcm` | paket resmi notifikasi push ke HP lewat Firebase Cloud Messaging |
 | `arves install panel` | paket resmi ARVES Panel |
 | `arves install github.com/kamu/paket [--yes]` | paket pihak ketiga; sumber yang belum dikenal harus dikonfirmasi dengan `--yes` setelah membaca kodenya |
 | `arves remove <paket>` | melepas paket dari app |
@@ -595,6 +596,17 @@ notify.Send(ctx, msg,
 - Paket WhatsApp memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu isi `WHATSAPP_TEMPLATE` dengan template yang sudah disetujui.
 - Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.
 - Kode paket ada di [packages/telegram](packages/telegram) dan [packages/whatsapp](packages/whatsapp). `arves remove telegram` melepasnya lagi.
+
+**Push ke HP (Firebase).** `arves install fcm` mengirim notifikasi lewat Firebase Cloud Messaging (HTTP v1) tanpa SDK.
+
+```go
+c, err := fcmpkg.New(serviceAccountJSON) // berkas dari Firebase console, jangan masuk git
+err = c.Send(ctx, tokenHP, fcmpkg.Message{Title: "Pesanan baru", Body: "86 Diamonds", AndroidChannel: "pesanan"})
+if errors.Is(err, fcmpkg.ErrUnregistered) { /* hapus token HP itu */ }
+```
+
+- `fcmpkg.AndroidConfig(googleServicesJSON, "com.toko.admin")` membaca `google-services.json` supaya admin bisa mengunggahnya lewat web dan APK tidak perlu dibangun ulang.
+- Alamat Google ditetapkan di kode; `token_uri` di berkas tidak dipakai. Kunci tidak muncul di pesan error.
 
 **Storage S3.** `storage.S3` bekerja dengan Amazon S3, Cloudflare R2, MinIO, DigitalOcean Spaces dan layanan lain yang memakai API S3, tanpa SDK.
 

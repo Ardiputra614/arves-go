@@ -58,6 +58,10 @@ var tripayChannels = map[string]string{
 	"ocbc": "OCBCVA", "maybank": "MYBVA",
 }
 
+// TripayCode is Tripay's own code for a method: bca is BCAVA. A code that is
+// already Tripay's stays as it is.
+func TripayCode(method string) string { return tripayChannel(method) }
+
 func tripayChannel(method string) string {
 	method = strings.TrimSpace(method)
 	if ch, ok := tripayChannels[strings.ToLower(method)]; ok {
@@ -176,6 +180,94 @@ func (t *Tripay) Notice(r *http.Request, body []byte) (Ref, error) {
 	return Ref{OrderID: n.MerchantRef, ID: n.Reference}, nil
 }
 
+// Channel is a payment method that the merchant can offer at Tripay.
+type Channel struct {
+	Code   string // use it as Order.Method
+	Name   string
+	Group  string // "Virtual Account", "Convenience Store" or "E-Wallet"
+	Kind   Kind
+	Icon   string // address of the logo, may be empty
+	Active bool
+	// FeeMerchant is what Tripay takes from you, FeeCustomer what it adds to
+	// the buyer's bill by itself. You choose which one in Tripay's dashboard.
+	FeeMerchant Fee
+	FeeCustomer Fee
+}
+
+// Fee is a cost per payment: Flat rupiah plus Percent of the amount.
+type Fee struct {
+	Flat    float64
+	Percent float64
+}
+
+// UnmarshalJSON also reads numbers that Tripay sends as text.
+func (f *Fee) UnmarshalJSON(b []byte) error {
+	var v struct{ Flat, Percent any }
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	for _, n := range []struct {
+		from any
+		to   *float64
+	}{{v.Flat, &f.Flat}, {v.Percent, &f.Percent}} {
+		switch x := n.from.(type) {
+		case nil:
+		case float64:
+			*n.to = x
+		case string:
+			if x == "" {
+				continue
+			}
+			p, err := strconv.ParseFloat(x, 64)
+			if err != nil {
+				return errors.New("payment: a fee is not a number")
+			}
+			*n.to = p
+		default:
+			return errors.New("payment: a fee is not a number")
+		}
+	}
+	return nil
+}
+
+// Channels lists the methods of the merchant with their fees, to fill the
+// payment page of a shop.
+func (t *Tripay) Channels(ctx context.Context) ([]Channel, error) {
+	if !t.Configured() {
+		return nil, ErrNotConfigured
+	}
+	data, err := t.data(ctx, http.MethodGet, "/merchant/payment-channel", nil)
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Group       string `json:"group"`
+		Code        string `json:"code"`
+		Name        string `json:"name"`
+		FeeMerchant Fee    `json:"fee_merchant"`
+		FeeCustomer Fee    `json:"fee_customer"`
+		Icon        string `json:"icon_url"`
+		Active      bool   `json:"active"`
+	}
+	if json.Unmarshal(data, &rows) != nil {
+		return nil, &Refused{Gateway: "Tripay", Message: "the answer could not be read"}
+	}
+	out := make([]Channel, 0, len(rows))
+	for _, r := range rows {
+		c := Channel{Code: r.Code, Name: r.Name, Group: r.Group, Kind: Page, Icon: r.Icon, Active: r.Active, FeeMerchant: r.FeeMerchant, FeeCustomer: r.FeeCustomer}
+		switch {
+		case strings.HasPrefix(r.Code, "QRIS"):
+			c.Kind = QRIS
+		case strings.EqualFold(r.Group, "Virtual Account"):
+			c.Kind = VA
+		case strings.EqualFold(r.Group, "Convenience Store"):
+			c.Kind = Store
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
 type tripayData struct {
 	Reference   string      `json:"reference"`
 	MerchantRef string      `json:"merchant_ref"`
@@ -194,12 +286,25 @@ type tripayData struct {
 
 func (t *Tripay) call(ctx context.Context, method, path string, body any) (tripayData, error) {
 	var d tripayData
-	code, raw, err := request(ctx, t.HTTP, method, t.BaseURL+path, body, map[string]string{"Authorization": "Bearer " + t.APIKey})
+	data, err := t.data(ctx, method, path, body)
 	if err != nil {
 		return d, err
 	}
+	if json.Unmarshal(data, &d) != nil || d.Reference == "" {
+		return d, &Refused{Gateway: "Tripay", Message: "the answer could not be read"}
+	}
+	d.raw = data
+	return d, nil
+}
+
+// data sends a request and returns the data field of the answer.
+func (t *Tripay) data(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
+	code, raw, err := request(ctx, t.HTTP, method, t.BaseURL+path, body, map[string]string{"Authorization": "Bearer " + t.APIKey})
+	if err != nil {
+		return nil, err
+	}
 	if code == http.StatusNotFound && method == http.MethodGet {
-		return d, ErrNotFound
+		return nil, ErrNotFound
 	}
 	var a struct {
 		Success bool            `json:"success"`
@@ -207,13 +312,9 @@ func (t *Tripay) call(ctx context.Context, method, path string, body any) (tripa
 		Data    json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(raw, &a) != nil || !a.Success || code >= 300 {
-		return d, &Refused{Gateway: "Tripay", Status: code, Message: a.Message}
+		return nil, &Refused{Gateway: "Tripay", Status: code, Message: a.Message}
 	}
-	if json.Unmarshal(a.Data, &d) != nil || d.Reference == "" {
-		return d, &Refused{Gateway: "Tripay", Status: code, Message: "the answer could not be read"}
-	}
-	d.raw = a.Data
-	return d, nil
+	return a.Data, nil
 }
 
 func whole(n json.Number) int64 {

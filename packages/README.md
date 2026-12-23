@@ -27,6 +27,7 @@ app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(r *router.R
 - `payment.Webhook` menolak tanda tangan yang salah, menanyakan status aslinya ke gateway, dan memastikan pembayaran itu milik pesanan yang sama. Isi notifikasi tidak pernah dipercaya begitu saja.
 - Di `orders.Paid`, periksa `s.State == payment.Paid` dan `s.Covers(harga)` sebelum menyerahkan barang. Notifikasi bisa datang dua kali, jadi ubah pesanan hanya kalau masih menunggu.
 - Ganti gateway cukup lewat `PAYMENT_GATEWAY`. Pesanan lama tetap bisa dicek dengan `payment.Open("ipaymu")`.
+- **Daftar metode dan biaya Tripay:** `payment.TripayFromEnv().Channels(ctx)` memberi channel yang aktif di akunmu beserta logonya, `FeeMerchant` (dipotong dari kamu) dan `FeeCustomer` (ditambahkan Tripay ke tagihan pembeli). `payment.TripayCode("bca")` memberi kode Tripay-nya.
 - Key sandbox Tripay (`DEV-`) dan Midtrans (`SB-`) otomatis memakai alamat sandbox. Untuk iPaymu, atur `IPAYMU_IS_PRODUCTION`; kalau kosong mengikuti `APP_ENV=production`.
 
 `arves install` menambah paket ke `app/providers/providers.go` dan variabelnya ke `.env.example`. `arves remove telegram` melepasnya lagi.

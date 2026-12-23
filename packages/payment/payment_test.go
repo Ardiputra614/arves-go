@@ -109,6 +109,44 @@ func TestTripay(t *testing.T) {
 	}
 }
 
+func TestTripayChannels(t *testing.T) {
+	f := newFake(t)
+	g := &Tripay{APIKey: "DEV-K", PrivateKey: "PRIV", MerchantCode: "T1", BaseURL: f.URL}
+	list := "GET /merchant/payment-channel"
+	f.answers[list] = `200 {"success":true,"data":[
+	 {"group":"Virtual Account","code":"BCAVA","name":"BCA Virtual Account","fee_merchant":{"flat":5500,"percent":0},"fee_customer":{"flat":0,"percent":0},"icon_url":"https://assets.tripay.co.id/bca.png","active":true},
+	 {"group":"E-Wallet","code":"QRIS2","name":"QRIS","fee_merchant":{"flat":750,"percent":"0.70"},"fee_customer":null,"icon_url":null,"active":true},
+	 {"group":"Convenience Store","code":"INDOMARET","name":"Indomaret","fee_merchant":{"flat":null,"percent":""},"fee_customer":{"flat":3500,"percent":0},"active":false},
+	 {"group":"E-Wallet","code":"OVO","name":"OVO","fee_merchant":{"flat":0,"percent":3},"active":true}]}`
+	got, err := g.Channels(ctx)
+	if err != nil || len(got) != 4 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for i, k := range []Kind{VA, QRIS, Store, Page} {
+		if got[i].Kind != k {
+			t.Errorf("%s is %s, want %s", got[i].Code, got[i].Kind, k)
+		}
+	}
+	if got[0].FeeMerchant.Flat != 5500 || got[0].Icon == "" || got[1].FeeMerchant != (Fee{750, 0.7}) || got[2].FeeCustomer.Flat != 3500 || got[2].Active {
+		t.Fatalf("%+v", got)
+	}
+	if TripayCode("bca") != "BCAVA" || TripayCode("QRIS2") != "QRIS2" {
+		t.Fatal("codes")
+	}
+
+	f.answers[list] = `200 {"success":true,"data":[{"code":"BCAVA","fee_merchant":{"flat":"banyak"}}]}`
+	if _, err := g.Channels(ctx); err == nil {
+		t.Fatal("a fee that is not a number was accepted")
+	}
+	f.answers[list] = `400 {"success":false,"message":"Invalid API Key"}`
+	if _, err := g.Channels(ctx); err == nil || err.Error() != "Tripay: Invalid API Key" {
+		t.Fatal(err)
+	}
+	if _, err := (&Tripay{}).Channels(ctx); !errors.Is(err, ErrNotConfigured) {
+		t.Fatal(err)
+	}
+}
+
 func TestTripayExpiry(t *testing.T) {
 	day := 24 * time.Hour
 	for _, c := range []struct {

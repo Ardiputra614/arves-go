@@ -27,7 +27,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `foundation/console.go` perintah app: serve, migrate, migrate:rollback, migrate:status, db:seed, route:list.
 - `secure` enkripsi AES-GCM, tanda tangan HMAC, link bertanda tangan, rotasi kunci, kolom `Encrypted`.
 - `validate` aturan tag `validate:"..."`, pesan EN/ID.
-- `web/session.go` sesi cookie terenkripsi dan CSRF (cookie pengunjung baru hanya dikirim kalau perlu: kode framework yang cuma membaca wajib memakai `PeekSession`, bukan `SessionFrom`/`c.Session()`); `web/bind.go` Bind dan Validate; `web/upload.go` upload aman.
+- `web/session.go` sesi cookie terenkripsi dan CSRF (cookie pengunjung baru hanya dikirim kalau perlu: kode framework yang cuma membaca wajib memakai `PeekSession`, bukan `SessionFrom`/`c.Session()`); `web/bind.go` Bind dan Validate; `web/bindjson.go` isi JSON disaring dengan daftar field yang sama seperti form (jalur bind baru wajib memakai `formName`/`jsonFields`, tes `web/bind_json_test.go`); `web/upload.go` upload aman.
 - `safehttp` klien HTTP anti SSRF.
 - `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
@@ -37,7 +37,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
-- `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `Track`/`TrackWith`, `RotateSession`; `Login`/`Logout` memakai tracking dari context.
+- `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `TrackDefault` (dipasang foundation), `Track`/`TrackWith`, `RotateSession`; `auth/guard.go` batas password salah per akun; `Login`/`Logout` memakai tracking dari context.
 - `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
@@ -46,7 +46,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
 - `docs/deploy.md` panduan deploy.
 - Tes database ke server asli: `ARVES_TEST_DB` dan `ARVES_TEST_DSN`.
-- `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
+- `panel` ARVES Panel: `Resource[T]`, kolom, form, filter, dasbor, log aktivitas; setiap baca dan aksi atas data yang sudah ada wajib lewat `r.query()`/`r.find` supaya tetap di dalam `Scope` (tes `panel/scope_test.go`); tampilan di `panel/views`, CSS/JS di `panel/assets` (tanpa CDN, tanpa style/script inline karena CSP).
 - `cmd/arves/packages.go` install/remove paket, make:package, make:resource; app memasang paket di `app/providers/providers.go`.
 - `examples/saas` contoh API multi-tenant (tenant + keanggotaan, scope token, LockAccount) dengan tes;
 - `examples/halo` contoh terkecil; `examples/katalog` contoh nyata lengkap (web, panel, API bulk, realtime, jadwal) dengan tes di `katalog_test.go`. Ubah framework? Pastikan tes katalog tetap lulus.
@@ -72,6 +72,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit tahap 2 (2FA tidak bisa dipakai ulang, `auth.RevokeTokens`, storage lokal lewat `os.Root`, 413 untuk multipart): PR #18 (`audit-2-keamanan`).
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 - `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
+- Putaran 11 (Bind JSON, `Scope` Panel, batas login per akun, sesi bisa dicabut sebagai bawaan): branch `putaran-11-temuan-audit`, perubahan perilaku di docs/upgrade.md.
 - Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`, 2FA siap pakai di `auth/twofactor.go`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.

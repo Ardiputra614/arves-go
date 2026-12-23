@@ -184,3 +184,45 @@ func TestRedisRateStoreDown(t *testing.T) {
 		t.Fatalf("took %v", time.Since(start))
 	}
 }
+
+func TestRateStoresForgetOnClear(t *testing.T) {
+	stores := map[string]RateStore{"memory": MemoryRateStore()}
+	if os.Getenv("REDIS_ADDR") != "" {
+		stores["redis"] = RedisRateStore(redisClient(t), fmt.Sprintf("clear%d", time.Now().UnixNano()))
+	}
+	ctx := context.Background()
+	for name, s := range stores {
+		count := func(key string) int64 {
+			n, reset, err := s.Hit(ctx, key, time.Minute)
+			if err != nil || reset <= 0 || reset > time.Minute {
+				t.Fatalf("%s: reset %v, %v", name, reset, err)
+			}
+			return n
+		}
+		count("a")
+		count("b")
+		if n := count("a"); n != 2 {
+			t.Errorf("%s: %d, want 2", name, n)
+		}
+		if err := s.(RateClearer).Clear(ctx, "a", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if a, b := count("a"), count("b"); a != 1 || b != 2 {
+			t.Errorf("%s: after Clear a is %d and b is %d, want 1 and 2", name, a, b)
+		}
+	}
+}
+
+// A flood of made-up keys must neither grow without end nor refuse new ones.
+func TestMemoryRateStoreIsBounded(t *testing.T) {
+	m := MemoryRateStore().(*memoryRate)
+	m.max = 100
+	for i := range 1000 {
+		if n, _, _ := m.Hit(context.Background(), strconv.Itoa(i), time.Hour); n != 1 {
+			t.Fatalf("key %d counted %d", i, n)
+		}
+	}
+	if len(m.keys) != 100 {
+		t.Errorf("%d keys kept, want 100", len(m.keys))
+	}
+}

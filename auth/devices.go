@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/database"
@@ -66,11 +68,83 @@ type TrackOptions struct {
 // tracking lets Login, Logout and RotateSession reach the device table of
 // the request they run in.
 type tracking struct {
-	db  *database.DB
-	opt TrackOptions
+	db   *database.DB
+	opt  TrackOptions
+	seen *Device // the device of this request, once it was looked up
 }
 
 type trackingKey struct{}
+
+// TrackDefault is the tracking every app with a database gets from
+// foundation, so a cookie copied before logout is worthless after it. A
+// session that was logged out elsewhere becomes a guest's. db is asked per
+// request, because an app may set its database after its routes.
+//
+// Until the user_sessions table exists (see RegisterMigrations) sessions work
+// without tracking, and log says so once.
+func TrackDefault(db func() *database.DB, log *slog.Logger) func(http.Handler) http.Handler {
+	ready := &tableCheck{log: log}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			d := db()
+			if d == nil || !ready.ok(r.Context(), d) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			tr := &tracking{db: d}
+			r = r.WithContext(context.WithValue(r.Context(), trackingKey{}, tr))
+			c := web.NewContext(nil, w, r)
+			if uid := sessionUser(r); uid != 0 {
+				gone, err := tr.check(c, uid)
+				if err != nil {
+					// Do not guess: the session may have been logged out.
+					log.ErrorContext(r.Context(), "auth: the session could not be checked", "err", err)
+					w.Header().Set("Retry-After", "5")
+					http.Error(w, "503 service unavailable: please try again shortly", http.StatusServiceUnavailable)
+					return
+				}
+				if gone {
+					c.Session().Regenerate()
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// tableCheck remembers whether a database has the user_sessions table. While
+// it is missing it looks again once a minute, so running `arves migrate`
+// needs no restart.
+type tableCheck struct {
+	log    *slog.Logger
+	found  atomic.Pointer[database.DB]
+	mu     sync.Mutex
+	again  time.Time
+	warned bool
+}
+
+func (t *tableCheck) ok(ctx context.Context, db *database.DB) bool {
+	if t.found.Load() == db {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if time.Now().Before(t.again) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := database.For[Device](db.Primary()).Limit(1).Get(ctx); err != nil {
+		t.again = time.Now().Add(time.Minute)
+		if !t.warned {
+			t.warned = true
+			t.log.WarnContext(ctx, "auth: no usable user_sessions table, so logout cannot end copies of a session cookie; run: arves migrate", "err", err)
+		}
+		return false
+	}
+	t.found.Store(db)
+	return true
+}
 
 // Track records each logged-in browser in user_sessions, so users can see
 // their devices and log the others out. Put it after Sessions, before
@@ -81,39 +155,39 @@ type trackingKey struct{}
 // With Track, Login records the device at once, Logout removes it (so a
 // copied cookie cannot be replayed after logout), and RotateSession gives it
 // a new key.
+//
+// foundation already tracks every page of an app with a database (see
+// TrackDefault). Add Track or TrackWith to a group for its options, for
+// another database, or for the redirect it answers a logged-out session with.
 func Track(db *database.DB) func(http.Handler) http.Handler {
 	return TrackWith(db, TrackOptions{})
 }
 
 // TrackWith is Track with a limit on devices per user and an idle timeout.
 func TrackWith(db *database.DB, opt TrackOptions) func(http.Handler) http.Handler {
-	tr := &tracking{db: db, opt: opt}
+	if opt.IdleTimeout > 0 {
+		idleLimits.Lock()
+		if old := idleLimits.of[db]; old == 0 || opt.IdleTimeout < old {
+			idleLimits.of[db] = opt.IdleTimeout
+		}
+		idleLimits.Unlock()
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			tr := &tracking{db: db, opt: opt}
+			if outer, _ := r.Context().Value(trackingKey{}).(*tracking); outer != nil && outer.db == db {
+				tr.seen = outer.seen
+			}
 			r = r.WithContext(context.WithValue(r.Context(), trackingKey{}, tr))
 			c := web.NewContext(nil, w, r)
-			uid := ID(c)
+			uid := sessionUser(r)
 			if uid == 0 || isTokenLogin(c) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			s := c.Session()
-			ctx := r.Context()
-			key := s.GetString(deviceKey)
-			devices := database.For[Device](db)
-			if key == "" {
-				// logged in before Track was added: record the device now
-				tr.add(c, uid)
-				next.ServeHTTP(w, r)
-				return
-			}
-			d, err := devices.Where("session_key", key).Where("user_id", uid).First(ctx)
-			expired := err == nil && opt.IdleTimeout > 0 && time.Since(d.LastSeen) > opt.IdleTimeout
-			if database.IsNotFound(err) || expired {
-				if expired {
-					devices.Where("id", d.ID).ForceDelete(ctx)
-				}
-				s.Regenerate() // logged out from another device, or idle too long
+			gone, _ := tr.check(c, uid)
+			if gone { // logged out from another device, or idle too long
+				c.Session().Regenerate()
 				to := r.URL.RequestURI()
 				if !web.IsLocalPath(to) {
 					to = "/" // "//evil.com/x" would leave the site
@@ -121,12 +195,57 @@ func TrackWith(db *database.DB, opt TrackOptions) func(http.Handler) http.Handle
 				http.Redirect(w, r, to, http.StatusSeeOther)
 				return
 			}
-			if err == nil && time.Since(d.LastSeen) > 5*time.Minute {
-				devices.Where("id", d.ID).Update(ctx, map[string]any{"last_seen_at": time.Now().UTC(), "ip": clientIP(r)})
-			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// check looks up the device of a logged-in session and reports whether it was
+// logged out. A session from before tracking gets a device now.
+func (tr *tracking) check(c *web.Context, uid int64) (gone bool, err error) {
+	key := c.Session().GetString(deviceKey)
+	if key == "" {
+		tr.add(c, uid)
+		return false, nil
+	}
+	// A client that hangs up must not cut the check short.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 5*time.Second)
+	defer cancel()
+	devices := database.For[Device](tr.db.Primary()) // a login of a moment ago must be there
+	if tr.seen == nil || tr.seen.Key != key {
+		d, err := devices.Where("session_key", key).Where("user_id", uid).First(ctx)
+		if database.IsNotFound(err) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		tr.seen = &d
+	}
+	d := tr.seen
+	if tr.opt.IdleTimeout > 0 && time.Since(d.LastSeen) > tr.opt.IdleTimeout {
+		devices.Where("id", d.ID).ForceDelete(ctx)
+		return true, nil
+	}
+	// Past the shortest IdleTimeout of the app the row stays as it is, so that
+	// a page outside that group does not bring an idle device back to life.
+	if idle := time.Since(d.LastSeen); idle > 5*time.Minute && (tr.opt.IdleTimeout > 0 || !pastIdleLimit(tr.db, idle)) {
+		devices.Where("id", d.ID).Update(ctx, map[string]any{"last_seen_at": time.Now().UTC(), "ip": clientIP(c.Request)})
+	}
+	return false, nil
+}
+
+// idleLimits holds the shortest IdleTimeout per database, from TrackWith.
+var idleLimits = struct {
+	sync.RWMutex
+	of map[*database.DB]time.Duration
+}{of: map[*database.DB]time.Duration{}}
+
+func pastIdleLimit(db *database.DB, idle time.Duration) bool {
+	idleLimits.RLock()
+	defer idleLimits.RUnlock()
+	limit := idleLimits.of[db]
+	return limit > 0 && idle > limit
 }
 
 func isTokenLogin(c *web.Context) bool {
@@ -149,6 +268,7 @@ func (tr *tracking) add(c *web.Context, uid int64) {
 		return
 	}
 	c.Session().Put(deviceKey, d.Key)
+	tr.seen = &d
 	if tr.opt.MaxSessions > 0 {
 		list, err := database.For[Device](tr.db).Where("user_id", uid).OrderBy("last_seen_at", "desc").OrderBy("id", "desc").Get(ctx)
 		if err != nil || len(list) <= tr.opt.MaxSessions {

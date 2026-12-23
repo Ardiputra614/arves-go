@@ -64,3 +64,18 @@ Daftar lengkap ada di [audit-2026-12.md](audit-2026-12.md).
 | `arves make:auth` mendaftarkan tabel `user_sessions`, memasang `auth.Track`, dan reset password mengeluarkan semua perangkat. | Hanya app baru. | App lama: `auth.RegisterMigrations()`, `arves migrate`, `auth.Track(app.DB)` di grup halaman login, lalu `auth.LogoutEverywhere` di reset password. |
 | `make:auth` mengirim email lewat `app.MailLater`. | Hanya app baru. Dengan `QUEUE_DRIVER=database`, email keluar lewat `arves queue:work`. | App lama: ganti `app.Mailer.Send` dengan `app.MailLater`. |
 | Fitur baru opsional: `auth.Active`, `app.MailLater`, aturan `maxbytes`, 2FA siap pakai (`auth.TwoFactorOn`, tabel `user_two_factors` lewat `auth.RegisterTwoFactorMigrations()`). | Tidak ada sampai dipakai. | Lihat README. |
+
+## Bind JSON, aksi Panel, login dan sesi (Desember 2026, putaran 11)
+
+Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua baris pertama di tabel ini.
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| **Memutus:** `c.Bind`/`c.Validate` dari JSON hanya mengisi field yang punya nama di tag `form` atau `json`, di semua kedalaman. Sebelumnya hanya formulir yang begitu. | Field tanpa tag yang selama ini terisi lewat nama Go-nya (`{"Name": ...}`) sekarang kosong. Field dengan tag `form` saja sekarang terisi lewat nama tag itu. | Tambahkan tag `json` di struct input. |
+| **Memutus:** request (JSON dan formulir) tidak pernah mengisi `database.Model`, `SoftDeletes`, `BelongsToTenant`, dan field dengan `db:"id"`, `db:"tenant_id"`, `db:"created_at"`, `db:"updated_at"`, `db:"deleted_at"`. | Endpoint yang mem-bind langsung ke model dan mengandalkan `id` dari isi request. | Ambil id dari URL, atau tulis di struct input tanpa tag `db`. |
+| App dengan database mencatat perangkat yang login (`user_sessions`), tanpa `auth.Track`. | Satu migrasi baru kalau belum punya tabelnya, satu query kecil per request pengguna yang login, dan salinan cookie mati setelah logout. Sesi yang sudah ada tetap masuk. | `arves migrate`, dan jadwalkan `auth.PruneDevices`. Tidak mau? `foundation.Options{Untracked: true}`. |
+| `auth.Track(db)` dengan database selain `app.DB`. | Perangkat dicari di dua database, dan pengguna bisa keluar sendiri. | `foundation.Options{Untracked: true}`. |
+| Hapus banyak, pulihkan dan hapus permanen di Panel mengikuti `Resource.Scope`; `Scope` yang memakai `OrWhere` dibaca sebagai satu kelompok. | Data di luar `Scope` dijawab 404 dan tidak berubah. | Tidak ada. |
+| Panel menulis satu peringatan di log untuk aksi tanpa aturan izin. | Perilaku izin tidak berubah. | Definisikan aturannya, atau `panel.Config{Strict: true}` untuk menolak. |
+| `arves make:auth` membatasi password salah per akun (`auth.NewGuard`) dan konfirmasi password per pengguna. | Hanya app baru. | App lama: pasang di controller login seperti contoh di README. |
+| Fitur baru opsional: `auth.NewGuard`, `middleware.MemoryRateStore`, `middleware.RateClearer`, `Query.Grouped`, `DB.Primary`, `panel.Config.Strict`. | Tidak ada sampai dipakai. | Lihat README. |

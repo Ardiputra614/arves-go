@@ -15,7 +15,9 @@
 //	auth.Define("panel.access", func(c *web.Context, uid int64, _ any) bool { return isAdmin(uid) })
 //
 // Per resource, rules named "<slug>.view", "<slug>.create", "<slug>.update"
-// and "<slug>.delete" are checked when they are defined.
+// and "<slug>.delete" are checked when they are defined. An action without a
+// rule is open to every panel user, and the log names such actions once. Set
+// Config.Strict to refuse them instead.
 package panel
 
 import (
@@ -50,6 +52,7 @@ type Config struct {
 	LoginPath string // where guests go; default "/login"
 	Accent    string // indigo (default), teal or rose
 	Activity  bool   // record create, update and delete in panel_activities (see RegisterMigrations)
+	Strict    bool   // refuse actions without a rule, such as "products.delete"; use it when panel users differ in rights
 	// Disk keeps the files of FileInput and ImageInput. The default is the
 	// private folder storage/uploads, which only panel users can open. Use
 	// storage.Local{Root: "public/uploads", BaseURL: "/uploads"} or S3 for
@@ -86,6 +89,7 @@ type Panel struct {
 	charts    []Chart
 	views     *view.Engine
 	disk      storage.Disk
+	warnOnce  sync.Once
 }
 
 type resource interface {
@@ -147,9 +151,16 @@ func (p *Panel) Mount() {
 	})
 }
 
+type strictKey struct{}
+
 // gate allows only users that pass "panel.access".
 func (p *Panel) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p.cfg.Strict {
+			r = r.WithContext(context.WithValue(r.Context(), strictKey{}, true))
+		} else {
+			p.warnOnce.Do(p.warnOpen) // now, because rules may be defined after Mount
+		}
 		c := web.NewContext(p.App.Kernel, w, r)
 		if !auth.Can(c, "panel.access", nil) {
 			msg := "403 you cannot open the admin panel"
@@ -164,7 +175,35 @@ func (p *Panel) gate(next http.Handler) http.Handler {
 }
 
 func allowed(c *web.Context, ability string) bool {
-	return !auth.Defined(ability) || auth.Can(c, ability, nil)
+	if !auth.Defined(ability) {
+		return c.Request.Context().Value(strictKey{}) == nil
+	}
+	return auth.Can(c, ability, nil)
+}
+
+// warnOpen logs the actions that have no rule. A typo in a rule's name looks
+// the same as no rule at all.
+func (p *Panel) warnOpen() {
+	var open []string
+	for _, r := range p.resources {
+		i := r.info()
+		if i.Slug == "" {
+			continue
+		}
+		actions := []string{"view", "create", "update", "delete"}
+		if i.NoCreate {
+			actions = []string{"view", "update"}
+		}
+		for _, a := range actions {
+			if !auth.Defined(i.Slug + "." + a) {
+				open = append(open, i.Slug+"."+a)
+			}
+		}
+	}
+	if len(open) > 0 && p.App.Logger != nil {
+		p.App.Logger.Warn("panel: actions with no rule are open to every panel user; add auth.Define for them, or set panel.Config{Strict: true} to refuse them",
+			"actions", strings.Join(open, " "))
+	}
 }
 
 type navItem struct {

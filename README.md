@@ -153,6 +153,7 @@ err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
 n, err := q.CreateMany(ctx, rows)  // dipecah per batch sesuai batas parameter tiap database, dalam satu transaksi
 n, err = q.Where("category_id", 2).Update(ctx, map[string]any{"price": 0}) // update massal
 n, err = q.Where("stock", 0).Delete(ctx)                                    // hapus massal (soft jika model SoftDeletes)
+q.Where("toko", 1).OrWhere("toko", 2).Grouped().Where("id", id)              // (toko = 1 OR toko = 2) AND id = ...
 n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY / MERGE (SQL Server)
 report, err := database.Bulk(ctx, app.DB, rows, validate, database.BulkOptions{}) // untuk POST /api/v1/products/bulk
 ```
@@ -303,7 +304,9 @@ func (ProductController) Store(c *web.Context) error {
 }
 ```
 
-Aturan: `required`, `omitempty`, `min`, `max`, `len`, `maxbytes`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Hanya field yang punya tag `form` atau `json` yang diisi, jadi pengguna tidak bisa mengisi field lain (mass assignment). Angka seperti `125.000` dibaca sebagai 125000.
+Aturan: `required`, `omitempty`, `min`, `max`, `len`, `maxbytes`, `email`, `url`, `in=a|b`, `numeric`, `alpha`, `alphanum`, `uuid`, `date`, `confirmed`. Untuk aturan khusus, tulis method `Check(e validate.Errors)` di struct. Pesan mengikuti `APP_LANG`. Angka seperti `125.000` dibaca sebagai 125000.
+
+**Field yang diisi.** `c.Bind` dan `c.Validate` hanya mengisi field yang punya nama di tag `form` atau `json`, sama untuk formulir dan JSON, termasuk objek di dalam objek dan di dalam daftar. Yang tidak pernah diisi dari request: field tanpa tag, `form:"-"`, `database.Model`, `SoftDeletes`, `BelongsToTenant`, serta field dengan `db:"id"`, `db:"tenant_id"`, `db:"created_at"`, `db:"updated_at"` dan `db:"deleted_at"`. Butuh id dari request? Tulis di struct input sendiri, tanpa tag `db`. Tetap pakai struct khusus untuk input, bukan model: tag `json` di model yang dibuat untuk jawaban API juga membuka field itu untuk diisi.
 
 Di view:
 
@@ -358,6 +361,22 @@ r.Use(auth.Guest("/"))              // halaman login hanya untuk tamu
 ```
 
 - **Password:** `auth.Hash` dan `auth.Check` (bcrypt). Pesan login salah sama untuk email dan password, dan `auth.DummyHash` membuat waktunya sama. Untuk password baru pakai aturan `maxbytes=72` (batas bcrypt), supaya password yang terlalu panjang mendapat pesan, bukan halaman error.
+- **Batas tebakan password per akun:** `auth.NewGuard(auth.GuardOptions{})`, dipakai otomatis oleh `make:auth`. Rate limit per IP tidak cukup kalau penebak memakai banyak alamat. Bawaannya, untuk satu akun: 5 password salah per jaringan dan 50 dari semua jaringan, per 15 menit. Orang lain tidak bisa mengunci pemilik akun: jaringan yang sudah berhenti tidak lagi menambah hitungan akun, browser yang pernah berhasil masuk punya hitungan sendiri (cookie `arves_known`), dan reset password lewat email langsung membuka jalan masuk. Banyak server? Isi `Store: middleware.RedisRateStore(...)`.
+
+```go
+var guard = auth.NewGuard(auth.GuardOptions{})
+
+if wait := guard.Allow(c, f.Email); wait > 0 { // sebelum memeriksa password
+    e := validate.Errors{}
+    e.Add("email", auth.TooManyTries(wait))
+    return e
+}
+// ... periksa password ...
+guard.Passed(c, f.Email)
+auth.Login(c, u.ID)
+```
+
+  Untuk halaman konfirmasi password pengguna yang sudah masuk, pakai `guard.AllowUser(c)` dan `guard.PassedUser(c)`.
 - **Pengguna nonaktif:** `g.Use(auth.Active("/login", func(c *web.Context) (bool, error) { ... }))` mengeluarkan pengguna yang diblokir atau dihapus di request berikutnya, tanpa menunggu sesinya habis.
 - **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
 - **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
@@ -384,7 +403,7 @@ if ok { auth.FinishTwoFactor(c) }
 
 ### Keamanan akun lainnya
 
-- **Perangkat yang sedang login:** `auth.RegisterMigrations()` dan `g.Use(auth.Track(app.DB))`, lalu `auth.Devices(c, db)`, `auth.LogoutOthers(c, db)` (misalnya setelah ganti password), `auth.LogoutDevice` dan `auth.LogoutEverywhere`. Sesi yang barisnya dihapus langsung keluar di request berikutnya.
+- **Perangkat yang sedang login:** dicatat otomatis di tabel `user_sessions` untuk semua app dengan database (jalankan `arves migrate`), jadi salinan cookie mati setelah logout. Pakai `auth.Devices(c, db)`, `auth.LogoutOthers(c, db)` (misalnya setelah ganti password), `auth.LogoutDevice` dan `auth.LogoutEverywhere`. Sesi yang barisnya dihapus langsung keluar di request berikutnya.
 - **Kode cadangan 2FA:** `plain, hashes := auth.RecoveryCodes(8)`; tampilkan `plain` sekali, simpan `hashes`. `auth.UseRecoveryCode(hashes, kode)` mengembalikan sisa hash; satu kode hanya berlaku sekali.
 - **Login Google dan GitHub:** paket `oauth` (alur authorization code dengan PKCE dan state sekali pakai):
 
@@ -487,11 +506,12 @@ p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 ```
 
 - **Upload file:** `panel.ImageInput("photo").Dir("products")` dan `panel.FileInput("brief")` (gambar dan PDF; atur `Types` dan `MaxSize`, bawaan 2 MB). Kolomnya menyimpan nama file acak. Bawaannya file disimpan privat di `storage/uploads` dan hanya bisa dibuka pengguna panel. Untuk file yang dilihat pengunjung, isi `panel.Config{Disk: storage.Local{Root: "public/uploads", BaseURL: "/uploads"}}` atau disk S3. File lama tidak dihapus saat diganti.
-- **Halaman pengaturan:** `p.AddSettings(panel.Settings{Form: ...})` sebelum `Mount`, lalu baca nilainya dengan `panel.Setting(ctx, app.DB, "shop_name", "Toko")` atau `panel.AllSettings`. Butuh `panel.RegisterMigrations()` dan `arves migrate` (tabel `panel_settings`). Aturan `settings.view` dan `settings.update` dipakai jika didefinisikan.
+- **Halaman pengaturan:** `p.AddSettings(panel.Settings{Form: ...})` sebelum `Mount`, lalu baca nilainya dengan `panel.Setting(ctx, app.DB, "shop_name", "Toko")` atau `panel.AllSettings`. Butuh `panel.RegisterMigrations()` dan `arves migrate` (tabel `panel_settings`). Aturannya `settings.view` dan `settings.update`.
 - **Pilihan dari tabel:** `panel.Select("category_id").OptionsFrom(loadCategories)` memuat pilihan setiap form dibuka, jadi kategori baru langsung muncul.
 - **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
 - **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.
-- **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource seperti `products.delete` dipakai jika didefinisikan.
+- **Izin:** hanya pengguna di `PANEL_ADMIN_IDS` (aturan `panel.access`). Aturan per resource: `products.view`, `products.create`, `products.update` dan `products.delete`. Aksi tanpa aturan terbuka untuk semua pengguna panel, dan log menyebut daftarnya sekali supaya salah ketik nama aturan ketahuan. Kalau hak pengguna panel berbeda-beda, pakai `panel.Config{Strict: true}`: aksi tanpa aturan ditolak.
+- **Batas data:** `Resource.Scope` membatasi data yang tampil dan semua aksinya (ubah, hapus, hapus banyak, pulihkan, hapus permanen). Data di luar batas dijawab 404.
 - **Log aktivitas:** tambah, ubah, hapus dan pulihkan tercatat di `panel_activities` dan tampil di dasbor.
 
 ### Paket
@@ -651,7 +671,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 Ringkasan: [docs/production-hardening.md](docs/production-hardening.md). Laporan: bagian "Putaran 6" di [docs/audit-2026-12.md](docs/audit-2026-12.md).
 
 - **Token API dengan scope:** `auth.IssueTokenWith(ctx, db, userID, auth.TokenOptions{Scopes: []string{"products:read"}, TTL: ..., Tenant: "acme"})`, lalu `auth.RequireScopes("products:read")` atau `auth.ResourceScopes("products")`. Token tanpa scope tidak mendapat izin. [docs/api-token-scopes.md](docs/api-token-scopes.md)
-- **Sesi yang bisa dicabut:** dengan `auth.Track`/`auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})`, logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
+- **Sesi yang bisa dicabut:** bawaan di semua app dengan database. Logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})` menambah batas perangkat dan batas waktu diam; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
 - **Rate limit Redis** untuk banyak server, atomik, dengan kebijakan gagal `RateFailClosed` (bawaan), `RateFailOpen` atau `RateFailLocal`; kunci per pengguna/token lewat `auth.RateKey`. [docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)
 - **Presence lintas server:** `hub.UseRedis` membagi daftar anggota, dengan heartbeat dan TTL; `realtime.InTenant` dan `realtime.TenantChannel` untuk channel per tenant. [docs/realtime-presence.md](docs/realtime-presence.md)
 - **Health:** `/livez`, `/readyz` (cek database otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.

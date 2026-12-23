@@ -81,6 +81,20 @@ func (q *Query[T]) Where(col string, args ...any) *Query[T] { return q.where("AN
 // OrWhere adds a condition joined with OR.
 func (q *Query[T]) OrWhere(col string, args ...any) *Query[T] { return q.where("OR", col, args) }
 
+// Grouped puts the conditions so far in parentheses, so that a condition
+// added after it narrows all of them. Use it on a query that may hold OrWhere
+// before adding your own conditions:
+//
+//	q.Where("shop", 1).OrWhere("shop", 2).Grouped().Where("id", id)
+//	// WHERE (shop = 1 OR shop = 2) AND id = ?
+func (q *Query[T]) Grouped() *Query[T] {
+	c := q.clone()
+	if len(c.wheres) > 1 {
+		c.wheres = []string{"(" + strings.Join(c.wheres, " ") + ")"}
+	}
+	return c
+}
+
 func (q *Query[T]) where(join, col string, args []any) *Query[T] {
 	c := q.clone()
 	op, val := "=", any(nil)

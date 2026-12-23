@@ -26,6 +26,7 @@ var trusted = []string{"github.com/Ardiputra614/"}
 var official = map[string]string{
 	"telegram": "github.com/Ardiputra614/arves-go/packages/telegram",
 	"whatsapp": "github.com/Ardiputra614/arves-go/packages/whatsapp",
+	"fcm":      "github.com/Ardiputra614/arves-go/packages/fcm",
 }
 
 // expand turns a short name (with an optional @version) into its module path.

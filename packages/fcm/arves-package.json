@@ -1,0 +1,7 @@
+{
+  "name": "fcm",
+  "description": "notifikasi push ke HP lewat Firebase Cloud Messaging",
+  "register": "Register",
+  "env": {"FCM_CREDENTIALS_FILE": ""},
+  "notes": "Isi FCM_CREDENTIALS_FILE dengan lokasi berkas service account Firebase (jangan masuk git), atau buat klien sendiri dengan fcmpkg.New dari berkas yang diunggah admin."
+}

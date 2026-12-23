@@ -2223,7 +2223,6 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | `Router.Group` dengan awalan yang sama boleh dipakai lebih dari sekali, masing-masing dengan middleware sendiri. | Sebelumnya app berhenti saat start. | Tidak ada. |
 | Isian teks panjang disimpan dengan baris baru `\n`, bukan `\r\n`. | Hanya data yang disimpan setelah upgrade. | Tidak ada. |
 | Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account` (dengan batas password salah per pengguna), `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |
-| Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account`, `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |
 
 ## Paket pembayaran dan WhatsApp (Desember 2026, putaran 10)
 

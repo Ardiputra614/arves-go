@@ -222,10 +222,10 @@ func TestPanelAccount(t *testing.T) {
 	if secret == nil {
 		t.Fatal("no secret on the page")
 	}
-	code := func(ago time.Duration) string { s, _ := auth.TOTPCode(secret[1], time.Now().Add(-ago)); return s }
+	code := func(ahead time.Duration) string { s, _ := auth.TOTPCode(secret[1], time.Now().Add(ahead)); return s }
 	c.Post("/admin/account/two-factor/on", arvestest.Form{"pass": "salah", "code": code(0)}).AssertStatus(422)
 	c.Post("/admin/account/two-factor/on", arvestest.Form{"pass": "kata-sandi-baru", "code": "000"}).AssertStatus(422).AssertSee("Kode tidak cocok")
-	r := c.Post("/admin/account/two-factor/on", arvestest.Form{"pass": "kata-sandi-baru", "code": code(30 * time.Second)}).AssertOK().AssertSee("Simpan kode cadangan", "Menyala")
+	r := c.Post("/admin/account/two-factor/on", arvestest.Form{"pass": "kata-sandi-baru", "code": code(0)}).AssertOK().AssertSee("Simpan kode cadangan", "Menyala")
 	if n := strings.Count(r.Body, "<li>"); n < 8 {
 		t.Fatal("recovery codes shown:", n)
 	}
@@ -235,5 +235,18 @@ func TestPanelAccount(t *testing.T) {
 	c.Get("/admin").AssertOK().AssertDontSee("Amankan akun ini")
 	c.Get("/admin/account").AssertDontSee(secret[1])
 	c.Post("/admin/account/two-factor/off", arvestest.Form{"pass": "kata-sandi-baru", "code": "salah"}).AssertStatus(422)
-	c.Post("/admin/account/two-factor/off", arvestest.Form{"pass": "kata-sandi-baru", "code": code(0)}).AssertRedirect("/admin/account")
+	c.Post("/admin/account/two-factor/off", arvestest.Form{"pass": "kata-sandi-baru", "code": code(30 * time.Second)}).AssertRedirect("/admin/account")
+}
+
+// A browser left logged in is no place to guess the password without end.
+func TestPanelAccountStopsPasswordGuessing(t *testing.T) {
+	c, other, _, _ := topicPanel(t)
+	c.Get("/admin/account").AssertOK()
+	for range 5 {
+		c.Post("/admin/account/two-factor/on", arvestest.Form{"pass": "salah", "code": "000"}).AssertStatus(422).AssertSee("Password salah.")
+	}
+	right := arvestest.Form{"current": "kata-sandi-lama", "password": "kata-sandi-baru", "again": "kata-sandi-baru"}
+	c.Post("/admin/account/password", right).AssertStatus(422).AssertSee("Terlalu banyak percobaan. Coba lagi 15 menit lagi.")
+	other.Get("/admin/account").AssertOK()
+	other.Post("/admin/account/password", right).AssertStatus(422) // the same user in another browser
 }

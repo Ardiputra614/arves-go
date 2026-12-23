@@ -94,12 +94,10 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 
 | Perubahan | Dampak | Yang perlu dilakukan |
 |---|---|---|
-| **Keamanan:** hapus banyak, pulihkan, dan hapus permanen sekarang mengikuti `Resource.Scope`. | Sebelumnya pengguna panel yang dibatasi `Scope` bisa menghapus atau memulihkan data di luar batasnya dengan mengirim id-nya sendiri. | Naikkan versi kalau memakai `Scope`. |
-| Id yang tidak ada atau di luar `Scope` dijawab 404 saat dipulihkan atau dihapus permanen. | Sebelumnya dijawab "berhasil" tanpa melakukan apa pun. | Tidak ada. |
 | Kartu "Aktivitas terbaru" di dasbor hanya tampil dengan `Activity: true`. | Dasbor tanpa log aktivitas lebih ringkas. | Tidak ada. |
 | **Perbaikan rupiah:** `MoneyInput` di kolom desimal (`float64`) menyimpan `125.000` sebagai 125000. | Sebelumnya tersimpan 125. | Periksa harga yang pernah diisi dengan titik lewat panel di kolom desimal. |
 | Batas `Min`/`Max` dan pecahan `NumberInput` dihitung dari angka yang disimpan; pecahan di kolom bilangan bulat ditolak. | Sebelumnya `1.5` diperiksa sebagai 15. | Tidak ada. |
 | Kolom `panel.Date` memakai `APP_TIMEZONE`, dan angka desimal besar tidak lagi tampil sebagai `1e+06`. | Sebelumnya waktu malam hari di Indonesia tampil sebagai tanggal kemarin. | Tidak ada. |
 | `Router.Group` dengan awalan yang sama boleh dipakai lebih dari sekali, masing-masing dengan middleware sendiri. | Sebelumnya app berhenti saat start. | Tidak ada. |
 | Isian teks panjang disimpan dengan baris baru `\n`, bukan `\r\n`. | Hanya data yang disimpan setelah upgrade. | Tidak ada. |
-| Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account`, `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |
+| Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account` (dengan batas password salah per pengguna), `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |

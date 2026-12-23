@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"strings"
 
@@ -29,6 +30,10 @@ type Account struct {
 	//
 	//	QR: func(s string) ([]byte, error) { return qrcode.Encode(s, qrcode.Medium, 220) }
 	QR func(text string) ([]byte, error)
+	// Guard limits wrong passwords on this page per user; default 5 per 15
+	// minutes, counted on this server. Give it a shared Store when the app runs
+	// on several servers.
+	Guard *auth.Guard
 
 	panel *Panel
 }
@@ -37,6 +42,9 @@ func (a *Account) mount(g *router.Router, p *Panel) {
 	a.panel = p
 	if a.MinPassword <= 0 {
 		a.MinPassword = 10
+	}
+	if a.Guard == nil {
+		a.Guard = auth.NewGuard(auth.GuardOptions{Name: "panel-account"})
 	}
 	g.Get("/account", func(c *web.Context) error { return a.page(c, nil, nil) }).Name("panel.account")
 	g.Post("/account/password", a.password)
@@ -72,20 +80,32 @@ func (a *Account) page(c *web.Context, errs map[string]string, recovery []string
 	return a.panel.page(c, "account", data)
 }
 
-// checkPassword tells whether the current password was typed right.
-func (a *Account) checkPassword(c *web.Context, field string) (bool, error) {
+// checkPassword returns the mistake to show, or "" when the current password
+// was typed right. Whoever finds a browser that is still logged in may not
+// guess the password without end.
+func (a *Account) checkPassword(c *web.Context, field, wrong string) (string, error) {
+	if wait := a.Guard.AllowUser(c); wait > 0 {
+		return fmt.Sprintf("Terlalu banyak percobaan. Coba lagi %d menit lagi.", max(int(math.Ceil(wait.Minutes())), 1)), nil
+	}
 	_, hash, err := a.Find(c.Context(), auth.ID(c))
-	return err == nil && auth.Check(hash, c.Form(field)), err
+	if err != nil {
+		return "", err
+	}
+	if !auth.Check(hash, c.Form(field)) {
+		return wrong, nil
+	}
+	a.Guard.PassedUser(c)
+	return "", nil
 }
 
 func (a *Account) password(c *web.Context) error {
 	errs := map[string]string{}
-	ok, err := a.checkPassword(c, "current")
+	wrong, err := a.checkPassword(c, "current", "Password sekarang salah.")
 	if err != nil {
 		return err
 	}
-	if !ok {
-		errs["current"] = "Password sekarang salah."
+	if wrong != "" {
+		errs["current"] = wrong
 	}
 	next := c.Request.PostFormValue("password")
 	if len([]rune(next)) < a.MinPassword {
@@ -111,10 +131,10 @@ func (a *Account) password(c *web.Context) error {
 }
 
 func (a *Account) enable(c *web.Context) error {
-	if ok, err := a.checkPassword(c, "pass"); err != nil {
+	if wrong, err := a.checkPassword(c, "pass", "Password salah."); err != nil {
 		return err
-	} else if !ok {
-		return a.page(c, map[string]string{"two": "Password salah."}, nil)
+	} else if wrong != "" {
+		return a.page(c, map[string]string{"two": wrong}, nil)
 	}
 	id := auth.ID(c)
 	recovery, ok, err := auth.EnableTwoFactor(c.Context(), a.panel.App.DB, id, strings.TrimSpace(c.Form("code")))
@@ -132,10 +152,10 @@ func (a *Account) enable(c *web.Context) error {
 }
 
 func (a *Account) disable(c *web.Context) error {
-	if ok, err := a.checkPassword(c, "pass"); err != nil {
+	if wrong, err := a.checkPassword(c, "pass", "Password salah."); err != nil {
 		return err
-	} else if !ok {
-		return a.page(c, map[string]string{"two": "Password salah."}, nil)
+	} else if wrong != "" {
+		return a.page(c, map[string]string{"two": wrong}, nil)
 	}
 	id := auth.ID(c)
 	ok, err := auth.CheckTwoFactor(c.Context(), a.panel.App.DB, id, c.Form("code"))

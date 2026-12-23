@@ -120,6 +120,8 @@ import _ "github.com/go-sql-driver/mysql"  // DB_CONNECTION=mysql atau mariadb
 
 Isi `DB_CONNECTION` dan `DB_DSN` di `.env`, lalu `foundation.New` membuka koneksi `app.DB`. Koneksi lain bisa ditambah dengan `database.Add("laporan", db)`, dan `DB_READ_DSN` memisahkan server baca.
 
+Panel hosting seperti ARVEDEPLOY mengisi databasenya sendiri, dan ARVES GO langsung membacanya kalau `DB_DSN` kosong: `DATABASE_URL` (jenis database dari awalannya, misalnya `postgres://`), atau `DB_CONNECTION` dengan `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`. `DB_DSN` selalu menang. Kalau `DATABASE_URL` tidak cocok dengan `DB_CONNECTION`, app berhenti saat start dengan ARV-DB-022.
+
 ### Model dan relasi
 
 ```go
@@ -1341,7 +1343,15 @@ Set the project up as a Go app:
 | Start command | `./bin/app` |
 | Port | the value of `APP_PORT` (8080) |
 | Health check | `/healthz` |
-| Environment | the settings above |
+| Environment | the settings above; leave out `DB_CONNECTION` and `DB_DSN` when ARVEDEPLOY makes the database |
+
+A database made with **Environment → Database project** works as it is. For
+PostgreSQL the panel sets `DATABASE_URL`, for MariaDB `DB_CONNECTION`,
+`DB_HOST` and the settings next to it, and ARVES GO reads both when `DB_DSN`
+is empty. Do not copy `DB_CONNECTION` from `.env.example`: when it names
+another kind of database than `DATABASE_URL`, the app stops with ARV-DB-022.
+The driver must be in `main.go`, for example
+`import _ "github.com/jackc/pgx/v5/stdlib"` for PostgreSQL.
 
 If the app uses the frontend islands, add `npm ci && npm run build` before the
 Go build command.
@@ -1681,7 +1691,7 @@ Yang sudah benar dan dicek ulang (VERIFIED):
 - Timeout server HTTP: header 10 detik, baca 30, tulis 60, idle 120; shutdown menunggu request selesai sampai 10 detik, stream realtime ditutup lebih dulu, koneksi database ditutup.
 - Batas body 10 MB bawaan (`Options.BodyLimit`), upload melebihi batas dijawab 413.
 - Jawaban error tidak menampilkan stack trace saat `APP_DEBUG=false`.
-- Log request hanya mencatat path (tanpa query string); token API tidak pernah masuk log; error koneksi database tidak memuat password dari `DB_DSN` (dites untuk PostgreSQL, MySQL dan MariaDB).
+- Log request hanya mencatat path (tanpa query string); token API tidak pernah masuk log; error koneksi database tidak memuat password dari `DB_DSN` atau `DATABASE_URL` (dites untuk PostgreSQL, MySQL dan MariaDB).
 
 ## Health, readiness dan liveness
 
@@ -2066,3 +2076,11 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Panel menulis satu peringatan di log untuk aksi tanpa aturan izin. | Perilaku izin tidak berubah. | Definisikan aturannya, atau `panel.Config{Strict: true}` untuk menolak. |
 | `arves make:auth` membatasi password salah per akun (`auth.NewGuard`) dan konfirmasi password per pengguna. | Hanya app baru. | App lama: pasang di controller login seperti contoh di README. |
 | Fitur baru opsional: `auth.NewGuard`, `middleware.MemoryRateStore`, `middleware.RateClearer`, `Query.Grouped`, `DB.Primary`, `panel.Config.Strict`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## Database dari panel hosting
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `DATABASE_URL` dipakai kalau `DB_DSN` kosong. Jenis database diambil dari awalannya (`postgres`, `mysql`, `mariadb`, `sqlite`, `sqlserver`). | App yang selama ini jalan tanpa database, tetapi servernya mengisi `DATABASE_URL`, sekarang membuka database itu saat start. | Hapus `DATABASE_URL` kalau bukan untuk app ini. |
+| `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` dipakai kalau `DB_DSN` kosong dan `DB_CONNECTION` berisi mysql, mariadb atau postgres. | Sebelumnya app berhenti dengan ARV-CFG-001. | Tidak ada. |
+| `DATABASE_URL` yang tidak cocok dengan `DB_CONNECTION` (ARV-DB-022) atau tidak bisa dibaca (ARV-DB-021) menghentikan app saat start. | Pesannya tidak pernah menampilkan isi URL. | Kosongkan `DB_CONNECTION`, atau isi `DB_DSN`. |

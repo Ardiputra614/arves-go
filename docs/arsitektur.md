@@ -20,7 +20,7 @@ ARVES GO adalah kumpulan paket Go kecil. Aplikasi memakai yang dibutuhkan saja; 
 | `foundation` | merakit semua, perintah app, jalan dan berhenti rapi |
 | `database`, `database/migrate`, `database/seed` | koneksi, query builder `For[T]`, relasi, migrasi |
 | `tenant` | tenant dari subdomain/header, dipakai ORM, queue, cache, storage |
-| `auth`, `secure`, `validate`, `safehttp` | login, token, 2FA, enkripsi, validasi, HTTP keluar anti SSRF |
+| `auth`, `secure`, `validate`, `safehttp`, `htmlclean` | login, token, 2FA, enkripsi, validasi, HTTP keluar anti SSRF, pembersih HTML |
 | `queue`, `schedule`, `backup` | job latar, jadwal, backup dan restore |
 | `cache`, `storage`, `mail`, `notify`, `realtime`, `redis` | layanan pendukung; Redis opsional |
 | `panel`, `api`, `oauth` | ARVES Panel, resource API dan OpenAPI, login Google/GitHub |

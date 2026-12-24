@@ -18,6 +18,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,7 +117,7 @@ func Open(name string, c Config) (*DB, error) {
 		return nil, errs.New("ARV-DB-002", d.Name(), driverHint[d.Name()])
 	}
 	open := func(dsn string) (*sql.DB, error) {
-		db, err := sql.Open(driver, dsn)
+		db, err := sql.Open(driver, utcSession(d.Name(), dsn))
 		if err != nil {
 			return nil, err
 		}
@@ -221,8 +222,20 @@ func (db *DB) exec(ctx context.Context, write bool) executor {
 	return db.read
 }
 
-// Exec runs a write statement with bound values.
+// anyMarks lets raw SQL use ? on every database, like the query builder:
+// "?" becomes $1 on PostgreSQL and @p1 on SQL Server. SQL that already uses
+// the database's own marks, or has no values, stays as it is.
+func (db *DB) anyMarks(query string, args []any) string {
+	if len(args) == 0 || strings.Contains(query, db.Dialect.Placeholder(1)) {
+		return query
+	}
+	return rebind(db.Dialect, query)
+}
+
+// Exec runs a write statement with bound values, written as ? on every
+// database.
 func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	query = db.anyMarks(query, args)
 	args = utcArgs(args)
 	start := time.Now()
 	res, err := db.exec(ctx, true).ExecContext(ctx, query, args...)
@@ -230,8 +243,10 @@ func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	return res, wrapQuery(err, query)
 }
 
-// Query runs a read statement with bound values.
+// Query runs a read statement with bound values, written as ? on every
+// database.
 func (db *DB) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	query = db.anyMarks(query, args)
 	args = utcArgs(args)
 	start := time.Now()
 	rows, err := db.exec(ctx, false).QueryContext(ctx, query, args...)

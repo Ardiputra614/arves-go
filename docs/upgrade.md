@@ -80,6 +80,33 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | `arves make:auth` membatasi password salah per akun (`auth.NewGuard`) dan konfirmasi password per pengguna. | Hanya app baru. | App lama: pasang di controller login seperti contoh di README. |
 | Fitur baru opsional: `auth.NewGuard`, `middleware.MemoryRateStore`, `middleware.RateClearer`, `Query.Grouped`, `DB.Primary`, `panel.Config.Strict`. | Tidak ada sampai dipakai. | Lihat README. |
 
+## Fitur untuk situs dan webhook (Desember 2026, putaran 8)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Koneksi PostgreSQL, MySQL dan MariaDB memakai zona waktu UTC. | Jam yang diisi database sendiri (`CURRENT_TIMESTAMP`, trigger) sekarang UTC, sama dengan jam dari app. Kolom MySQL bertipe `TIMESTAMP` buatan app lama dibaca dalam UTC; kolom dari migrasi ARVES GO (`DATETIME`) tidak berubah. | Untuk tetap memakai zona lama, tulis `timezone=Asia/Jakarta` (PostgreSQL) atau `time_zone=%27%2B07%3A00%27` (MySQL) di `DB_DSN`. |
+| `?` di `DB.Exec` dan `DB.Query` diganti tanda milik database. | SQL mentah yang memakai `?` sebagai operator JSON PostgreSQL bersama nilai. | Pakai `$1` untuk nilainya; SQL yang memuat `$1` tidak diubah. |
+| Helper `date` dan `datetime` memakai nama bulan Indonesia saat `APP_LANG=id`. | "Aug" menjadi "Agu", "Dec" menjadi "Des". | Tidak ada. |
+| Fitur baru opsional: `app.Stateless`, `app.Wrap`, `app.OnStop`, `app.ScheduleInWeb`, `Router.File`, `middleware.TrimSlash`/`OneHost`/`Compress`/`AllowCSP`, `storage.Local.Public`, `htmlclean`, `cache.NewGroup`, `seo.JSONLD`/`Breadcrumbs`/`RSS`/`Slug`, `Sum`/`Avg`/`Min`/`Max`/`CountBy`/`Increment`, `database.Taken`, `HasColumn`/`HasIndex`, aturan `slug`, `foundation.AskPassword`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## ARVES Panel (Desember 2026, putaran 9)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Kartu "Aktivitas terbaru" di dasbor hanya tampil dengan `Activity: true`. | Dasbor tanpa log aktivitas lebih ringkas. | Tidak ada. |
+| **Perbaikan rupiah:** `MoneyInput` di kolom desimal (`float64`) menyimpan `125.000` sebagai 125000. | Sebelumnya tersimpan 125. | Periksa harga yang pernah diisi dengan titik lewat panel di kolom desimal. |
+| Batas `Min`/`Max` dan pecahan `NumberInput` dihitung dari angka yang disimpan; pecahan di kolom bilangan bulat ditolak. | Sebelumnya `1.5` diperiksa sebagai 15. | Tidak ada. |
+| Kolom `panel.Date` memakai `APP_TIMEZONE`, dan angka desimal besar tidak lagi tampil sebagai `1e+06`. | Sebelumnya waktu malam hari di Indonesia tampil sebagai tanggal kemarin. | Tidak ada. |
+| `Router.Group` dengan awalan yang sama boleh dipakai lebih dari sekali, masing-masing dengan middleware sendiri. | Sebelumnya app berhenti saat start. | Tidak ada. |
+| Isian teks panjang disimpan dengan baris baru `\n`, bukan `\r\n`. | Hanya data yang disimpan setelah upgrade. | Tidak ada. |
+| Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account` (dengan batas password salah per pengguna), `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## Paket pembayaran dan WhatsApp (Desember 2026, putaran 10)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Paket baru `payment` (Tripay, Midtrans, iPaymu) dan `wagateway` (wa-gateway sendiri). | Tidak ada sampai dipasang. | `arves install payment` atau `arves install wagateway`. |
+
 ## /health bawaan dan port dari panel hosting
 
 | Perubahan | Dampak | Yang perlu dilakukan |

@@ -30,6 +30,7 @@
             <form method="post" action="{{$.Base}}/{{.ID}}/restore"><input type="hidden" name="_token" value="{{$.CSRF}}"><button>{{icon "restore"}}Pulihkan</button></form>
             <form method="post" action="{{$.Base}}/{{.ID}}/force-delete"><input type="hidden" name="_token" value="{{$.CSRF}}"><button class="red" data-confirm="Hapus permanen? Ini tidak bisa dibatalkan.">{{icon "trash"}}Hapus permanen</button></form>
           {{else}}
+            {{with .View}}<a href="{{.}}" target="_blank" rel="noopener">{{icon "link"}}Lihat halaman</a>{{end}}
             {{if $.CanEdit}}<a href="{{$.Base}}/{{.ID}}/edit">{{icon "pencil"}}Ubah</a>{{end}}
             {{if $.CanDelete}}<form method="post" action="{{$.Base}}/{{.ID}}/delete"><input type="hidden" name="_token" value="{{$.CSRF}}"><button class="red" data-confirm="Hapus data ini?">{{icon "trash"}}Hapus</button></form>{{end}}
           {{end}}

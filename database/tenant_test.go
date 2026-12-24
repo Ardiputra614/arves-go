@@ -147,6 +147,15 @@ func TestTenantIsolation(t *testing.T) {
 	if n, err := inv.Where("id", ia.ID).Update(b, map[string]any{"total": 0}); err != nil || n != 0 {
 		t.Fatalf("tenant 2 updated tenant 1's invoice: %d %v", n, err)
 	}
+	if n, err := inv.UpdateMany(b, map[int64]map[string]any{ia.ID: {"total": int64(0)}}); err != nil || n != 0 {
+		t.Fatalf("tenant 2 bulk updated tenant 1's invoice: %d %v", n, err)
+	}
+	if _, err := inv.UpdateMany(b, map[int64]map[string]any{ib.ID: {"tenant_id": int64(1)}}); code(err) != "ARV-DB-018" {
+		t.Fatalf("bulk moving a row to another tenant must fail: %v", err)
+	}
+	if _, err := inv.UpdateMany(base, map[int64]map[string]any{ia.ID: {"total": int64(0)}}); code(err) != "ARV-DB-017" {
+		t.Fatalf("UpdateMany without tenant: %v", err)
+	}
 	if n, err := inv.Where("id", ia.ID).Delete(b); err != nil || n != 0 {
 		t.Fatalf("tenant 2 deleted tenant 1's invoice: %d %v", n, err)
 	}

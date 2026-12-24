@@ -17,7 +17,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `errs` format error 3 baris dan katalog kode.
 - `web` Context, Handler, Kernel (penanganan error dan panic).
 - `router` rute bernama di atas chi.
-- `view` layout, komponen, helper template.
+- `view` layout, komponen, helper template; `view/navigate.go` + `view/assets` = `{{arves_navigate}}` (pindah halaman tanpa muat ulang, docs/navigasi.md). Jaga aturannya: ragu berarti muat penuh, form POST tidak pernah diambil alih. Tidak ada tes browser di CI, jadi ubah `navigate.js` wajib dicoba di browser asli.
 - `middleware` request id, log, header keamanan, batas body, CORS.
 - `foundation` merakit app dan menjalankan server.
 - `database` koneksi, dialek, query builder `For[T]`, relasi, soft delete, CRUD massal, `Bulk`, detektor N+1.
@@ -32,7 +32,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `security/` tes serangan; setiap celah baru wajib dapat tes di sini.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
 - `cache` (memori, Redis), `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE, WebSocket, channel privat/presence, Redis), `storage` (lokal, S3), `notify` (email, database, webhook; paket lain mendaftar lewat `notify.Extend`), `backup`, `lang`, `redis` (klien kecil tanpa library).
-- `packages/telegram`, `packages/whatsapp`, `packages/fcm`: paket resmi di luar inti, masing-masing modul Go sendiri (go.mod sendiri, `replace` ke `../..` hanya untuk kerja lokal), dipasang dengan `arves install telegram|whatsapp|fcm` (daftar nama pendek di `official` di `cmd/arves/packages.go`). `go test ./...` di root tidak menjalankan tesnya; job CI "official packages" yang menjalankan. Paket butuh fitur inti baru? Push perubahan inti dulu, lalu naikkan `require` di go.mod paket ke versi commit itu (`go get github.com/Ardiputra614/arves-go@<commit>`), karena app yang memasang paket tidak memakai `replace`.
+- `packages/telegram`, `packages/whatsapp`, `packages/fcm`, `packages/wagateway`, `packages/payment`: paket resmi di luar inti, masing-masing modul Go sendiri (go.mod sendiri, `replace` ke `../..` hanya untuk kerja lokal), dipasang dengan `arves install telegram|whatsapp|fcm|wagateway|payment` (daftar nama pendek di `official` di `cmd/arves/packages.go`). `go test ./...` di root tidak menjalankan tesnya; job CI "official packages" yang menjalankan. Paket butuh fitur inti baru? Push perubahan inti dulu, lalu naikkan `require` di go.mod paket ke versi commit itu (`go get github.com/Ardiputra614/arves-go@<commit>`), karena app yang memasang paket tidak memakai `replace`.
 - `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
@@ -41,6 +41,9 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/health`, `/healthz`, `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
+- `foundation/stateless.go` rute tanpa sesi dan CSRF (webhook, API publik); `foundation/app.go` `Wrap`, `OnStop`, `ScheduleInWeb`; `foundation/password.go` `AskPassword`.
+- `middleware/site.go` `TrimSlash`, `OneHost`, `Compress`; `middleware/csp.go` `AllowCSP`. Pengalihan apa pun wajib tetap di situs sendiri (tes di `middleware/site_test.go`).
+- `htmlclean` pembersih HTML editor dengan daftar izin; tambah tag hanya kalau tidak bisa menjalankan script. `storage/public.go` menyajikan upload; `cache/group.go` hapus per kelompok; `seo/content.go` JSON-LD, RSS, slug; `database/aggregate.go`, `database/unique.go`, `database/utcsession.go`.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
@@ -73,6 +76,9 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 - `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
 - Putaran 11 (Bind JSON, `Scope` Panel, batas login per akun, sesi bisa dicabut sebagai bawaan): branch `putaran-11-temuan-audit`, perubahan perilaku di docs/upgrade.md.
+- Putaran 10 paket `payment` (Tripay, Midtrans, iPaymu) dan `wagateway`: branch `putaran-10-pembayaran`, di atas putaran 9. Gateway baru wajib memeriksa tanda tangan di `Notice` dan mengambil status hanya dari `Status`; jangan percaya isi notifikasi (tes `TestWebhook`, `TestNoticeSignatures`).
+- Putaran 9 ARVES Panel (aturan per data, halaman akun dan 2FA, `Scope` di semua aksi): branch `putaran-9-panel`, di atas putaran 8. Aksi panel baru wajib lewat `r.query()`/`r.find` supaya tetap di dalam `Scope` (tes `TestPanelActionsStayInScope`).
+- Putaran 8 fitur untuk situs dan webhook (lihat docs/upgrade.md): branch `putaran-8-fitur-app`, di atas putaran 7.
 - Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`, 2FA siap pakai di `auth/twofactor.go`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.

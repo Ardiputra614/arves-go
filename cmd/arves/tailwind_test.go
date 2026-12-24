@@ -73,6 +73,7 @@ func TestExpandOfficial(t *testing.T) {
 		"telegram":          "github.com/Ardiputra614/arves-go/packages/telegram",
 		"whatsapp@v0.1.0":   "github.com/Ardiputra614/arves-go/packages/whatsapp@v0.1.0",
 		"github.com/a/b@v1": "github.com/a/b@v1",
+		"payment":           "github.com/Ardiputra614/arves-go/packages/payment",
 		"panel":             "panel",
 	}
 	for in, want := range cases {

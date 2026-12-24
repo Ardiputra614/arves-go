@@ -161,10 +161,20 @@ type SessionOptions struct {
 	Secure   bool          // send only over HTTPS; turn on in production
 }
 
+// SessionCookie is the default name of the session cookie.
+const SessionCookie = "arves_session"
+
+// NoSession reports whether the browser sent no session cookie at all, so
+// the request cannot use anyone's login. See foundation.StatelessOptions.Only.
+func NoSession(r *http.Request) bool {
+	_, err := r.Cookie(SessionCookie)
+	return err != nil
+}
+
 // Sessions loads the session from its cookie and saves it after the handler.
 func Sessions(keys *secure.Keyring, o SessionOptions) func(http.Handler) http.Handler {
 	if o.Name == "" {
-		o.Name = "arves_session"
+		o.Name = SessionCookie
 	}
 	if o.Lifetime == 0 {
 		o.Lifetime = 2 * time.Hour

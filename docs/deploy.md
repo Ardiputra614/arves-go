@@ -53,9 +53,8 @@ Set the project up as a Go app:
 ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
 database up to date when the new release starts. It gives every release its
 own port in `PORT`, and the app uses it even when `APP_PORT` is filled in
-(ARVES GO versions before this only read `APP_PORT`; set `APP_PORT=${PORT}`
-there). The old release keeps
-serving until the new one passes `/readyz`, then it gets SIGTERM after a
+(ARVES GO versions before this one need `APP_PORT=${PORT}`). The old release
+keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
 short drain: let `Run` (or your own serve function) return, and let `main`
 end, so the process exits.
 

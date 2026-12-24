@@ -694,7 +694,7 @@ Ringkasan: [docs/production-hardening.md](docs/production-hardening.md). Laporan
 - **Sesi yang bisa dicabut:** bawaan di semua app dengan database. Logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})` menambah batas perangkat dan batas waktu diam; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
 - **Rate limit Redis** untuk banyak server, atomik, dengan kebijakan gagal `RateFailClosed` (bawaan), `RateFailOpen` atau `RateFailLocal`; kunci per pengguna/token lewat `auth.RateKey`. [docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)
 - **Presence lintas server:** `hub.UseRedis` membagi daftar anggota, dengan heartbeat dan TTL; `realtime.InTenant` dan `realtime.TenantChannel` untuk channel per tenant. [docs/realtime-presence.md](docs/realtime-presence.md)
-- **Health:** `/livez`, `/readyz` (cek database otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
+- **Health:** `/livez`, `/readyz` (cek database dan migrasi yang belum jalan otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. `DB_MIGRATE_ON_START=true` menjalankan migrasi yang belum jalan sebelum server menyala (untuk deploy tanpa release command seperti ARVEDEPLOY; app dengan fungsi serve sendiri memanggil `app.MigrateOnStart(ctx)`). Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
 - **Queue:** payload dari input pengguna tidak bisa lagi memilih tenant job-nya.
 - **Benchmark nyata** dengan kondisi pengukuran: [docs/performa.md](docs/performa.md).
 - **Contoh SaaS** yang dikompilasi dan dites: `examples/saas` (tenant dari header dengan cek keanggotaan, produk per tenant, token ber-scope yang diikat tenant, kunci akun, rate limit yang bisa lewat Redis).
@@ -1328,7 +1328,17 @@ DB_DSN=postgres://...
 MAIL_DRIVER=smtp
 ```
 
-Run migrations once per release: `./bin/app migrate`.
+Run migrations once per release: `./bin/app migrate`. Where the deploy tool
+has no release command, set `DB_MIGRATE_ON_START=true` instead: the server
+runs the migrations that have not run yet before it listens, and stops with
+an error when one fails. Migrations must then be additive (new tables and
+columns), because the old release keeps serving while the new one starts.
+Start one process at a time with it on, and run a slow migration (an index
+on a very large table) by hand first.
+
+`/readyz` answers 503 while a migration has not run (check `migrations`),
+so a health check on `/readyz` never sends traffic to a release whose code
+expects a newer database. `/healthz` only says that the process answers.
 Background work: run `./bin/app queue:work` and `./bin/app schedule:work`
 as extra processes (systemd services or containers) when you use them.
 
@@ -1338,12 +1348,16 @@ Set the project up as a Go app:
 
 | Field | Value |
 |---|---|
-| Build command | `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/app .` |
-| Release command | `./bin/app migrate` |
-| Start command | `./bin/app` |
-| Port | the value of `APP_PORT` (8080) |
-| Health check | `/healthz` |
-| Environment | the settings above; leave out `DB_CONNECTION` and `DB_DSN` when ARVEDEPLOY makes the database |
+| Preset | Go (detected from `go.mod`); ARVEDEPLOY builds and starts the binary itself |
+| Health check | `/readyz` (not `/healthz`, which passes before the database is ready) |
+| Environment | the settings above, plus `DB_MIGRATE_ON_START=true` and `APP_PORT=${PORT}` |
+
+ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
+database up to date when the new release starts. It gives every release its
+own port in `PORT`; `APP_PORT=${PORT}` passes it on. The old release keeps
+serving until the new one passes `/readyz`, then it gets SIGTERM after a
+short drain: let `Run` (or your own serve function) return, and let `main`
+end, so the process exits.
 
 A database made with **Environment → Database project** works as it is. For
 PostgreSQL the panel sets `DATABASE_URL`, for MariaDB `DB_CONNECTION`,

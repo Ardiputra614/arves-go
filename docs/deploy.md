@@ -25,7 +25,17 @@ DB_DSN=postgres://...
 MAIL_DRIVER=smtp
 ```
 
-Run migrations once per release: `./bin/app migrate`.
+Run migrations once per release: `./bin/app migrate`. Where the deploy tool
+has no release command, set `DB_MIGRATE_ON_START=true` instead: the server
+runs the migrations that have not run yet before it listens, and stops with
+an error when one fails. Migrations must then be additive (new tables and
+columns), because the old release keeps serving while the new one starts.
+Start one process at a time with it on, and run a slow migration (an index
+on a very large table) by hand first.
+
+`/readyz` answers 503 while a migration has not run (check `migrations`),
+so a health check on `/readyz` never sends traffic to a release whose code
+expects a newer database. `/healthz` only says that the process answers.
 Background work: run `./bin/app queue:work` and `./bin/app schedule:work`
 as extra processes (systemd services or containers) when you use them.
 
@@ -35,12 +45,16 @@ Set the project up as a Go app:
 
 | Field | Value |
 |---|---|
-| Build command | `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/app .` |
-| Release command | `./bin/app migrate` |
-| Start command | `./bin/app` |
-| Port | the value of `APP_PORT` (8080) |
-| Health check | `/healthz` |
-| Environment | the settings above; leave out `DB_CONNECTION` and `DB_DSN` when ARVEDEPLOY makes the database |
+| Preset | Go (detected from `go.mod`); ARVEDEPLOY builds and starts the binary itself |
+| Health check | `/readyz` (not `/healthz`, which passes before the database is ready) |
+| Environment | the settings above, plus `DB_MIGRATE_ON_START=true` and `APP_PORT=${PORT}` |
+
+ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
+database up to date when the new release starts. It gives every release its
+own port in `PORT`; `APP_PORT=${PORT}` passes it on. The old release keeps
+serving until the new one passes `/readyz`, then it gets SIGTERM after a
+short drain: let `Run` (or your own serve function) return, and let `main`
+end, so the process exits.
 
 A database made with **Environment → Database project** works as it is. For
 PostgreSQL the panel sets `DATABASE_URL`, for MariaDB `DB_CONNECTION`,

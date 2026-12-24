@@ -572,6 +572,8 @@ p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 |---|---|
 | `arves install telegram`, `arves install whatsapp` | paket resmi saluran notifikasi, dipakai dengan `notify.Via("telegram")` |
 | `arves install fcm` | paket resmi notifikasi push ke HP lewat Firebase Cloud Messaging |
+| `arves install wagateway` | paket resmi WhatsApp lewat wa-gateway sendiri: `notify.Via("wagateway")`, status, QR dan antrean |
+| `arves install payment` | paket resmi pembayaran Tripay, Midtrans dan iPaymu dengan satu cara pakai dan webhook yang selalu mengecek ulang ke gateway ([contoh](packages/README.md#pembayaran)) |
 | `arves install panel` | paket resmi ARVES Panel |
 | `arves install github.com/kamu/paket [--yes]` | paket pihak ketiga; sumber yang belum dikenal harus dikonfirmasi dengan `--yes` setelah membaca kodenya |
 | `arves remove <paket>` | melepas paket dari app |

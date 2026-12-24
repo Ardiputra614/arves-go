@@ -1,0 +1,7 @@
+{
+  "name": "payment",
+  "description": "pembayaran lewat Tripay, Midtrans atau iPaymu",
+  "register": "Register",
+  "env": {"PAYMENT_GATEWAY": "tripay", "TRIPAY_API_KEY": "", "TRIPAY_PRIVATE_KEY": "", "TRIPAY_MERCHANT_CODE": "", "MIDTRANS_SERVER_KEY": "", "IPAYMU_VA": "", "IPAYMU_API_KEY": ""},
+  "notes": "Pilih PAYMENT_GATEWAY (tripay, midtrans atau ipaymu) dan isi kuncinya di .env, lalu buat pembayaran dengan payment.Default().Create dan pasang payment.Webhook di rute app.Stateless."
+}

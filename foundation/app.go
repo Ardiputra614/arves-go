@@ -225,6 +225,10 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if opt.Public != nil {
 		r.Static("/assets", opt.Public)
 	}
+	if a.Views != nil {
+		// Files for {{arves_navigate}}; pages that do not use it never ask.
+		r.Mount("/assets"+view.NavigatePath, view.NavigateHandler())
+	}
 	a.addHealthRoutes()
 	if a.DB != nil {
 		a.HealthCheck("database", a.DB.SQL().PingContext)

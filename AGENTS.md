@@ -17,7 +17,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `errs` format error 3 baris dan katalog kode.
 - `web` Context, Handler, Kernel (penanganan error dan panic).
 - `router` rute bernama di atas chi.
-- `view` layout, komponen, helper template.
+- `view` layout, komponen, helper template; `view/navigate.go` + `view/assets` = `{{arves_navigate}}` (pindah halaman tanpa muat ulang, docs/navigasi.md). Jaga aturannya: ragu berarti muat penuh, form POST tidak pernah diambil alih. Tidak ada tes browser di CI, jadi ubah `navigate.js` wajib dicoba di browser asli.
 - `middleware` request id, log, header keamanan, batas body, CORS.
 - `foundation` merakit app dan menjalankan server.
 - `database` koneksi, dialek, query builder `For[T]`, relasi, soft delete, CRUD massal, `Bulk`, detektor N+1.

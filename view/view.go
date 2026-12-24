@@ -224,9 +224,10 @@ func (e *Engine) funcs() template.FuncMap {
 			}
 			return t.In(loc).Format("2 Jan 2006 15:04")
 		},
-		"dict": Dict,
-		"vite": e.vite,
-		"t":    func(key string, args ...any) string { return lang.T(errs.Lang(), key, args...) },
+		"dict":           Dict,
+		"vite":           e.vite,
+		"arves_navigate": e.navigateTags,
+		"t":              func(key string, args ...any) string { return lang.T(errs.Lang(), key, args...) },
 		"seo_tags": func(data any) template.HTML {
 			if m, ok := lookup(data, "SEO").(interface{ Tags() template.HTML }); ok {
 				return m.Tags()

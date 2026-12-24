@@ -228,6 +228,7 @@ func New(cfg config.App, opt Options) (*App, error) {
 	a.addHealthRoutes()
 	if a.DB != nil {
 		a.HealthCheck("database", a.DB.SQL().PingContext)
+		a.HealthCheck("migrations", a.migrationsReady())
 	}
 	if a.Metrics != nil {
 		r.Mount("/metrics", a.Metrics.Handler(os.Getenv("METRICS_TOKEN")))
@@ -279,6 +280,9 @@ func (a *App) Run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if err := a.MigrateOnStart(ctx); err != nil {
+		return err
+	}
 	// Long-lived streams (SSE, WebSocket) end when the server starts to shut
 	// down; srv.Shutdown alone would wait for them until its time runs out.
 	// Ordinary requests keep their context and may finish.

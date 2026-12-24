@@ -89,3 +89,15 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Helper `date` dan `datetime` memakai nama bulan Indonesia saat `APP_LANG=id`. | "Aug" menjadi "Agu", "Dec" menjadi "Des". | Tidak ada. |
 | `PORT` dipakai kalau `APP_PORT` kosong. | Hanya di server yang mengisi `PORT` tanpa `APP_PORT`. | Tidak ada. |
 | Fitur baru opsional: `app.Stateless`, `app.Wrap`, `app.OnStop`, `app.ScheduleInWeb`, `Router.File`, `middleware.TrimSlash`/`OneHost`/`Compress`/`AllowCSP`, `storage.Local.Public`, `htmlclean`, `cache.NewGroup`, `seo.JSONLD`/`Breadcrumbs`/`RSS`/`Slug`, `Sum`/`Avg`/`Min`/`Max`/`CountBy`/`Increment`, `database.Taken`, `HasColumn`/`HasIndex`, aturan `slug`, `foundation.AskPassword`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## ARVES Panel (Desember 2026, putaran 9)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Kartu "Aktivitas terbaru" di dasbor hanya tampil dengan `Activity: true`. | Dasbor tanpa log aktivitas lebih ringkas. | Tidak ada. |
+| **Perbaikan rupiah:** `MoneyInput` di kolom desimal (`float64`) menyimpan `125.000` sebagai 125000. | Sebelumnya tersimpan 125. | Periksa harga yang pernah diisi dengan titik lewat panel di kolom desimal. |
+| Batas `Min`/`Max` dan pecahan `NumberInput` dihitung dari angka yang disimpan; pecahan di kolom bilangan bulat ditolak. | Sebelumnya `1.5` diperiksa sebagai 15. | Tidak ada. |
+| Kolom `panel.Date` memakai `APP_TIMEZONE`, dan angka desimal besar tidak lagi tampil sebagai `1e+06`. | Sebelumnya waktu malam hari di Indonesia tampil sebagai tanggal kemarin. | Tidak ada. |
+| `Router.Group` dengan awalan yang sama boleh dipakai lebih dari sekali, masing-masing dengan middleware sendiri. | Sebelumnya app berhenti saat start. | Tidak ada. |
+| Isian teks panjang disimpan dengan baris baru `\n`, bukan `\r\n`. | Hanya data yang disimpan setelah upgrade. | Tidak ada. |
+| Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account` (dengan batas password salah per pengguna), `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |

@@ -18,7 +18,7 @@
       {{range .Nav}}<a href="{{.Href}}" class="{{if .Active}}on{{end}}" title="{{.Label}}">{{icon .Icon}}<span class="lbl">{{.Label}}</span></a>{{end}}
     </nav>
     <div class="side-foot">
-      <form method="post" action="/logout">{{/* app's logout route */}}<input type="hidden" name="_token" value="{{.CSRF}}"><button class="nav-btn" title="Keluar">{{icon "logout"}}<span class="lbl">Keluar</span></button></form>
+      <form method="post" action="{{.Panel.LogoutPath}}"><input type="hidden" name="_token" value="{{.CSRF}}"><button class="nav-btn" title="Keluar">{{icon "logout"}}<span class="lbl">Keluar</span></button></form>
       <button class="nav-btn hide-m" id="mini" type="button" title="Ciutkan menu">{{icon "sidebar"}}<span class="lbl">Ciutkan menu</span></button>
     </div>
   </aside>
@@ -30,6 +30,7 @@
       <div class="top-r">
         <div class="accents" aria-label="Warna aksen">
           <button type="button" data-acc="indigo" class="dot indigo" aria-label="Aksen indigo"></button>
+          <button type="button" data-acc="blue" class="dot blue" aria-label="Aksen biru"></button>
           <button type="button" data-acc="teal" class="dot teal" aria-label="Aksen teal"></button>
           <button type="button" data-acc="rose" class="dot rose" aria-label="Aksen rose"></button>
         </div>

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ardiputra614/arves-go/database"
 	"github.com/Ardiputra614/arves-go/router"
+	"github.com/Ardiputra614/arves-go/validate"
 	"github.com/Ardiputra614/arves-go/web"
 )
 
@@ -28,6 +29,13 @@ type Settings struct {
 	Icon  string // default "settings"
 	Form  []*Field
 	DB    *database.DB // default app.DB
+
+	// Check looks at all values together before they are saved.
+	Check func(ctx context.Context, values map[string]string) (validate.Errors, error)
+	// Load and Store keep the values somewhere else than in panel_settings,
+	// for an app that already has its own settings table. Set both.
+	Load  func(ctx context.Context) (map[string]string, error)
+	Store func(ctx context.Context, values map[string]string) error
 
 	panel *Panel
 }
@@ -100,6 +108,13 @@ func (s *Settings) db() *database.DB {
 	return s.panel.App.DB
 }
 
+func (s *Settings) load(ctx context.Context) (map[string]string, error) {
+	if s.Load != nil {
+		return s.Load(ctx)
+	}
+	return AllSettings(ctx, s.db())
+}
+
 func (s *Settings) can(c *web.Context, action string) error {
 	if !allowed(c, s.Slug+"."+action) {
 		return web.Abort(http.StatusForbidden, "you are not allowed to do this")
@@ -122,7 +137,7 @@ func (s *Settings) show(c *web.Context) error {
 	if err := s.can(c, "view"); err != nil {
 		return err
 	}
-	values, err := AllSettings(c.Context(), s.db())
+	values, err := s.load(c.Context())
 	if err != nil {
 		return err
 	}
@@ -134,13 +149,22 @@ func (s *Settings) save(c *web.Context) error {
 		return err
 	}
 	ctx := c.Context()
-	saved, err := AllSettings(ctx, s.db())
+	saved, err := s.load(ctx)
 	if err != nil {
 		return err
 	}
 	values, errs, err := readForm(c, s.Form, func(col string) string { return saved[col] })
 	if err != nil {
 		return err
+	}
+	if len(errs) == 0 && s.Check != nil {
+		found, err := s.Check(ctx, values)
+		if err != nil {
+			return err
+		}
+		for col, msgs := range found {
+			errs[col] = strings.Join(msgs, ", ")
+		}
 	}
 	var stored []string
 	if len(errs) == 0 {
@@ -151,17 +175,39 @@ func (s *Settings) save(c *web.Context) error {
 	if len(errs) > 0 {
 		return s.page(c, values, errs)
 	}
-	err = s.db().Transaction(ctx, func(tx *database.DB) error {
+	for _, f := range s.Form {
+		values[f.Col] = strings.TrimSpace(values[f.Col])
+	}
+	if s.Store != nil {
+		err = s.Store(ctx, values)
+	} else {
+		err = s.store(ctx, values)
+	}
+	if err != nil {
+		s.panel.discard(stored)
+		return err
+	}
+	for _, f := range s.Form {
+		if f.delOld && saved[f.Col] != "" && saved[f.Col] != values[f.Col] {
+			s.panel.discard([]string{saved[f.Col]})
+		}
+	}
+	s.panel.record(c, "update", s.Slug, 0)
+	if err := s.panel.changed(ctx); err != nil {
+		return err
+	}
+	c.Session().Flash("panel_toast", s.Label+" disimpan")
+	return c.Redirect(s.panel.cfg.Path + "/" + s.Slug)
+}
+
+func (s *Settings) store(ctx context.Context, values map[string]string) error {
+	return s.db().Transaction(ctx, func(tx *database.DB) error {
 		for _, f := range s.Form {
-			v := strings.TrimSpace(values[f.Col])
-			if f.kind == "money" {
-				v = strings.ReplaceAll(v, ".", "")
-			}
 			row, err := database.For[setting](tx).Where("name", f.Col).First(ctx)
 			if err != nil && !database.IsNotFound(err) {
 				return err
 			}
-			row.Name, row.Value, row.UpdatedAt = f.Col, v, time.Now().UTC()
+			row.Name, row.Value, row.UpdatedAt = f.Col, values[f.Col], time.Now().UTC()
 			if row.ID == 0 {
 				err = database.For[setting](tx).Create(ctx, &row)
 			} else {
@@ -173,11 +219,4 @@ func (s *Settings) save(c *web.Context) error {
 		}
 		return nil
 	})
-	if err != nil {
-		s.panel.discard(stored)
-		return err
-	}
-	s.panel.record(c, "update", s.Slug, 0)
-	c.Session().Flash("panel_toast", s.Label+" disimpan")
-	return c.Redirect(s.panel.cfg.Path + "/" + s.Slug)
 }

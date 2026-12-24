@@ -529,7 +529,7 @@ Lihat [docs/deploy.md](docs/deploy.md): build, pengaturan server, ARVEDEPLOY, Do
 
 ### ARVES Panel
 
-Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, tiga warna aksen, ikon garis, tabel lega dengan aksi di menu, command palette (Ctrl+K), notifikasi toast, dan tampilan penuh di HP. CSS dan JS-nya ikut di dalam binary, jadi tidak ada request ke luar (cocok dengan CSP bawaan).
+Panel admin modern seperti Filament: sidebar yang bisa diciutkan, kartu membulat dengan bayangan halus, mode gelap dan terang, empat warna aksen (indigo, blue, teal, rose), ikon garis, tabel lega dengan aksi di menu, command palette (Ctrl+K), notifikasi toast, dan tampilan penuh di HP. CSS dan JS-nya ikut di dalam binary, jadi tidak ada request ke luar (cocok dengan CSP bawaan).
 
 ```bash
 arves make:auth            # panel butuh login
@@ -551,8 +551,14 @@ p.AddStat(panel.Stat{Label: "Produk", Icon: "package", Value: countProducts})
 p.AddChart(panel.Chart{Label: "Penjualan 7 hari", Data: salesByDay})
 ```
 
-- **Upload file:** `panel.ImageInput("photo").Dir("products")` dan `panel.FileInput("brief")` (gambar dan PDF; atur `Types` dan `MaxSize`, bawaan 2 MB). Kolomnya menyimpan nama file acak. Bawaannya file disimpan privat di `storage/uploads` dan hanya bisa dibuka pengguna panel. Untuk file yang dilihat pengunjung, isi `panel.Config{Disk: storage.Local{Root: "public/uploads", BaseURL: "/uploads"}}` atau disk S3. File lama tidak dihapus saat diganti.
+- **Upload file:** `panel.ImageInput("photo").Dir("products")` dan `panel.FileInput("brief")` (gambar dan PDF; atur `Types` dan `MaxSize`, bawaan 2 MB). Kolomnya menyimpan nama file acak. Bawaannya file disimpan privat di `storage/uploads` dan hanya bisa dibuka pengguna panel. Untuk file yang dilihat pengunjung, isi `panel.Config{Disk: storage.Local{Root: "public/uploads", BaseURL: "/uploads"}}` atau disk S3. File lama tidak dihapus saat diganti, kecuali kolomnya memakai `.DeleteOld()`.
 - **Halaman pengaturan:** `p.AddSettings(panel.Settings{Form: ...})` sebelum `Mount`, lalu baca nilainya dengan `panel.Setting(ctx, app.DB, "shop_name", "Toko")` atau `panel.AllSettings`. Butuh `panel.RegisterMigrations()` dan `arves migrate` (tabel `panel_settings`). Aturannya `settings.view` dan `settings.update`.
+- **Isian siap pakai:** `panel.SlugInput("slug", "title").Unique()` (kosong berarti dibuat dari judul), `panel.URLInput`, `.Default("aktif")`, `.DefaultFrom(fn)`, `.Rows(12)`, `.Section("Kontak")`, dan `.Rule(fn)` untuk aturan sendiri.
+- **Aturan per data:** `Check` memeriksa seluruh isian sebelum disimpan, `CanDelete` menolak hapus dengan `panel.Refuse("masih punya 3 artikel")`, `OrderBy` urutan awal daftar, `ViewURL` link ke halaman publiknya, `.Format(fn)` mengubah teks kolom, dan `panel.Computed("Produk", fn)` menambah kolom hitungan dengan satu kueri per halaman.
+- **Halaman akun:** `panel.Config{Account: &panel.Account{Find: ..., SavePassword: ..., QR: ...}}` menambah ganti password dan verifikasi dua langkah. Password salah di halaman ini dibatasi 5 kali per 15 menit untuk setiap pengguna; untuk beberapa server, isi `Account.Guard` dengan `Store` bersama. Dasbor mengingatkan admin yang belum menyalakannya. Butuh `auth.RegisterTwoFactorMigrations()`.
+- **Terhubung ke web:** `Changed` jalan setelah setiap perubahan (misalnya mengosongkan cache halaman publik), `Notices` menampilkan pengingat di dasbor, `LogoutPath` alamat tombol Keluar, dan `p.MountOn(r)` memasang panel di grup yang sudah memakai `auth.Track`. Pengaturan bisa disimpan di tabel sendiri lewat `Settings.Load` dan `Settings.Store`.
+- **Halaman sendiri di menu:** `p.AddLink(panel.Link{Label: "Transaksi", Href: "/admin/transaksi", Icon: "receipt"})` menaruh halaman buatanmu di menu, urut dengan data lain. `Config.Home` memakai dasbor buatanmu, dan `p.Menu(c)` memberi menu yang sama untuk layout halaman itu. Grup rute `/admin` milikmu boleh ada di samping panel; middleware-nya tidak tercampur.
+- **Angka dan tanggal:** rupiah boleh ditulis `125.000` atau `1.250,50`, desimal `2,5` atau `2.5`. `panel.DateInput("valid_from").Local()` berarti tengah malam di `APP_TIMEZONE`, untuk kolom yang dibandingkan dengan jam.
 - **Pilihan dari tabel:** `panel.Select("category_id").OptionsFrom(loadCategories)` memuat pilihan setiap form dibuka, jadi kategori baru langsung muncul.
 - **Daftar:** cari, filter, urutkan, halaman, pilih banyak lalu hapus, ekspor CSV yang dibaca per 500 baris (aman dari formula injection).
 - **Soft delete:** filter Terhapus (tanpa, dengan, hanya), Pulihkan, dan Hapus permanen.

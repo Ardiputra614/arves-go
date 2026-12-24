@@ -70,6 +70,11 @@ func ran(ctx context.Context, db *database.DB) (map[string]int, error) {
 	if err := ensureTable(ctx, db); err != nil {
 		return nil, err
 	}
+	return readRan(ctx, db)
+}
+
+// readRan reads the migrations table, which must exist.
+func readRan(ctx context.Context, db *database.DB) (map[string]int, error) {
 	d := db.Dialect
 	rows, err := db.Query(ctx, "SELECT "+d.Quote("name")+", "+d.Quote("batch")+" FROM "+d.Quote("migrations"))
 	if err != nil {
@@ -97,6 +102,34 @@ func StatusOf(ctx context.Context, db *database.DB) ([]Status, error) {
 	var out []Status
 	for _, m := range All() {
 		out = append(out, Status{Name: m.Name, Batch: done[m.Name]})
+	}
+	return out, nil
+}
+
+// Pending lists the registered migrations that have not run yet, in run
+// order. It only reads: when the migrations table does not exist yet, every
+// registered migration is pending. /readyz uses it, so a release whose code
+// expects a newer database is not sent traffic.
+func Pending(ctx context.Context, db *database.DB) ([]string, error) {
+	all := All()
+	if len(all) == 0 {
+		return nil, nil
+	}
+	exists, err := (&Schema{DB: db, Ctx: ctx}).HasTable("migrations")
+	if err != nil {
+		return nil, err
+	}
+	done := map[string]int{}
+	if exists {
+		if done, err = readRan(ctx, db); err != nil {
+			return nil, err
+		}
+	}
+	var out []string
+	for _, m := range all {
+		if _, ok := done[m.Name]; !ok {
+			out = append(out, m.Name)
+		}
 	}
 	return out, nil
 }

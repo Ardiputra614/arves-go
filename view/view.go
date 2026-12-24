@@ -15,6 +15,8 @@ package view
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,8 +48,8 @@ type Options struct {
 	Dir string
 	// Funcs adds your own template helpers.
 	Funcs template.FuncMap
-	// Assets is the public folder, used by the vite helper to read
-	// build/.vite/manifest.json.
+	// Assets is the public folder. The asset helper adds a version of each
+	// file to its link, and the vite helper reads build/.vite/manifest.json.
 	Assets fs.FS
 }
 
@@ -57,6 +59,8 @@ type Engine struct {
 	opt   Options
 	mu    sync.RWMutex
 	cache map[string]*template.Template
+	// versions remembers the version of each public file.
+	versions sync.Map
 }
 
 // New makes an engine that reads views from fsys.
@@ -204,7 +208,7 @@ func (e *Engine) wrap(code string, err error) error {
 func (e *Engine) funcs() template.FuncMap {
 	loc := e.opt.Location
 	fm := template.FuncMap{
-		"asset": func(p string) string { return e.opt.AssetPrefix + "/" + strings.TrimPrefix(p, "/") },
+		"asset": e.asset,
 		"route": func(name string, params ...any) (string, error) {
 			if e.opt.URL == nil {
 				return "", errs.New("ARV-ROUTE-002", name)
@@ -278,6 +282,28 @@ func (e *Engine) funcs() template.FuncMap {
 		fm[k] = v
 	}
 	return fm
+}
+
+// asset is the {{asset "app.css"}} helper. The link ends in ?v= with a hash of
+// the file, so browsers fetch the new file right after a deploy instead of
+// keeping the cached one next to the new HTML.
+func (e *Engine) asset(p string) string {
+	name := strings.TrimPrefix(p, "/")
+	link := e.opt.AssetPrefix + "/" + name
+	if e.opt.Assets == nil {
+		return link
+	}
+	if v, ok := e.versions.Load(name); ok && !e.opt.Reload {
+		return link + v.(string)
+	}
+	data, err := fs.ReadFile(e.opt.Assets, name)
+	if err != nil {
+		return link // not a file we can read; leave the link as written
+	}
+	sum := sha256.Sum256(data)
+	version := "?v=" + hex.EncodeToString(sum[:4])
+	e.versions.Store(name, version)
+	return link + version
 }
 
 // vite prints the script and style tags for a Vite entry such as

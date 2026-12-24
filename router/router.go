@@ -6,6 +6,7 @@
 package router
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -25,7 +27,9 @@ import (
 type Router struct {
 	mux    chi.Router
 	kernel *web.Kernel
-	prefix string
+	prefix string // full prefix, for names and the route list
+	join   string // the part of prefix that mux does not know about, see Group
+	groups map[string]bool
 	reg    *registry
 }
 
@@ -62,6 +66,7 @@ func New(kernel *web.Kernel) *Router {
 	r := &Router{
 		mux:    chi.NewRouter(),
 		kernel: kernel,
+		groups: map[string]bool{},
 		reg:    &registry{names: map[string]string{}, where: map[string]string{}},
 	}
 	kernel.URL = r.URL
@@ -80,7 +85,7 @@ func (r *Router) Use(mw ...func(http.Handler) http.Handler) { r.mux.Use(mw...) }
 // Get registers a GET route. HEAD is answered by the same handler.
 func (r *Router) Get(pattern string, h web.Handler) *Route {
 	rt := r.add("GET", pattern, h)
-	r.mux.Head(pattern, r.kernel.Serve(h))
+	r.mux.Head(r.path(pattern), r.kernel.Serve(h))
 	return rt
 }
 
@@ -99,15 +104,57 @@ func (r *Router) Delete(pattern string, h web.Handler) *Route { return r.add("DE
 // Group registers routes under a prefix, for example "/admin".
 // Middleware added inside the group only applies to the group.
 // Use "" to share middleware without a prefix.
+//
+// The same prefix may be used by several groups, such as the login page and
+// the admin panel both under "/admin". Each has only its own middleware.
 func (r *Router) Group(prefix string, fn func(g *Router)) {
-	if prefix == "" || prefix == "/" {
+	if prefix == "/" {
+		prefix = ""
+	}
+	if prefix == "" || r.groups[r.join+prefix] {
+		// chi mounts a prefix once, so a second group adds its routes with
+		// their full path. chi prefers those to the mounted prefix.
 		r.mux.Group(func(sub chi.Router) {
-			fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix, reg: r.reg})
+			fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix + prefix, join: r.join + prefix, groups: r.groups, reg: r.reg})
 		})
 		return
 	}
-	r.mux.Route(prefix, func(sub chi.Router) {
-		fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix + prefix, reg: r.reg})
+	r.groups[r.join+prefix] = true
+	r.mux.Route(r.path(prefix), func(sub chi.Router) {
+		fn(&Router{mux: sub, kernel: r.kernel, prefix: r.prefix + prefix, groups: map[string]bool{}, reg: r.reg})
+	})
+}
+
+// path is a pattern as mux must know it.
+func (r *Router) path(pattern string) string {
+	if r.join != "" && pattern == "/" {
+		return r.join
+	}
+	return r.join + pattern
+}
+
+// Sibling makes a router with its own URLs that shares names and the route
+// list with r. foundation uses it for App.Stateless.
+func (r *Router) Sibling() *Router {
+	return &Router{mux: chi.NewRouter(), kernel: r.kernel, groups: map[string]bool{}, reg: r.reg}
+}
+
+// Match reports whether a route answers this method and path.
+func (r *Router) Match(method, path string) bool {
+	return r.mux.Match(chi.NewRouteContext(), method, path)
+}
+
+// File serves one file of fsys at an exact path, for files that must sit at
+// the root of the site: r.File("/favicon.ico", public, "favicon.ico").
+func (r *Router) File(pattern string, fsys fs.FS, name string) *Route {
+	return r.Get(pattern, func(c *web.Context) error {
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return errs.New("ARV-ROUTE-404", c.Request.URL.Path)
+		}
+		c.Response.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeContent(c.Response, c.Request, name, time.Time{}, bytes.NewReader(b))
+		return nil
 	})
 }
 
@@ -123,12 +170,12 @@ func (r *Router) Static(prefix string, fsys fs.FS) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		fileServer.ServeHTTP(w, req)
 	}
-	r.mux.Get(prefix+"/*", serve)
-	r.mux.Head(prefix+"/*", serve)
+	r.mux.Get(r.path(prefix+"/*"), serve)
+	r.mux.Head(r.path(prefix+"/*"), serve)
 }
 
 // Mount attaches any http.Handler under a prefix.
-func (r *Router) Mount(prefix string, h http.Handler) { r.mux.Mount(prefix, h) }
+func (r *Router) Mount(prefix string, h http.Handler) { r.mux.Mount(r.path(prefix), h) }
 
 // ServeHTTP lets the router be used as an http.Handler.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.mux.ServeHTTP(w, req) }
@@ -146,7 +193,7 @@ func (r *Router) Err() error {
 
 func (r *Router) add(method, pattern string, h web.Handler) *Route {
 	_, file, line, _ := runtime.Caller(2)
-	r.mux.Method(method, pattern, r.kernel.Serve(h))
+	r.mux.Method(method, r.path(pattern), r.kernel.Serve(h))
 	info := &RouteInfo{Method: method, Pattern: r.prefix + pattern}
 	r.reg.mu.Lock()
 	r.reg.all = append(r.reg.all, info)

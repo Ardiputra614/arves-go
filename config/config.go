@@ -50,7 +50,12 @@ func Load(files ...string) (App, error) {
 		Lang:     Env("APP_LANG", "en"),
 		Timezone: Env("APP_TIMEZONE", "UTC"),
 	}
-	port, err := intEnv("APP_PORT", 8080)
+	// Many hosting panels hand each release its own port in PORT.
+	name := "APP_PORT"
+	if os.Getenv(name) == "" && os.Getenv("PORT") != "" {
+		name = "PORT"
+	}
+	port, err := intEnv(name, 8080)
 	if err != nil {
 		return cfg, err
 	}

@@ -24,6 +24,7 @@ Model yang menanam `database.BelongsToTenant` (id angka) atau `database.BelongsT
 |---|---|
 | `Get`, `First`, `Find`, `Count`, `Paginate`, `Chunk`, `CursorPaginate` | Hanya baris tenant di context. `OrWhere` dan `WhereRaw` tetap di dalam tanda kurung yang di-AND dengan kondisi tenant. |
 | `Create`, `CreateMany`, `Bulk` | `tenant_id` diisi dari context; baris yang menyebut tenant lain ditolak (ARV-DB-018). |
+| `UpdateMany` | Hanya baris tenant di context yang berubah; `tenant_id` tidak boleh diubah (ARV-DB-018). |
 | `Save` | Ditolak kalau baris milik tenant lain; `WHERE` juga memuat `tenant_id`. |
 | `Update`, `Delete`, `ForceDelete`, `Restore` | Hanya baris tenant itu; `Update` yang mengubah `tenant_id` ditolak. |
 | `Upsert` | Wajib `tenant_id` di kolom unik (ARV-DB-019). |

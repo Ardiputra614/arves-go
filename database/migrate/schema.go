@@ -67,6 +67,50 @@ func (s *Schema) HasTable(table string) (bool, error) {
 	return n > 0, rows.Err()
 }
 
+// HasColumn reports whether a table has a column.
+func (s *Schema) HasColumn(table, column string) (bool, error) {
+	switch s.d().Name() {
+	case "sqlite":
+		return s.has("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE", table, column)
+	case "postgres":
+		return s.has("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = ANY(current_schemas(false)) AND table_name = ? AND column_name = ?", table, column)
+	case "sqlserver":
+		return s.has("SELECT CASE WHEN COL_LENGTH(QUOTENAME(?), ?) IS NULL THEN 0 ELSE 1 END", table, column)
+	default: // mysql, mariadb
+		return s.has("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?", table, column)
+	}
+}
+
+// HasIndex reports whether a table has an index with this name. The builder
+// names them table_column_index and table_column_unique.
+func (s *Schema) HasIndex(table, index string) (bool, error) {
+	switch s.d().Name() {
+	case "sqlite":
+		return s.has("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = ? COLLATE NOCASE AND name = ? COLLATE NOCASE", table, index)
+	case "postgres":
+		return s.has("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = ANY(current_schemas(false)) AND tablename = ? AND indexname = ?", table, index)
+	case "sqlserver":
+		return s.has("SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(QUOTENAME(?)) AND name = ?", table, index)
+	default: // mysql, mariadb
+		return s.has("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?", table, index)
+	}
+}
+
+func (s *Schema) has(query string, args ...any) (bool, error) {
+	rows, err := s.DB.Query(s.Ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	n := 0
+	if rows.Next() {
+		if err := rows.Scan(&n); err != nil {
+			return false, err
+		}
+	}
+	return n > 0, rows.Err()
+}
+
 // Exec runs raw SQL, for anything the builder does not cover.
 func (s *Schema) Exec(sql string, args ...any) error {
 	_, err := s.DB.Exec(s.Ctx, sql, args...)

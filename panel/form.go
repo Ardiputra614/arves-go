@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ardiputra614/arves-go/seo"
 	"github.com/Ardiputra614/arves-go/validate"
 	"github.com/Ardiputra614/arves-go/web"
 )
@@ -25,6 +26,9 @@ func (p *Panel) fieldViews(fields []*Field, values, errs map[string]string) []fi
 	out := make([]fieldView, 0, len(fields))
 	for _, f := range fields {
 		v := fieldView{Field: f, Value: values[f.Col], Error: errs[f.Col]}
+		if f.kind == "money" && v.Error == "" {
+			v.Value = strings.Replace(v.Value, ".", ",", 1) // rupiah decimals
+		}
 		if f.isFile() {
 			v.Accept = strings.Join(f.types, ",")
 			if v.Value != "" {
@@ -70,7 +74,7 @@ func readForm(c *web.Context, fields []*Field, current func(col string) string) 
 	values, errs = map[string]string{}, map[string]string{}
 	last := func(name string) string {
 		if vals := c.Request.PostForm[name]; len(vals) > 0 {
-			return vals[len(vals)-1] // a toggle sends a hidden "" first, then "1" when on
+			return strings.ReplaceAll(vals[len(vals)-1], "\r\n", "\n") // a toggle sends a hidden "" first, then "1" when on
 		}
 		return ""
 	}
@@ -89,8 +93,13 @@ func readForm(c *web.Context, fields []*Field, current func(col string) string) 
 			continue
 		}
 		values[f.Col] = last(f.Col)
+		if f.from != "" && strings.TrimSpace(values[f.Col]) == "" {
+			values[f.Col] = seo.Slug(last(f.from))
+		}
 		if msg := f.check(values[f.Col]); msg != "" {
 			errs[f.Col] = msg
+		} else if f.kind == "number" || f.kind == "money" {
+			values[f.Col] = f.number(values[f.Col])
 		}
 	}
 	return values, errs, nil

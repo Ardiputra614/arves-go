@@ -24,9 +24,11 @@ var trusted = []string{"github.com/Ardiputra614/"}
 // official are packages kept in the framework repo but outside the core,
 // installed by short name: arves install telegram.
 var official = map[string]string{
-	"telegram": "github.com/Ardiputra614/arves-go/packages/telegram",
-	"whatsapp": "github.com/Ardiputra614/arves-go/packages/whatsapp",
-	"fcm":      "github.com/Ardiputra614/arves-go/packages/fcm",
+	"fcm":       "github.com/Ardiputra614/arves-go/packages/fcm",
+	"payment":   "github.com/Ardiputra614/arves-go/packages/payment",
+	"telegram":  "github.com/Ardiputra614/arves-go/packages/telegram",
+	"wagateway": "github.com/Ardiputra614/arves-go/packages/wagateway",
+	"whatsapp":  "github.com/Ardiputra614/arves-go/packages/whatsapp",
 }
 
 // expand turns a short name (with an optional @version) into its module path.

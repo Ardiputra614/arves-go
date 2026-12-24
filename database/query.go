@@ -763,6 +763,106 @@ func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, er
 	return n, err
 }
 
+// maxUpdateRows caps one UpdateMany statement: the database reads each CASE
+// from the top for every row, so very long ones cost more than they save.
+const maxUpdateRows = 500
+
+// UpdateMany gives each row its own values, keyed by ID, with one statement
+// per batch instead of one per row, so saving a thousand prices costs a few
+// round trips to the database, not a thousand. Rows may set different columns.
+// Conditions on q still apply, rows that do not match are left alone, and all
+// batches run in one transaction.
+//
+//	n, err := database.For[Product](db).UpdateMany(ctx, map[int64]map[string]any{
+//	    1: {"price": 1500},
+//	    2: {"price": 2750, "name": "Teh"},
+//	})
+func (q *Query[T]) UpdateMany(ctx context.Context, rows map[int64]map[string]any) (int64, error) {
+	q, err := q.scoped(ctx, "update")
+	if err != nil {
+		return 0, err
+	}
+	ids := make([]int64, 0, len(rows))
+	used := map[string]bool{}
+	for id, values := range rows {
+		if len(values) == 0 {
+			continue
+		}
+		if _, moves := values["tenant_id"]; moves && q.m.tenant != nil && !q.noTenant {
+			return 0, errs.New("ARV-DB-018", q.m.typ.Name())
+		}
+		ids = append(ids, id)
+		for col := range values {
+			used[col] = true
+		}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	// The same order every time, so two writers lock rows the same way.
+	slices.Sort(ids)
+	cols := make([]string, 0, len(used))
+	for col := range used {
+		cols = append(cols, col)
+	}
+	sortStrings(cols)
+	q = q.clone()
+	quoted := make([]string, len(cols))
+	for i, col := range cols {
+		quoted[i] = q.col(col)
+	}
+	id := q.col("id")
+	touch := q.m.updated != nil && !used["updated_at"]
+	now := time.Now().UTC()
+
+	// Per row: two values for each column and one for IN (...).
+	spare := len(q.args) + 2 // the tenant and updated_at
+	per := min(max((q.db.Dialect.MaxParams()-spare)/(2*len(cols)+1), 1), maxUpdateRows)
+	var total int64
+	err = q.db.Transaction(ctx, func(tx *DB) error {
+		for start := 0; start < len(ids); start += per {
+			batch := ids[start:min(start+per, len(ids))]
+			var sets []string
+			var args []any
+			for i, col := range cols {
+				var when strings.Builder
+				for _, rowID := range batch {
+					if v, ok := rows[rowID][col]; ok {
+						when.WriteString(" WHEN ? THEN ?")
+						args = append(args, rowID, v)
+					}
+				}
+				if when.Len() > 0 {
+					sets = append(sets, quoted[i]+" = CASE "+id+when.String()+" ELSE "+quoted[i]+" END")
+				}
+			}
+			if touch {
+				sets = append(sets, q.db.Dialect.Quote("updated_at")+" = ?")
+				args = append(args, now)
+			}
+			values := make([]any, len(batch))
+			for i, rowID := range batch {
+				values[i] = rowID
+			}
+			part := q.Grouped().WhereIn("id", values...)
+			part.db = tx
+			n, err := part.execWhere(ctx, "UPDATE "+tx.Dialect.Quote(q.m.table)+" SET "+strings.Join(sets, ", "), args)
+			if err != nil {
+				return err
+			}
+			total += n
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if total > 0 && !q.quiet {
+		q.db.changed(ctx, Change{Table: q.m.table, Action: "updated", Count: total})
+	}
+	return total, nil
+}
+
 // Delete removes every matching row. For models with SoftDeletes it fills
 // deleted_at instead, and relations marked cascade_soft follow.
 func (q *Query[T]) Delete(ctx context.Context) (int64, error) {

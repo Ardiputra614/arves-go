@@ -1,4 +1,5 @@
 <div class="head"><div><h1>Dasbor</h1><p class="muted">Ringkasan {{.Panel.Title}} hari ini.</p></div></div>
+{{range .Notices}}<div class="card pad note"><span class="chip">{{icon "alert"}}</span><div><b>{{.Title}}</b><p class="muted">{{.Text}}</p></div>{{if .Href}}<a class="btn ghost" href="{{.Href}}">{{.Action}}</a>{{end}}</div>{{end}}
 {{if .Stats}}<div class="stats">{{range .Stats}}
   <div class="card stat"><div class="stat-top">{{.Label}}<span class="chip">{{icon .Icon}}</span></div>
   <div class="stat-v">{{.Value}}</div>{{if .Note}}<div class="muted small">{{.Note}}</div>{{end}}</div>
@@ -9,9 +10,9 @@
     <svg class="chart" viewBox="0 0 600 220" role="img" aria-label="{{.Label}}">
       {{range $i, $b := .Bars}}<g><rect x="{{$b.X}}" y="{{$b.Y}}" width="{{$b.W}}" height="{{$b.H}}" rx="6" class="bar"/><text x="{{$b.X}}" y="{{$b.TextY}}" class="bar-v">{{$b.Value}}</text><text x="{{$b.X}}" y="210" class="bar-l">{{$b.Label}}</text></g>{{end}}
     </svg></div>{{end}}
-  <div class="card pad"><div class="card-h">Aktivitas terbaru</div>
+  {{if .ShowActivity}}<div class="card pad"><div class="card-h">Aktivitas terbaru</div>
     {{if .Activity}}<ul class="feed">{{range .Activity}}<li><span class="chip">{{icon "check"}}</span><div><b>{{.Action}}</b> {{.Resource}} #{{.RecordID}}<div class="muted small">{{.When}}</div></div></li>{{end}}</ul>
     {{else}}<div class="empty">{{icon "inbox"}}<p>Belum ada aktivitas.</p></div>{{end}}
-  </div>
+  </div>{{end}}
 </div>
 {{if not .Stats}}{{if not .Charts}}<p class="muted">Tambahkan kartu angka dengan p.AddStat dan grafik dengan p.AddChart.</p>{{end}}{{end}}

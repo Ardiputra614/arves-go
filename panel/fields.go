@@ -1,12 +1,17 @@
 package panel
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Ardiputra614/arves-go/validate"
 )
 
 // Column is one column of the list table.
@@ -16,6 +21,15 @@ type Column struct {
 	kind       string // text, money, badge, date, bool
 	searchable bool
 	sortable   bool
+	format     func(raw string) string
+	compute    func(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
+// Computed is a column that the table does not have, such as the number of
+// products in a category. fn gets the ids of all rows shown and answers the
+// text of each, so one query is enough. It cannot be searched or sorted.
+func Computed(label string, fn func(ctx context.Context, ids []int64) (map[int64]string, error)) *Column {
+	return &Column{label: label, kind: "text", compute: fn}
 }
 
 // Text shows a column as text.
@@ -41,6 +55,10 @@ func (c *Column) Searchable() *Column { c.searchable = true; return c }
 
 // Sortable lets users sort by the column.
 func (c *Column) Sortable() *Column { c.sortable = true; return c }
+
+// Format changes the text shown for a stored value, for example the name of a
+// category instead of its id. A badge keeps its colour from the stored value.
+func (c *Column) Format(fn func(raw string) string) *Column { c.format = fn; return c }
 
 // Heading returns the label or a title made from the column name.
 func (c *Column) Heading() string {
@@ -72,9 +90,46 @@ type Field struct {
 	dir      string   // file and image: folder on the disk
 	types    []string // file and image: allowed content types
 	maxSize  int64    // file and image: bytes
+	delOld   bool     // file and image: remove the file that was replaced
+	rows     int
+	section  string
+	def      func() string
+	from     string // slug: column to make it from
+	unique   bool
+	rule     func(v string) string
+	whole    bool // number, money: the column holds whole numbers
+	local    bool // date: midnight in the app's time zone
 }
 
 func field(col, kind string) *Field { return &Field{Col: col, kind: kind} }
+
+// SlugInput is the URL part of a record. Left empty, it is made from the
+// column from: SlugInput("slug", "title"). Add Unique, and a unique index in
+// the migration.
+func SlugInput(col, from string) *Field {
+	f := field(col, "text")
+	f.from = from
+	f.rule = func(v string) string {
+		if validate.Slug(v) {
+			return ""
+		}
+		return "pakai huruf kecil, angka, dan tanda hubung, misalnya kopi-susu"
+	}
+	return f
+}
+
+// URLInput is a full web address that starts with https://.
+func URLInput(col string) *Field {
+	f := field(col, "url")
+	f.rule = func(v string) string {
+		u, err := url.Parse(v)
+		if err == nil && u.Scheme == "https" && u.Host != "" && !strings.ContainsAny(v, " \"'<>") {
+			return ""
+		}
+		return "isi alamat lengkap yang diawali https://"
+	}
+	return f
+}
 
 // TextInput is a one-line text input.
 func TextInput(col string) *Field { return field(col, "text") }
@@ -82,17 +137,23 @@ func TextInput(col string) *Field { return field(col, "text") }
 // EmailInput is an email input.
 func EmailInput(col string) *Field { return field(col, "email") }
 
-// NumberInput is a number input.
+// NumberInput is a number input. Decimals may be typed as 2,5 or 2.5.
 func NumberInput(col string) *Field { return field(col, "number") }
 
-// MoneyInput is a rupiah input that accepts 125.000.
+// MoneyInput is a rupiah input that accepts 125.000 and 1.250,50.
 func MoneyInput(col string) *Field { return field(col, "money") }
 
 // Textarea is a multi-line text input.
 func Textarea(col string) *Field { return field(col, "textarea") }
 
-// DateInput is a date input.
+// DateInput is a date input for a column that holds a plain date. Add Local
+// when the column holds a moment.
 func DateInput(col string) *Field { return field(col, "date") }
+
+// Local makes a DateInput mean midnight in APP_TIMEZONE instead of a plain
+// date. Use it for columns that are compared with the clock, such as
+// valid_from.
+func (f *Field) Local() *Field { f.local = true; return f }
 
 // Toggle is an on/off switch.
 func Toggle(col string) *Field { return field(col, "toggle") }
@@ -126,6 +187,11 @@ func (f *Field) Types(types ...string) *Field { f.types = types; return f }
 // BodyLimit too for files near 10 MB.
 func (f *Field) MaxSize(n int64) *Field { f.maxSize = n; return f }
 
+// DeleteOld removes the stored file when it is replaced, removed from the
+// record, or when the record itself is deleted for good. Leave it out when
+// old records elsewhere still show the file.
+func (f *Field) DeleteOld() *Field { f.delOld = true; return f }
+
 func (f *Field) isFile() bool { return f.kind == "file" || f.kind == "image" }
 
 // Select is a dropdown with fixed choices: Select("status", "aktif", "draf").
@@ -149,6 +215,27 @@ func (f *Field) Label(s string) *Field { f.label = s; return f }
 
 // Help sets a short hint under the input.
 func (f *Field) Help(s string) *Field { f.help = s; return f }
+
+// Rows sets the height of a textarea.
+func (f *Field) Rows(n int) *Field { f.rows = n; return f }
+
+// Section starts a group with this heading above the field.
+func (f *Field) Section(heading string) *Field { f.section = heading; return f }
+
+// Default fills in the value of a new record.
+func (f *Field) Default(v string) *Field { f.def = func() string { return v }; return f }
+
+// DefaultFrom is Default for a value that changes, such as today's date.
+func (f *Field) DefaultFrom(fn func() string) *Field { f.def = fn; return f }
+
+// Unique refuses a value that another record already has, deleted records
+// included. Keep a unique index in the migration too: two people can save at
+// the same moment.
+func (f *Field) Unique() *Field { f.unique = true; return f }
+
+// Rule adds your own check of a filled-in value. It returns a message, or ""
+// when the value is right. To compare several fields, use Resource.Check.
+func (f *Field) Rule(fn func(v string) string) *Field { f.rule = fn; return f }
 
 // Required makes the field required.
 func (f *Field) Required() *Field { f.required = true; return f }
@@ -184,6 +271,12 @@ func (f *Field) Choices() []Option {
 // HelpText returns the hint.
 func (f *Field) HelpText() string { return f.help }
 
+// SectionTitle returns the heading set with Section.
+func (f *Field) SectionTitle() string { return f.section }
+
+// RowCount returns the height of a textarea.
+func (f *Field) RowCount() int { return max(f.rows, 4) }
+
 // check validates a submitted value and returns a message, or "".
 func (f *Field) check(v string) string {
 	v = strings.TrimSpace(v)
@@ -195,15 +288,19 @@ func (f *Field) check(v string) string {
 	}
 	switch f.kind {
 	case "number", "money":
-		n, err := strconv.ParseFloat(strings.ReplaceAll(v, ".", ""), 64)
+		v = f.number(v)
+		n, err := strconv.ParseFloat(v, 64)
 		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return "harus angka"
 		}
+		if f.whole && strings.Contains(v, ".") {
+			return "harus bilangan bulat"
+		}
 		if f.min != nil && n < *f.min {
-			return fmt.Sprintf("minimal %v", *f.min)
+			return "minimal " + strconv.FormatFloat(*f.min, 'f', -1, 64)
 		}
 		if f.max != nil && n > *f.max {
-			return fmt.Sprintf("maksimal %v", *f.max)
+			return "maksimal " + strconv.FormatFloat(*f.max, 'f', -1, 64)
 		}
 	case "select":
 		ok := false
@@ -226,7 +323,24 @@ func (f *Field) check(v string) string {
 			return fmt.Sprintf("maksimal %v karakter", *f.max)
 		}
 	}
+	if f.rule != nil {
+		return f.rule(v)
+	}
 	return ""
+}
+
+// thousands matches a number written with dots between the thousands.
+var thousands = regexp.MustCompile(`^-?\d{1,3}(\.\d{3})+(,\d+)?$`)
+
+// number turns what was typed into the number Go and SQL write: 125.000
+// becomes 125000 and 2,5 becomes 2.5. In a column with decimals, 1.500 in a
+// NumberInput stays one and a half; rupiah are always 1500.
+func (f *Field) number(v string) string {
+	v = strings.TrimSpace(v)
+	if (f.kind == "money" || f.whole) && thousands.MatchString(v) {
+		v = strings.ReplaceAll(v, ".", "")
+	}
+	return strings.Replace(v, ",", ".", 1)
 }
 
 // Filter narrows the list.
@@ -234,6 +348,7 @@ type Filter struct {
 	Col     string
 	label   string
 	options []Option
+	load    func() []Option
 }
 
 // SelectFilter filters by one of the values.
@@ -256,8 +371,19 @@ func (f *Filter) Heading() string {
 	return title(f.Col)
 }
 
+// Options replaces the choices, for labels that differ from values.
+func (f *Filter) Options(o ...Option) *Filter { f.options = o; return f }
+
+// OptionsFrom loads the choices each time the list is shown.
+func (f *Filter) OptionsFrom(fn func() []Option) *Filter { f.load = fn; return f }
+
 // Choices returns the options.
-func (f *Filter) Choices() []Option { return f.options }
+func (f *Filter) Choices() []Option {
+	if f.load != nil {
+		return f.load()
+	}
+	return f.options
+}
 
 // ---- reflection helpers: read and write a model's db columns ----
 
@@ -288,7 +414,32 @@ func hasCol(t reflect.Type, col string) bool {
 	return ok
 }
 
-func getString(v reflect.Value, col string) string {
+// isWhole reports whether the column holds whole numbers.
+func isWhole(t reflect.Type, col string) bool {
+	f, ok := fieldByCol(reflect.New(t).Elem(), col)
+	if !ok {
+		return false
+	}
+	ft := f.Type()
+	if ft.Kind() == reflect.Pointer {
+		ft = ft.Elem()
+	}
+	return ft.Kind() >= reflect.Int && ft.Kind() <= reflect.Uint64
+}
+
+// getString reads a column as text. A moment gives its day in UTC; see dayIn.
+func getString(v reflect.Value, col string) string { return textIn(v, col, time.UTC) }
+
+// dayIn is the date of t for someone in loc. A plain date is midnight UTC and
+// is the same day everywhere.
+func dayIn(t time.Time, loc *time.Location) string {
+	if u := t.UTC(); u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0 {
+		return u.Format("2006-01-02")
+	}
+	return t.In(loc).Format("2006-01-02")
+}
+
+func textIn(v reflect.Value, col string, loc *time.Location) string {
 	f, ok := fieldByCol(v, col)
 	if !ok {
 		return ""
@@ -304,7 +455,11 @@ func getString(v reflect.Value, col string) string {
 		if x.IsZero() {
 			return ""
 		}
-		return x.Format("2006-01-02")
+		return dayIn(x, loc)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'f', -1, 32)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
 	case bool:
 		if x {
 			return "1"
@@ -346,7 +501,7 @@ func assign(f reflect.Value, s string) error {
 			f.SetInt(0)
 			return nil
 		}
-		n, err := strconv.ParseInt(strings.ReplaceAll(s, ".", ""), 10, 64)
+		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			return err
 		}
@@ -359,7 +514,7 @@ func assign(f reflect.Value, s string) error {
 			f.SetFloat(0)
 			return nil
 		}
-		n, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64)
+		n, err := strconv.ParseFloat(s, 64)
 		if err != nil {
 			return err
 		}
@@ -394,4 +549,17 @@ func title(s string) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// atMidnight moves a plain date to midnight in loc.
+func atMidnight(v reflect.Value, loc *time.Location) {
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return
+		}
+		v = v.Elem()
+	}
+	if t, ok := v.Interface().(time.Time); ok && !t.IsZero() {
+		v.Set(reflect.ValueOf(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).UTC()))
+	}
 }

@@ -86,7 +86,7 @@
     if (el.__arves) return;
     el.__arves = true;
     var want = el.getAttribute("data-arves-event") || "*";
-    listen(el.getAttribute("data-arves-channel"), want, function (data, event) {
+    el.__arvesStop = listen(el.getAttribute("data-arves-channel"), want, function (data, event) {
       el.dispatchEvent(new CustomEvent("arves:" + event, { detail: data, bubbles: true }));
       var how = el.getAttribute("data-arves-swap");
       if (!how || typeof data !== "string") return;
@@ -102,11 +102,19 @@
     if (root.querySelectorAll) root.querySelectorAll("[data-arves-channel]").forEach(bind);
   }
 
+  // {{arves_navigate}} replaces the body: stop listening for the old one.
+  document.addEventListener("arvesnav:before-swap", function () {
+    document.body.querySelectorAll("[data-arves-channel]").forEach(function (el) {
+      if (el.__arvesStop) el.__arvesStop();
+      el.__arves = false;
+    });
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     scan(document);
     new MutationObserver(function (list) {
       list.forEach(function (m) { m.addedNodes.forEach(scan); });
-    }).observe(document.body, { childList: true, subtree: true });
+    }).observe(document.documentElement, { childList: true, subtree: true });
   });
 
   window.Arves = { listen: listen, presence: presence, send: send };

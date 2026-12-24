@@ -1,7 +1,7 @@
 /* ARVES Panel. Modern, calm, responsive. Accent and theme are CSS variables. */
 :root{--acc:79 70 229;--bg:#f6f7fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e8ebf2;--hover:#f1f4f9;--side:#fff;--danger:225 29 72;--ok:5 150 105;
   --shadow:0 1px 2px rgb(15 23 42/.04),0 10px 30px -14px rgb(15 23 42/.18);--r:16px;color-scheme:light}
-[data-accent=teal]{--acc:13 148 136}[data-accent=rose]{--acc:225 29 72}
+[data-accent=blue]{--acc:29 92 245}[data-accent=teal]{--acc:13 148 136}[data-accent=rose]{--acc:225 29 72}
 .dark{--bg:#0b1120;--card:#111827;--ink:#e5e7eb;--muted:#94a3b8;--line:#1f2937;--hover:#1a2234;--side:#0f172a;--shadow:0 1px 0 rgb(255 255 255/.04) inset,0 12px 30px -14px rgb(0 0 0/.7);color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
@@ -32,8 +32,8 @@ kbd{font:12px/1 ui-monospace,monospace;border:1px solid var(--line);border-radiu
 .i-sun{display:none}.dark .i-sun{display:block}.dark .i-moon{display:none}
 .accents{display:flex;gap:6px;padding:0 6px}
 .dot{width:22px;height:22px;border-radius:50%;border:0;cursor:pointer;outline-offset:2px}
-.dot.indigo{background:rgb(79 70 229)}.dot.teal{background:rgb(13 148 136)}.dot.rose{background:rgb(225 29 72)}
-[data-accent=indigo] .dot.indigo,[data-accent=teal] .dot.teal,[data-accent=rose] .dot.rose{outline:2px solid rgb(var(--acc))}
+.dot.indigo{background:rgb(79 70 229)}.dot.blue{background:rgb(29 92 245)}.dot.teal{background:rgb(13 148 136)}.dot.rose{background:rgb(225 29 72)}
+[data-accent=indigo] .dot.indigo,[data-accent=blue] .dot.blue,[data-accent=teal] .dot.teal,[data-accent=rose] .dot.rose{outline:2px solid rgb(var(--acc))}
 .content{padding:32px;max-width:1240px;width:100%;margin:0 auto;animation:fade .25s ease}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px;margin-bottom:24px}
@@ -97,6 +97,7 @@ select:focus,input:focus,textarea:focus{outline:0;border-color:rgb(var(--acc));b
 .pager div{display:flex;gap:8px}
 .back{display:inline-flex;align-items:center;gap:4px;color:var(--muted);height:36px;margin-bottom:6px}
 .form-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+.form-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px;align-items:start}
 .fields{display:grid;gap:18px}
 .fld{display:grid;gap:6px;font-weight:500;font-size:14px}
 .fld i{color:rgb(var(--danger));font-style:normal}
@@ -106,6 +107,12 @@ select:focus,input:focus,textarea:focus{outline:0;border-color:rgb(var(--acc));b
 .preview{max-width:180px;max-height:120px;border-radius:12px;border:1px solid var(--line)}
 .rm{display:flex;align-items:center;gap:6px;font-weight:400}
 .alert{padding:12px 14px;border-radius:12px;background:rgb(var(--danger)/.1);color:rgb(var(--danger));font-weight:500}
+.sec{font-size:17px;margin:10px 0 0;padding-top:18px;border-top:1px solid var(--line)}
+.sec:first-child{border:0;padding:0;margin:0}
+.note{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:16px}.note>div{flex:1 1 240px}.note p{margin:2px 0 0}
+.qr{width:220px;height:220px;max-width:100%;border-radius:12px;background:#fff;padding:8px}
+.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;font:600 15px/1.4 ui-monospace,monospace;list-style:none;margin:0;padding:0}
+.secret{font:600 15px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
 .money{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:var(--card);padding-left:12px}
 .money em{font-style:normal;color:var(--muted)}
 .money input{border:0!important;box-shadow:none!important;background:none!important;flex:1}

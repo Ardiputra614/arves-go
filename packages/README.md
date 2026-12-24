@@ -2,9 +2,32 @@
 
 Paket di folder ini tidak masuk inti framework. Setiap folder adalah modul Go sendiri, jadi app yang tidak memasangnya tidak ikut membawa kodenya.
 
-| Paket | Pasang | Saluran |
+| Paket | Pasang | Kegunaan |
 |---|---|---|
 | [telegram](telegram) | `arves install telegram` | `notify.Via("telegram")`, butuh `TELEGRAM_BOT_TOKEN` |
 | [whatsapp](whatsapp) | `arves install whatsapp` | `notify.Via("whatsapp")`, butuh `WHATSAPP_TOKEN` dan `WHATSAPP_PHONE_ID` |
+| [wagateway](wagateway) | `arves install wagateway` | `notify.Via("wagateway")` lewat wa-gateway sendiri, butuh `WA_GATEWAY_URL` dan `WA_GATEWAY_KEY` |
+| [payment](payment) | `arves install payment` | pembayaran lewat Tripay, Midtrans atau iPaymu, dipilih dengan `PAYMENT_GATEWAY` |
+
+## Pembayaran
+
+```go
+pay, err := payment.Default().Create(ctx, payment.Order{
+    ID: "INV-1", Amount: 50000, Item: "Kaos", Method: "qris",
+    Name: "Rina", Email: "rina@contoh.id",
+    NotifyURL: "https://toko.id/webhook/payment", ReturnURL: "https://toko.id/pesanan/INV-1",
+})
+// simpan pay.ID, lalu tampilkan pay.Code (nomor VA), pay.QR, atau arahkan ke pay.URL
+
+app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(r *router.Router) {
+    r.Post("/webhook/payment", payment.Webhook(payment.Default(), orders.Paid))
+})
+```
+
+- `payment.Webhook` menolak tanda tangan yang salah, menanyakan status aslinya ke gateway, dan memastikan pembayaran itu milik pesanan yang sama. Isi notifikasi tidak pernah dipercaya begitu saja.
+- Di `orders.Paid`, periksa `s.State == payment.Paid` dan `s.Covers(harga)` sebelum menyerahkan barang. Notifikasi bisa datang dua kali, jadi ubah pesanan hanya kalau masih menunggu.
+- Ganti gateway cukup lewat `PAYMENT_GATEWAY`. Pesanan lama tetap bisa dicek dengan `payment.Open("ipaymu")`.
+- **Daftar metode dan biaya Tripay:** `payment.TripayFromEnv().Channels(ctx)` memberi channel yang aktif di akunmu beserta logonya, `FeeMerchant` (dipotong dari kamu) dan `FeeCustomer` (ditambahkan Tripay ke tagihan pembeli). `payment.TripayCode("bca")` memberi kode Tripay-nya.
+- Key sandbox Tripay (`DEV-`) dan Midtrans (`SB-`) otomatis memakai alamat sandbox. Untuk iPaymu, atur `IPAYMU_IS_PRODUCTION`; kalau kosong mengikuti `APP_ENV=production`.
 
 `arves install` menambah paket ke `app/providers/providers.go` dan variabelnya ke `.env.example`. `arves remove telegram` melepasnya lagi.

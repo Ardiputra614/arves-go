@@ -50,7 +50,7 @@ type Config struct {
 	Title     string // shown in the sidebar; default APP_NAME
 	Path      string // default "/admin"
 	LoginPath string // where guests go; default "/login"
-	Accent    string // indigo (default), teal or rose
+	Accent    string // indigo (default), blue, teal or rose
 	Activity  bool   // record create, update and delete in panel_activities (see RegisterMigrations)
 	Strict    bool   // refuse actions without a rule, such as "products.delete"; use it when panel users differ in rights
 	// Disk keeps the files of FileInput and ImageInput. The default is the
@@ -58,7 +58,24 @@ type Config struct {
 	// storage.Local{Root: "public/uploads", BaseURL: "/uploads"} or S3 for
 	// files that visitors must see.
 	Disk storage.Disk
+	// LogoutPath is where the Keluar button posts to; default "/logout".
+	LogoutPath string
+	// Home is your own dashboard, for example "/admin/ringkasan". The panel
+	// then sends its first page there and shows no dashboard of its own.
+	Home string
+	// Changed runs after every change made in the panel, for example to empty
+	// a cache of what the public pages show.
+	Changed func(ctx context.Context) error
+	// Account adds a page where users change their own password and turn on
+	// two-factor login.
+	Account *Account
+	// Notices are shown on top of the dashboard, such as settings that still
+	// need filling in.
+	Notices func(c *web.Context) ([]Notice, error)
 }
+
+// Notice is a message on the dashboard with an optional link.
+type Notice struct{ Title, Text, Href, Action string }
 
 // Stat is a number card on the dashboard.
 type Stat struct {
@@ -100,6 +117,7 @@ type resource interface {
 type resInfo struct {
 	Slug, Label, Singular, Icon string
 	NoCreate                    bool
+	Href, Ability               string // links only
 }
 
 // New makes a panel for app.
@@ -112,6 +130,9 @@ func New(app *foundation.App, cfg Config) *Panel {
 	}
 	if cfg.LoginPath == "" {
 		cfg.LoginPath = "/login"
+	}
+	if cfg.LogoutPath == "" {
+		cfg.LogoutPath = "/logout"
 	}
 	if cfg.Accent == "" {
 		cfg.Accent = "indigo"
@@ -128,6 +149,65 @@ func New(app *foundation.App, cfg Config) *Panel {
 	return p
 }
 
+// Link is a menu item that opens a page of your own.
+type Link struct {
+	Label, Href, Icon string
+	// Ability hides the link from users who may not open the page; "" shows
+	// it to everyone in the panel. The page itself must check as well.
+	Ability string
+}
+
+// AddLink adds a page of your own to the menu, between the resources in the
+// order they are added.
+func (p *Panel) AddLink(l Link) { p.resources = append(p.resources, link(l)) }
+
+type link Link
+
+func (l link) info() resInfo {
+	return resInfo{Label: l.Label, Icon: l.Icon, Href: l.Href, Ability: l.Ability, NoCreate: true}
+}
+func (l link) mount(*router.Router, *Panel) {}
+
+// MenuItem is one item of the panel's menu.
+type MenuItem struct {
+	Href, Label, Icon string
+	Active            bool
+}
+
+// Menu lists the items this user may open, so pages of your own can show the
+// same menu as the panel.
+func (p *Panel) Menu(c *web.Context) []MenuItem {
+	home := p.cfg.Path
+	if p.cfg.Home != "" {
+		home = p.cfg.Home
+	}
+	items := []MenuItem{{Href: home, Label: "Dasbor", Icon: "dashboard"}}
+	for _, r := range p.resources {
+		i := r.info()
+		if i.Href == "" {
+			i.Href, i.Ability = p.cfg.Path+"/"+i.Slug, i.Slug+".view"
+		}
+		if i.Ability == "" || allowed(c, i.Ability) {
+			items = append(items, MenuItem{Href: i.Href, Label: i.Label, Icon: i.Icon})
+		}
+	}
+	if p.cfg.Account != nil {
+		items = append(items, MenuItem{Href: p.cfg.Path + "/account", Label: "Akun", Icon: "user"})
+	}
+	// The longest match wins: /admin/blog/comments is not /admin/blog.
+	on, path := -1, c.Request.URL.Path
+	for i, it := range items {
+		below := it.Href != p.cfg.Path && strings.HasPrefix(path, it.Href+"/")
+		if (path == it.Href || below) && (on < 0 || len(it.Href) > len(items[on].Href)) {
+			on = i
+		}
+	}
+	if on >= 0 {
+		items[on].Active = true
+	}
+	return items
+}
+
 // AddStat adds a number card to the dashboard.
 func (p *Panel) AddStat(s Stat) { p.stats = append(p.stats, s) }
 
@@ -135,8 +215,23 @@ func (p *Panel) AddStat(s Stat) { p.stats = append(p.stats, s) }
 func (p *Panel) AddChart(c Chart) { p.charts = append(p.charts, c) }
 
 // Mount registers the panel routes on the app router.
-func (p *Panel) Mount() {
-	r := p.App.Router
+func (p *Panel) Mount() { p.MountOn(p.App.Router) }
+
+func (p *Panel) changed(ctx context.Context) error {
+	if p.cfg.Changed == nil {
+		return nil
+	}
+	return p.cfg.Changed(ctx)
+}
+
+// MountOn registers the panel routes on r, a group with middleware the panel
+// needs as well, such as auth.Track:
+//
+//	app.Router.Group("", func(r *router.Router) {
+//	    r.Use(auth.Track(app.DB))
+//	    p.MountOn(r)
+//	})
+func (p *Panel) MountOn(r *router.Router) {
 	assets, _ := fs.Sub(files, "assets")
 	r.Static(p.cfg.Path+"/assets", assets)
 	r.Group(p.cfg.Path, func(g *router.Router) {
@@ -144,6 +239,9 @@ func (p *Panel) Mount() {
 		g.Get("/", p.dashboard).Name("panel.dashboard")
 		if p.cfg.Disk == nil {
 			g.Get("/files/*", p.file)
+		}
+		if p.cfg.Account != nil {
+			p.cfg.Account.mount(g, p)
 		}
 		for _, res := range p.resources {
 			res.mount(g, p)
@@ -206,27 +304,17 @@ func (p *Panel) warnOpen() {
 	}
 }
 
-type navItem struct {
-	Href, Label, Icon string
-	Active            bool
-}
-
 type paletteItem struct{ Href, Label, Icon string }
 
 func (p *Panel) page(c *web.Context, name string, data web.Map) error {
-	cur := strings.TrimPrefix(c.Request.URL.Path, p.cfg.Path)
-	nav := []navItem{{Href: p.cfg.Path, Label: "Dasbor", Icon: "dashboard", Active: cur == "" || cur == "/"}}
-	palette := []paletteItem{{p.cfg.Path, "Buka Dasbor", "dashboard"}}
+	nav := p.Menu(c)
+	var palette []paletteItem
+	for _, it := range nav {
+		palette = append(palette, paletteItem{it.Href, "Buka " + it.Label, it.Icon})
+	}
 	for _, r := range p.resources {
-		i := r.info()
-		if !allowed(c, i.Slug+".view") {
-			continue
-		}
-		href := p.cfg.Path + "/" + i.Slug
-		nav = append(nav, navItem{href, i.Label, i.Icon, strings.HasPrefix(cur, "/"+i.Slug)})
-		palette = append(palette, paletteItem{href, "Buka " + i.Label, i.Icon})
-		if !i.NoCreate && allowed(c, i.Slug+".create") {
-			palette = append(palette, paletteItem{href + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
+		if i := r.info(); !i.NoCreate && allowed(c, i.Slug+".view") && allowed(c, i.Slug+".create") {
+			palette = append(palette, paletteItem{p.cfg.Path + "/" + i.Slug + "/create", "Tambah " + strings.ToLower(i.Singular), "plus"})
 		}
 	}
 	data["Panel"] = p.cfg
@@ -246,6 +334,7 @@ func (p *Panel) page(c *web.Context, name string, data web.Map) error {
 	}
 	c.SetHeader("Content-Type", "text/html; charset=utf-8")
 	c.SetHeader("Cache-Control", "no-store")
+	c.SetHeader("X-Robots-Tag", "noindex, nofollow")
 	c.Response.WriteHeader(c.StatusCode())
 	_, err := c.Response.Write([]byte(b.String()))
 	return err
@@ -264,6 +353,9 @@ type chartView struct {
 }
 
 func (p *Panel) dashboard(c *web.Context) error {
+	if p.cfg.Home != "" {
+		return c.Redirect(p.cfg.Home)
+	}
 	ctx := c.Context()
 	var stats []statView
 	for _, s := range p.stats {
@@ -289,7 +381,24 @@ func (p *Panel) dashboard(c *web.Context) error {
 	if p.cfg.Activity && p.App.DB != nil {
 		acts, _ = database.For[Activity](p.App.DB).OrderBy("-id").Limit(8).Get(ctx)
 	}
-	return p.page(c, "dashboard", web.Map{"Title": "Dasbor", "Stats": stats, "Charts": charts, "Activity": acts})
+	var notices []Notice
+	if p.cfg.Account != nil {
+		on, err := auth.TwoFactorOn(ctx, p.App.DB, auth.ID(c))
+		if err != nil {
+			return err
+		}
+		if !on {
+			notices = append(notices, Notice{"Amankan akun ini", "Akun ini belum memakai verifikasi dua langkah, jadi siapa pun yang tahu password bisa masuk.", p.cfg.Path + "/account", "Nyalakan sekarang"})
+		}
+	}
+	if p.cfg.Notices != nil {
+		more, err := p.cfg.Notices(c)
+		if err != nil {
+			return err
+		}
+		notices = append(notices, more...)
+	}
+	return p.page(c, "dashboard", web.Map{"Title": "Dasbor", "Notices": notices, "ShowActivity": p.cfg.Activity, "Stats": stats, "Charts": charts, "Activity": acts})
 }
 
 // bars lays a chart out in a 600x220 SVG box.

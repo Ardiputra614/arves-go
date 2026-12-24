@@ -54,7 +54,7 @@ errs.Exit(app.Run())
 
 | Bagian | Isi |
 |---|---|
-| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT, APP_KEY wajib di production). |
+| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT atau PORT, APP_KEY wajib di production). |
 | `router` | Route per method, route bernama, `URL(name, params...)`, group, static file, 404 dan 405 rapi. Nama rute ganda ketahuan saat start, lengkap dengan file dan baris. |
 | `web` | `Context`: `Param`, `Query`, `Form`, `View`, `JSON`, `Text`, `Redirect` (hanya ke path lokal, aman dari open redirect), dukungan htmx (`IsHTMX`, `HX-Redirect`). |
 | `view` | Layout, komponen, halaman dari `resources/views`. Data otomatis di-escape. Helper `asset`, `route`, `rupiah`, `date`, `datetime`, `dict`, `upper`, `lower`; tambah sendiri lewat `foundation.Options{Funcs: template.FuncMap{...}}`. Reload otomatis saat local. |
@@ -149,9 +149,22 @@ items, next, err := q.CursorPaginate(ctx, 0, 50) // cepat untuk tabel besar
 err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
 ```
 
+Hitungan dan perubahan angka langsung di database:
+
+```go
+total, err := q.Where("status", "lunas").Sum(ctx, "total")   // juga Avg, Min, Max; tanpa baris hasilnya 0
+perStatus, err := q.CountBy(ctx, "status")                   // map: status -> jumlah
+n, err := q.Where("id", id).Where("stock", ">", 0).Increment(ctx, "stock", -1) // n == 0: stok habis
+taken, err := database.Taken[Product](ctx, app.DB, "slug", in.Slug, p.ID)      // slug dipakai baris lain?
+rows, err := app.DB.Query(ctx, "SELECT ... WHERE status = ?", "lunas")         // ? berlaku di semua database
+```
+
+`Increment` aman untuk banyak request bersamaan. `Taken` untuk pesan yang ramah; index unik di kolomnya tetap wajib. SQL mentah yang memakai operator `?` milik PostgreSQL ditulis dengan `$1`, bukan `?`.
+
 - Semua nilai dikirim sebagai parameter, dan nama kolom dicek, jadi aman dari SQL injection.
 - `With(...)` memuat relasi dengan satu query per relasi, bukan satu per baris. Saat `APP_DEBUG=true`, query yang sama yang berjalan 5 kali atau lebih dalam satu request dicatat sebagai peringatan `ARV-DB-N1`.
-- Waktu disimpan dalam UTC dan ditampilkan sesuai `APP_TIMEZONE` lewat helper `date` dan `datetime`.
+- Waktu disimpan dalam UTC dan ditampilkan sesuai `APP_TIMEZONE` lewat helper `date` (5 Agu 2026), `date_long` (5 Agustus 2026) dan `datetime`; nama bulan mengikuti `APP_LANG`.
+- Jam milik database (`CURRENT_TIMESTAMP`, trigger, `ON UPDATE`) juga UTC di PostgreSQL, MySQL dan MariaDB. Untuk zona lain, tulis `timezone=` atau `time_zone=` sendiri di `DB_DSN`.
 
 ### CRUD banyak data sekaligus
 
@@ -217,6 +230,8 @@ if ok, err := s.HasTable("users"); err != nil || ok {
     return err
 }
 ```
+
+Untuk kolom dan index ada `s.HasColumn("users", "phone")` dan `s.HasIndex("users", "users_email_unique")`.
 
 **Data lama berjam lokal (misalnya WIB).** ARVES GO menyimpan waktu dalam UTC. Pindahkan data lama sekali saja:
 
@@ -345,8 +360,25 @@ return c.View("home", web.Map{"Title": "Toko", "Public": true})
 
 Kalau respons itu ternyata membawa cookie atau token, framework mengubahnya jadi `private` supaya tidak tersimpan di cache bersama. Untuk sekadar membaca sesi tanpa membuat cookie, pakai `web.PeekSession(c.Context())`. Jangan cache bersama halaman yang isinya berbeda per pengguna (nama, keranjang).
 
+### Webhook dan API publik
+
+Webhook dan API yang dipanggil server lain tidak punya token CSRF. Daftarkan lewat `app.Stateless`: tanpa sesi, tanpa cookie, tanpa cek CSRF, tetapi tetap dengan log, header keamanan, batas body dan IP asli pengunjung.
+
+```go
+app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(g *router.Router) {
+    g.Post("/webhook/pembayaran", hooks.Payment).Name("webhook.payment")
+})
+```
+
+- Pemeriksaan pengirim tetap tugasmu: tanda tangan untuk webhook, `auth.Bearer` untuk API.
+- `InMaintenance: true` membuat rute tetap jalan saat `arves down`, supaya pemberitahuan pembayaran tidak hilang.
+- API yang juga dipanggil halaman sendiri di alamat yang sama: isi `Only: web.NoSession`. Browser yang membawa cookie sesi masuk ke rute biasa dan tetap dicek CSRF.
+
 ### Lainnya
 
+- **HTML dari editor:** `htmlclean.Policy{Site: app.Config.URL}.HTML(post.Body)` menyisakan tag dan atribut di daftar izin saja; script, style, iframe, form dan SVG dibuang. `htmlclean.Text(post.Body, 160)` untuk cuplikan. Simpan isi aslinya, bersihkan saat ditampilkan.
+- **CSP per grup:** `g.Use(middleware.AllowCSP("img-src https:"))` menambah izin untuk sebagian halaman saja.
+- **Aturan `slug`:** hanya huruf kecil, angka dan tanda hubung.
 - **Rate limit:** `r.Use(middleware.RateLimit(5, time.Minute, nil))`, jawab 429 dengan `Retry-After`. Disimpan di memori per server, IPv6 dihitung per /64.
 - **Upload aman:** `name, err := c.SaveUpload("photo", "storage/uploads", web.UploadRules{Types: []string{"image/png", "image/jpeg"}})` mengecek isi file asli, ukuran, dan memberi nama acak.
 - **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
@@ -443,6 +475,13 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 
 ### Lainnya
 
+- **Situs publik:** `app.Wrap(middleware.Compress, middleware.OneHost(app.Config.URL), middleware.TrimSlash())` untuk gzip, mengarahkan `www` ke satu alamat, dan membuang garis miring akhir. Pengalihannya tidak pernah keluar dari situs. Lepas `Compress` kalau proxy di depan sudah mengompres.
+- **Berkas di akar situs:** `r.File("/favicon.ico", public, "favicon.ico")`. Upload untuk pengunjung: `r.Mount("/uploads", http.StripPrefix("/uploads", storage.Local{Root: "storage/uploads"}.Public()))`; gambar, video, audio dan PDF dibuka di browser, selain itu (termasuk SVG dan HTML) selalu diunduh.
+- **Data terstruktur dan RSS:** `seo.JSONLD(map[string]any{"@type": "Product", ...})`, `seo.Breadcrumbs(...)`, `seo.RSS(...)`, dan `seo.Slug("Kopi Susu")`.
+- **Hapus cache per kelompok:** `produk := cache.NewGroup(app.Cache, "produk")`, pakai seperti cache biasa, lalu `produk.Flush(ctx)` setelah data berubah. Dengan Redis berlaku untuk semua server.
+- **Jadwal di proses web:** `app.ScheduleInWeb = true` atau `SCHEDULE_IN_WEB=true`, tanpa `arves schedule:work` terpisah. Banyak server: tetap pakai `Schedule.UseLock` dan `.OnOneServer()`.
+- **Saat server berhenti:** `app.OnStop(fn)` jalan setelah request dan jadwal terakhir selesai, sebelum database ditutup (paling lama 30 detik).
+- **Password lewat perintah:** `foundation.AskPassword("Password admin", "ADMIN_PASSWORD")` bertanya dua kali tanpa menampilkannya, atau membaca environment.
 - **SEO:** `web.Map{"SEO": seo.Meta{Title, Description, Canonical, Image}}` dan `{{seo_tags .}}` di layout; `seo.Sitemap(...)` dan `seo.Robots(...)` (robots menolak semua crawler di luar production).
 - **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak, termasuk lewat symlink di dalam folder (memakai `os.Root`). File ditulis lengkap dulu baru dipindah, izinnya 0640, dan `URL` meng-escape nama.
 - **Notifikasi:** `notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Database(app.DB))`, daftar belum dibaca dengan `notify.Unread`.
@@ -779,6 +818,9 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
+- `foundation/stateless.go` rute tanpa sesi dan CSRF (webhook, API publik); `foundation/app.go` `Wrap`, `OnStop`, `ScheduleInWeb`; `foundation/password.go` `AskPassword`.
+- `middleware/site.go` `TrimSlash`, `OneHost`, `Compress`; `middleware/csp.go` `AllowCSP`. Pengalihan apa pun wajib tetap di situs sendiri (tes di `middleware/site_test.go`).
+- `htmlclean` pembersih HTML editor dengan daftar izin; tambah tag hanya kalau tidak bisa menjalankan script. `storage/public.go` menyajikan upload; `cache/group.go` hapus per kelompok; `seo/content.go` JSON-LD, RSS, slug; `database/aggregate.go`, `database/unique.go`, `database/utcsession.go`.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.
 - `cmd/arves/tools.go` check, doctor, build, context, make:doc, install react|vue.
@@ -811,6 +853,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Audit tahap 3 (kunci scheduler `Locker`/`DatabaseLock`/`RedisLock`, `OnOneServer`, `LockFor`, shutdown dan panic di scheduler): PR #19 (`audit-3-queue`). Tes kunci database ada di `database/schedulelock_test.go` supaya jalan di semua database CI.
 - `arves new <nama> [--module path]`: proyek baru memakai nama milik user di folder, module, import, `APP_NAME`, judul dan README; framework hanya dependency. Jangan menulis nama ARVES GO di halaman yang dilihat pengunjung app. Tes: `TestNewProjectUsesItsOwnName`.
 - Putaran 11 (Bind JSON, `Scope` Panel, batas login per akun, sesi bisa dicabut sebagai bawaan): branch `putaran-11-temuan-audit`, perubahan perilaku di docs/upgrade.md.
+- Putaran 8 fitur untuk situs dan webhook (lihat docs/upgrade.md): branch `putaran-8-fitur-app`, di atas putaran 7.
 - Putaran 7 keamanan akun (`auth.Active`, `app.MailLater` di `foundation/mail.go`, aturan `maxbytes`, `make:auth` memasang `auth.Track`, 2FA siap pakai di `auth/twofactor.go`): branch `putaran-7-akun`, laporan di docs/audit-2026-12.md bagian Putaran 7.
 - Putaran 6 production hardening (isolasi tenant queue/cache/storage/realtime, `WhereRaw` dijaga, audit lintas tenant, scope token, sesi bisa dicabut, rate limit dan presence Redis, restore MySQL staging, health/metrics, cek config): branch `improve/production-hardening`, laporan di docs/audit-2026-12.md bagian Putaran 6, ringkasan docs/production-hardening.md.
 - Putaran 5 produksi (`middleware.IsHTTPS`, cookie maintenance `Secure` di belakang proxy): PR #24.
@@ -913,7 +956,7 @@ ARVES GO adalah kumpulan paket Go kecil. Aplikasi memakai yang dibutuhkan saja; 
 | `foundation` | merakit semua, perintah app, jalan dan berhenti rapi |
 | `database`, `database/migrate`, `database/seed` | koneksi, query builder `For[T]`, relasi, migrasi |
 | `tenant` | tenant dari subdomain/header, dipakai ORM, queue, cache, storage |
-| `auth`, `secure`, `validate`, `safehttp` | login, token, 2FA, enkripsi, validasi, HTTP keluar anti SSRF |
+| `auth`, `secure`, `validate`, `safehttp`, `htmlclean` | login, token, 2FA, enkripsi, validasi, HTTP keluar anti SSRF, pembersih HTML |
 | `queue`, `schedule`, `backup` | job latar, jadwal, backup dan restore |
 | `cache`, `storage`, `mail`, `notify`, `realtime`, `redis` | layanan pendukung; Redis opsional |
 | `panel`, `api`, `oauth` | ARVES Panel, resource API dan OpenAPI, login Google/GitHub |
@@ -1355,12 +1398,12 @@ Set the project up as a Go app:
 |---|---|
 | Preset | Go (detected from `go.mod`); ARVEDEPLOY builds and starts the binary itself |
 | Health check | `/readyz` (not `/healthz`, which passes before the database is ready) |
-| Environment | the settings above, plus `DB_MIGRATE_ON_START=true` and `APP_PORT=${PORT}` |
+| Environment | the settings above, plus `DB_MIGRATE_ON_START=true`. Leave `APP_PORT` out |
 
 ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
 database up to date when the new release starts. It gives every release its
-own port in `PORT`; `APP_PORT=${PORT}` passes it on. The old release keeps
-serving until the new one passes `/readyz`, then it gets SIGTERM after a
+own port in `PORT`, which the app uses when `APP_PORT` is empty. The old
+release keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
 short drain: let `Run` (or your own serve function) return, and let `main`
 end, so the process exits.
 
@@ -2148,3 +2191,13 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Panel menulis satu peringatan di log untuk aksi tanpa aturan izin. | Perilaku izin tidak berubah. | Definisikan aturannya, atau `panel.Config{Strict: true}` untuk menolak. |
 | `arves make:auth` membatasi password salah per akun (`auth.NewGuard`) dan konfirmasi password per pengguna. | Hanya app baru. | App lama: pasang di controller login seperti contoh di README. |
 | Fitur baru opsional: `auth.NewGuard`, `middleware.MemoryRateStore`, `middleware.RateClearer`, `Query.Grouped`, `DB.Primary`, `panel.Config.Strict`. | Tidak ada sampai dipakai. | Lihat README. |
+
+## Fitur untuk situs dan webhook (Desember 2026, putaran 8)
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Koneksi PostgreSQL, MySQL dan MariaDB memakai zona waktu UTC. | Jam yang diisi database sendiri (`CURRENT_TIMESTAMP`, trigger) sekarang UTC, sama dengan jam dari app. Kolom MySQL bertipe `TIMESTAMP` buatan app lama dibaca dalam UTC; kolom dari migrasi ARVES GO (`DATETIME`) tidak berubah. | Untuk tetap memakai zona lama, tulis `timezone=Asia/Jakarta` (PostgreSQL) atau `time_zone=%27%2B07%3A00%27` (MySQL) di `DB_DSN`. |
+| `?` di `DB.Exec` dan `DB.Query` diganti tanda milik database. | SQL mentah yang memakai `?` sebagai operator JSON PostgreSQL bersama nilai. | Pakai `$1` untuk nilainya; SQL yang memuat `$1` tidak diubah. |
+| Helper `date` dan `datetime` memakai nama bulan Indonesia saat `APP_LANG=id`. | "Aug" menjadi "Agu", "Dec" menjadi "Des". | Tidak ada. |
+| `PORT` dipakai kalau `APP_PORT` kosong. | Hanya di server yang mengisi `PORT` tanpa `APP_PORT`. | Tidak ada. |
+| Fitur baru opsional: `app.Stateless`, `app.Wrap`, `app.OnStop`, `app.ScheduleInWeb`, `Router.File`, `middleware.TrimSlash`/`OneHost`/`Compress`/`AllowCSP`, `storage.Local.Public`, `htmlclean`, `cache.NewGroup`, `seo.JSONLD`/`Breadcrumbs`/`RSS`/`Slug`, `Sum`/`Avg`/`Min`/`Max`/`CountBy`/`Increment`, `database.Taken`, `HasColumn`/`HasIndex`, aturan `slug`, `foundation.AskPassword`. | Tidak ada sampai dipakai. | Lihat README. |

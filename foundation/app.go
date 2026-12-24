@@ -89,6 +89,10 @@ type App struct {
 	Queue queue.Queue
 	// Hub pushes realtime events to open pages.
 	Hub *realtime.Hub
+	// ScheduleInWeb runs the scheduled tasks inside Run. The environment
+	// variable SCHEDULE_IN_WEB wins over it.
+	ScheduleInWeb bool
+
 	// Schedule runs tasks at set times with `arves schedule:work`.
 	Schedule *schedule.Scheduler
 
@@ -96,8 +100,12 @@ type App struct {
 	// it is served on /metrics, see middleware.Metrics.
 	Metrics *middleware.Metrics
 
-	commands map[string]Command
-	health   *healthChecks
+	commands  map[string]Command
+	health    *healthChecks
+	wraps     []func(http.Handler) http.Handler
+	onStop    []func(ctx context.Context) error
+	stateless []stateless
+	cors      func(http.Handler) http.Handler
 }
 
 // Command is a custom command run with `go run . name args...`.
@@ -174,7 +182,7 @@ func New(cfg config.App, opt Options) (*App, error) {
 	}
 	r.Use(middleware.TrustProxies(strings.Split(proxies, ",")...), middleware.RequestID, middleware.Logger(log),
 		middleware.SecureHeaders(cfg.IsProduction(), csp), middleware.BodyLimit(limit),
-		middleware.Maintenance(MaintenanceFile))
+		a.serveStateless, middleware.Maintenance(MaintenanceFile))
 	key := cfg.Key
 	if key == "" {
 		key = secure.RandomToken(32)
@@ -220,7 +228,8 @@ func New(cfg config.App, opt Options) (*App, error) {
 	a.registerMailJob()
 
 	if opt.CORS != nil {
-		r.Use(middleware.CORS(*opt.CORS))
+		a.cors = middleware.CORS(*opt.CORS)
+		r.Use(a.cors)
 	}
 	if opt.Public != nil {
 		r.Static("/assets", opt.Public)
@@ -238,6 +247,20 @@ func New(cfg config.App, opt Options) (*App, error) {
 		r.Mount("/metrics", a.Metrics.Handler(os.Getenv("METRICS_TOKEN")))
 	}
 	return a, nil
+}
+
+func (a *App) runOnStop() (err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, fn := range a.onStop {
+		if e := fn(ctx); e != nil {
+			a.Logger.Error("stopping", "error", e)
+			if err == nil {
+				err = e
+			}
+		}
+	}
+	return err
 }
 
 // Signed is middleware that only lets through URLs made by a.Keys.SignURL
@@ -263,26 +286,46 @@ func (a *App) Command(name string, fn Command) {
 	a.commands[name] = fn
 }
 
-// Handler returns the app as an http.Handler, handy for tests.
-func (a *App) Handler() http.Handler { return a.Router }
+// Handler returns the app as an http.Handler, with everything added by Wrap.
+// Run serves this; tests use it too.
+func (a *App) Handler() http.Handler {
+	h := http.Handler(a.Router)
+	for i := len(a.wraps) - 1; i >= 0; i-- {
+		h = a.wraps[i](h)
+	}
+	return h
+}
+
+// Wrap puts middleware around the whole app, before the URL is matched. Use
+// it for what must see every request or may change its URL, such as
+// middleware.Compress, middleware.TrimSlash and middleware.OneHost. The first
+// one added runs first. Middleware for some pages belongs in a route group.
+func (a *App) Wrap(mw ...func(http.Handler) http.Handler) { a.wraps = append(a.wraps, mw...) }
+
+// OnStop runs fn when the server stops: after the last request and the
+// scheduled tasks, before the database closes. Use it to finish work that
+// runs in the background. All functions together get 30 seconds.
+func (a *App) OnStop(fn func(ctx context.Context) error) { a.onStop = append(a.onStop, fn) }
 
 // Run starts the server on APP_PORT and stops cleanly on Ctrl+C or SIGTERM,
 // letting running requests finish for up to 10 seconds.
-func (a *App) Run() error {
+func (a *App) Run() error { return a.run(context.Background()) }
+
+func (a *App) run(parent context.Context) error {
 	if err := a.Router.Err(); err != nil {
 		return err
 	}
 	addr := net.JoinHostPort("", strconv.Itoa(a.Config.Port))
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           a.Router,
+		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := a.MigrateOnStart(ctx); err != nil {
 		return err
@@ -299,6 +342,21 @@ func (a *App) Run() error {
 		}
 	}
 
+	// SCHEDULE_IN_WEB=true runs the scheduled tasks in this process, for apps
+	// without a separate `arves schedule:work`. Several servers? Use
+	// Schedule.UseLock and OnOneServer, so each task runs once.
+	scheduled := make(chan struct{})
+	if config.Bool("SCHEDULE_IN_WEB", a.ScheduleInWeb) {
+		go func() {
+			defer close(scheduled)
+			if err := a.Schedule.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				a.Logger.Error("the schedule stopped", "error", err)
+			}
+		}()
+	} else {
+		close(scheduled)
+	}
+
 	fail := make(chan error, 1)
 	go func() {
 		a.Logger.Info(fmt.Sprintf("%s running at http://localhost%s", a.Config.Name, addr), "env", a.Config.Env)
@@ -308,6 +366,8 @@ func (a *App) Run() error {
 	}()
 	select {
 	case err := <-fail:
+		stop()
+		<-scheduled
 		return err
 	case <-ctx.Done():
 	}
@@ -316,6 +376,10 @@ func (a *App) Run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err := srv.Shutdown(shutdown)
+	<-scheduled
+	if herr := a.runOnStop(); err == nil {
+		err = herr
+	}
 	if a.DB != nil {
 		if cerr := a.DB.Close(); err == nil {
 			err = cerr

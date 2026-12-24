@@ -216,13 +216,19 @@ func (e *Engine) funcs() template.FuncMap {
 			if t.IsZero() {
 				return ""
 			}
-			return t.In(loc).Format("2 Jan 2006")
+			return Date(t.In(loc), errs.Lang(), false)
 		},
 		"datetime": func(t time.Time) string {
 			if t.IsZero() {
 				return ""
 			}
-			return t.In(loc).Format("2 Jan 2006 15:04")
+			return Date(t.In(loc), errs.Lang(), false) + t.In(loc).Format(" 15:04")
+		},
+		"date_long": func(t time.Time) string {
+			if t.IsZero() {
+				return ""
+			}
+			return Date(t.In(loc), errs.Lang(), true)
 		},
 		"dict":           Dict,
 		"vite":           e.vite,

@@ -161,6 +161,13 @@ func (m *Memory) evictOne(now time.Time) bool {
 // for ttl and returns it. Errors from fn are not cached.
 func Remember[T any](ctx context.Context, s Store, key string, ttl time.Duration, fn func() (T, error)) (T, error) {
 	var v T
+	if g, ok := s.(*Group); ok { // read and write under the same version
+		p, err := g.at(ctx)
+		if err != nil {
+			return fn()
+		}
+		s = p
+	}
 	if b, ok, err := s.Get(ctx, key); err == nil && ok && json.Unmarshal(b, &v) == nil {
 		return v, nil
 	}

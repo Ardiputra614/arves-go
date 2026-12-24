@@ -158,17 +158,20 @@ err = q.Chunk(ctx, 1000, func(batch []Product) error { return nil })
 ```go
 n, err := q.CreateMany(ctx, rows)  // dipecah per batch sesuai batas parameter tiap database, dalam satu transaksi
 n, err = q.Where("category_id", 2).Update(ctx, map[string]any{"price": 0}) // update massal
+n, err = q.UpdateMany(ctx, map[int64]map[string]any{1: {"price": 1500}, 2: {"price": 2750}}) // nilai beda tiap baris, per ID
 n, err = q.Where("stock", 0).Delete(ctx)                                    // hapus massal (soft jika model SoftDeletes)
 q.Where("toko", 1).OrWhere("toko", 2).Grouped().Where("id", id)              // (toko = 1 OR toko = 2) AND id = ...
 n, err = q.Upsert(ctx, rows, []string{"sku"}, []string{"name", "price"})    // ON CONFLICT / ON DUPLICATE KEY / MERGE (SQL Server)
 report, err := database.Bulk(ctx, app.DB, rows, validate, database.BulkOptions{}) // untuk POST /api/v1/products/bulk
 ```
 
+Jangan menyimpan banyak baris satu per satu di dalam loop: tiap `Update` adalah satu perjalanan ke database, dan bila databasenya jauh dari server, seribu baris bisa memakan beberapa menit. `UpdateMany` mengirimnya sebagai satu perintah per 500 baris dalam satu transaksi.
+
 Untuk model dengan soft delete, `Upsert` di PostgreSQL dan SQLite memakai target `ON CONFLICT (...) WHERE deleted_at IS NULL`, jadi cocok dengan index `UniqueActive` maupun `Unique` biasa. Di SQL Server, `Upsert` memakai `MERGE ... WITH (HOLDLOCK)` dengan syarat yang sama.
 
 ### Tahu saat data berubah
 
-`app.DB.OnChange(func(ctx context.Context, c database.Change) { ... })` dipanggil setelah setiap `Create`, `CreateMany`, `Upsert`, `Save`, `Update`, `Delete`, `Restore` dan `ForceDelete`. Di dalam transaksi, ia baru dipanggil setelah commit, dan tidak dipanggil saat rollback. `Change` berisi tabel, aksi (`created`, `saved`, `updated`, `deleted`, `restored`), jumlah baris, dan ID untuk `Create`/`Save`.
+`app.DB.OnChange(func(ctx context.Context, c database.Change) { ... })` dipanggil setelah setiap `Create`, `CreateMany`, `Upsert`, `Save`, `Update`, `UpdateMany`, `Delete`, `Restore` dan `ForceDelete`. Di dalam transaksi, ia baru dipanggil setelah commit, dan tidak dipanggil saat rollback. `Change` berisi tabel, aksi (`created`, `saved`, `updated`, `deleted`, `restored`), jumlah baris, dan ID untuk `Create`/`Save`.
 
 `database.Bulk` memvalidasi tiap baris, menyimpan yang valid dalam satu transaksi, dan mengembalikan laporan JSON `{received, saved, failed: [{index, error}]}`. Pakai `AllOrNothing: true` supaya tidak ada yang disimpan jika satu baris gagal.
 
@@ -1549,6 +1552,7 @@ Model yang menanam `database.BelongsToTenant` (id angka) atau `database.BelongsT
 |---|---|
 | `Get`, `First`, `Find`, `Count`, `Paginate`, `Chunk`, `CursorPaginate` | Hanya baris tenant di context. `OrWhere` dan `WhereRaw` tetap di dalam tanda kurung yang di-AND dengan kondisi tenant. |
 | `Create`, `CreateMany`, `Bulk` | `tenant_id` diisi dari context; baris yang menyebut tenant lain ditolak (ARV-DB-018). |
+| `UpdateMany` | Hanya baris tenant di context yang berubah; `tenant_id` tidak boleh diubah (ARV-DB-018). |
 | `Save` | Ditolak kalau baris milik tenant lain; `WHERE` juga memuat `tenant_id`. |
 | `Update`, `Delete`, `ForceDelete`, `Restore` | Hanya baris tenant itu; `Update` yang mengubah `tenant_id` ditolak. |
 | `Upsert` | Wajib `tenant_id` di kolom unik (ARV-DB-019). |

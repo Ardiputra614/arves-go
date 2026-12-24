@@ -20,7 +20,8 @@ type changeHooks struct {
 }
 
 // OnChange runs fn after every write through the query builder: Create,
-// CreateMany, Upsert, Save, Update, Delete, Restore and ForceDelete. Inside a
+// CreateMany, Upsert, Save, Update, UpdateMany,
+// Delete, Restore and ForceDelete. Inside a
 // Transaction, fn runs only after the commit, and not at all on rollback.
 // Raw Exec calls are not seen. Keep fn quick; it runs in the request.
 //

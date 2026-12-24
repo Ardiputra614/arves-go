@@ -283,6 +283,10 @@ Perintah database dan rute dijalankan lewat app itu sendiri (`go run . migrate`)
 
 Proyek baru mengambil framework dari branch `main` (atau versi di `ARVES_VERSION`). Untuk mengembangkan framework secara lokal: `arves new toko --framework ../arves-go`.
 
+## Pindah halaman tanpa muat ulang
+
+Tambahkan `{{arves_navigate}}` di `<head>` layout dan halaman terasa seperti aplikasi: klik link dan form `GET` berpindah tanpa muat ulang, dengan garis loading dan perpindahan halus. Server tetap mengirim HTML lengkap (SEO tidak berubah), dan form `POST`, link luar serta halaman berlayout lain tetap dimuat penuh. Detail: [docs/navigasi.md](docs/navigasi.md).
+
 ## Form dan keamanan (tahap 4)
 
 ### Validasi

@@ -1,0 +1,37 @@
+/* ARVES GO navigasi: garis loading dan perpindahan halaman yang halus.
+   Warna garis bisa diganti di CSS aplikasi: :root { --arves-bar: #e11d48; } */
+
+/* Muat penuh (form POST, pengalihan) juga memudar halus di browser yang
+   mendukung, selama halaman tujuan memakai file ini. */
+@view-transition { navigation: auto; }
+
+#arves-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483647;
+  width: 0;
+  height: 3px;
+  background: var(--arves-bar, #3b82f6);
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.3s ease, opacity 0.3s ease;
+}
+
+#arves-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+  #arves-bar { transition: none; }
+}
+
+@media print {
+  #arves-bar { display: none; }
+}

@@ -7,7 +7,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Setiap error untuk pengguna memakai `errs.New("ARV-...")` dengan entri di `errs/catalog.go` (EN dan ID, maksimal 3 baris).
 - Setiap perubahan ikut memperbarui README dan dokumen terkait.
 - Jalankan `make check` (gofmt, vet, test -race) sebelum commit. Ubah stub CLI? `make newapp` membangun app baru dari checkout ini.
-- Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi, godotenv dan golang.org/x/crypto (bcrypt). Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
+- Dependensi baru hanya jika benar-benar perlu. Inti saat ini: chi, godotenv dan golang.org/x/crypto (bcrypt); `picture` memakai golang.org/x/image dan deepteams/webp, hanya ikut di app yang mengimpornya. Driver database dipasang oleh aplikasi; modernc.org/sqlite hanya dipakai tes.
 - Nilai query selalu lewat parameter `?`; nama kolom wajib lolos `validIdent`.
 - Perbaikan keamanan atau bug wajib punya tes yang gagal di kode lama. Laporan audit: docs/audit-2026-12.md.
 - Jangan menulis atribusi alat AI di commit, branch, atau PR.
@@ -43,6 +43,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
 - `foundation/stateless.go` rute tanpa sesi dan CSRF (webhook, API publik); `foundation/app.go` `Wrap`, `OnStop`, `ScheduleInWeb`; `foundation/password.go` `AskPassword`.
 - `middleware/site.go` `TrimSlash`, `OneHost`, `Compress`; `middleware/csp.go` `AllowCSP`. Pengalihan apa pun wajib tetap di situs sendiri (tes di `middleware/site_test.go`).
+- `picture` memperkecil upload jadi WebP (`deepteams/webp`, murni Go; jangan ganti dengan pustaka yang memuat `libwebp` dinamis, karena binary tidak lagi statis).
 - `htmlclean` pembersih HTML editor dengan daftar izin; tambah tag hanya kalau tidak bisa menjalankan script. `storage/public.go` menyajikan upload; `cache/group.go` hapus per kelompok; `seo/content.go` JSON-LD, RSS, slug; `database/aggregate.go`, `database/unique.go`, `database/utcsession.go`.
 - `tests/` tes gabungan layanan.
 - `arvestest` klien tes dengan cookie dan CSRF otomatis, `RefreshDatabase`.

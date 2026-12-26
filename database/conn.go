@@ -35,11 +35,18 @@ type Config struct {
 	MaxIdle    int
 	MaxLife    time.Duration
 	SlowQuery  time.Duration // queries slower than this are logged; 0 = 500ms
+
+	err error // what was wrong with DATABASE_URL, for Open
 }
 
 // ConfigFromEnv reads DB_CONNECTION, DB_DSN, DB_READ_DSN, DB_DRIVER and
 // DB_MAX_OPEN. With a prefix such as "REPORTS", it reads DB_REPORTS_CONNECTION
 // and so on, for a second named connection.
+//
+// Without DB_DSN the default connection comes from what a hosting panel sets:
+// DATABASE_URL (postgres://user:pass@host/name; the scheme picks the
+// connection), or DB_CONNECTION with DB_HOST, DB_PORT, DB_DATABASE,
+// DB_USERNAME and DB_PASSWORD.
 func ConfigFromEnv(prefix string) Config {
 	k := func(s string) string {
 		if prefix == "" {
@@ -48,13 +55,17 @@ func ConfigFromEnv(prefix string) Config {
 		return "DB_" + prefix + "_" + s
 	}
 	maxOpen, _ := strconv.Atoi(os.Getenv(k("MAX_OPEN")))
-	return Config{
+	c := Config{
 		Connection: os.Getenv(k("CONNECTION")),
 		Driver:     os.Getenv(k("DRIVER")),
 		DSN:        os.Getenv(k("DSN")),
 		ReadDSN:    os.Getenv(k("READ_DSN")),
 		MaxOpen:    maxOpen,
 	}
+	if prefix == "" {
+		c.fromPanel()
+	}
+	return c
 }
 
 var driverGuess = map[string][]string{
@@ -97,6 +108,9 @@ type DB struct {
 
 // Open connects and pings the database once.
 func Open(name string, c Config) (*DB, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
 	d, ok := DialectFor(c.Connection)
 	if !ok {
 		return nil, errs.New("ARV-DB-001", c.Connection)

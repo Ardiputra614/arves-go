@@ -107,3 +107,11 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Perubahan | Dampak | Yang perlu dilakukan |
 |---|---|---|
 | Paket baru `payment` (Tripay, Midtrans, iPaymu) dan `wagateway` (wa-gateway sendiri). | Tidak ada sampai dipasang. | `arves install payment` atau `arves install wagateway`. |
+
+## Database dari panel hosting
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `DATABASE_URL` dipakai kalau `DB_DSN` kosong. Jenis database diambil dari awalannya (`postgres`, `mysql`, `mariadb`, `sqlite`, `sqlserver`). | App yang selama ini jalan tanpa database, tetapi servernya mengisi `DATABASE_URL`, sekarang membuka database itu saat start. | Hapus `DATABASE_URL` kalau bukan untuk app ini. |
+| `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` dipakai kalau `DB_DSN` kosong dan `DB_CONNECTION` berisi mysql, mariadb atau postgres. | Sebelumnya app berhenti dengan ARV-CFG-001. | Tidak ada. |
+| `DATABASE_URL` yang tidak cocok dengan `DB_CONNECTION` (ARV-DB-022) atau tidak bisa dibaca (ARV-DB-021) menghentikan app saat start. | Pesannya tidak pernah menampilkan isi URL. | Kosongkan `DB_CONNECTION`, atau isi `DB_DSN`. |

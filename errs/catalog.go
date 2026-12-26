@@ -235,13 +235,13 @@ var catalog = map[string]entry{
 	"ARV-DB-003": {
 		EN: Text{
 			Message: "cannot connect to database %q",
-			Cause:   "the server is down, or DB_DSN has a wrong host, port, user or password.",
-			Fix:     "check DB_DSN in .env and that the database server is running.",
+			Cause:   "the server is down, or DB_DSN (or DATABASE_URL) has a wrong host, port, user or password.",
+			Fix:     "check DB_DSN or DATABASE_URL and that the database server is running.",
 		},
 		ID: Text{
 			Message: "tidak bisa terhubung ke database %q",
-			Cause:   "server mati, atau DB_DSN salah host, port, user atau password.",
-			Fix:     "cek DB_DSN di .env dan pastikan server database berjalan.",
+			Cause:   "server mati, atau DB_DSN (atau DATABASE_URL) salah host, port, user atau password.",
+			Fix:     "cek DB_DSN atau DATABASE_URL dan pastikan server database berjalan.",
 		},
 	},
 	"ARV-DB-004": {
@@ -636,6 +636,14 @@ var catalog = map[string]entry{
 	"ARV-DB-020": {
 		EN: Text{Message: "WhereRaw condition %q is not one complete condition", Cause: "its parentheses or quotes do not close, or it has a comment (--, /*, #) or \";\" that could cut off the tenant or soft delete scope.", Fix: "write one condition with ? marks for values, or use Where, WhereIn and WhereContains."},
 		ID: Text{Message: "kondisi WhereRaw %q bukan satu kondisi utuh", Cause: "kurung atau tanda kutipnya tidak tertutup, atau ada komentar (--, /*, #) atau \";\" yang bisa memotong batas tenant atau soft delete.", Fix: "tulis satu kondisi dengan tanda ? untuk nilai, atau pakai Where, WhereIn dan WhereContains."},
+	},
+	"ARV-DB-021": {
+		EN: Text{Message: "DATABASE_URL cannot be read", Cause: "it must look like postgres://user:pass@host:5432/name, or start with mysql or sqlite.", Fix: "correct it (write a / in the password as %%2F, an @ as %%40), or fill in DB_DSN."},
+		ID: Text{Message: "DATABASE_URL tidak bisa dibaca", Cause: "bentuknya harus postgres://user:pass@host:5432/nama, atau berawalan mysql atau sqlite.", Fix: "betulkan (tulis / di password sebagai %%2F, @ sebagai %%40), atau isi DB_DSN."},
+	},
+	"ARV-DB-022": {
+		EN: Text{Message: "DATABASE_URL is for %s, but DB_CONNECTION is %s", Cause: "the two settings point to different kinds of databases.", Fix: "empty DB_CONNECTION to use DATABASE_URL, or fill in DB_DSN for %[2]s."},
+		ID: Text{Message: "DATABASE_URL untuk %s, tetapi DB_CONNECTION berisi %s", Cause: "dua pengaturan ini menunjuk jenis database yang berbeda.", Fix: "kosongkan DB_CONNECTION untuk memakai DATABASE_URL, atau isi DB_DSN untuk %[2]s."},
 	},
 	"ARV-NTF-001": {
 		EN: Text{Message: "notification channel %q is not installed", Cause: "a package adds it with notify.Extend when the app starts; none did.", Fix: "run arves install %[1]s, then restart the app."},

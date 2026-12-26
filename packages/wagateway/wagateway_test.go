@@ -94,3 +94,18 @@ func TestChannel(t *testing.T) {
 		t.Fatal(*sent)
 	}
 }
+
+func TestPhone(t *testing.T) {
+	for in, want := range map[string]string{
+		"0812-345":    "62812345",
+		"812345":      "62812345",
+		"+62 812 345": "62812345",
+		"+60 12-345":  "6012345",
+		"0060 12 345": "6012345",
+		"-":           "",
+	} {
+		if got := Phone(in); got != want {
+			t.Errorf("Phone(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

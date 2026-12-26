@@ -73,6 +73,7 @@
 
     // command palette
     const cmd = $("#cmd"), input = $("#cmdIn"), items = $$("#cmdList a");
+    if (!cmd) return; // a layout of your own may leave the palette out
     let sel = 0;
     const visible = () => items.filter((a) => !a.parentElement.hidden);
     const draw = () => {

@@ -287,6 +287,10 @@ func (e *Engine) funcs() template.FuncMap {
 // asset is the {{asset "app.css"}} helper. The link ends in ?v= with a hash of
 // the file, so browsers fetch the new file right after a deploy instead of
 // keeping the cached one next to the new HTML.
+// Asset is the address of a public file with its version, as the asset helper
+// writes it, for code that builds pages outside these views.
+func (e *Engine) Asset(p string) string { return e.asset(p) }
+
 func (e *Engine) asset(p string) string {
 	name := strings.TrimPrefix(p, "/")
 	link := e.opt.AssetPrefix + "/" + name

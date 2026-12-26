@@ -35,7 +35,8 @@ on a very large table) by hand first.
 
 `/readyz` answers 503 while a migration has not run (check `migrations`),
 so a health check on `/readyz` never sends traffic to a release whose code
-expects a newer database. `/healthz` only says that the process answers.
+expects a newer database. `/health` (also `/healthz` and `/livez`) only says
+that the process answers.
 Background work: run `./bin/app queue:work` and `./bin/app schedule:work`
 as extra processes (systemd services or containers) when you use them.
 
@@ -46,15 +47,21 @@ Set the project up as a Go app:
 | Field | Value |
 |---|---|
 | Preset | Go (detected from `go.mod`); ARVEDEPLOY builds and starts the binary itself |
-| Health check | `/readyz` (not `/healthz`, which passes before the database is ready) |
-| Environment | the settings above, plus `DB_MIGRATE_ON_START=true`. Leave `APP_PORT` out |
+| Health check | `/readyz` (not `/health`, which passes before the database is ready) |
+| Environment | the settings above, plus `DB_MIGRATE_ON_START=true` |
 
 ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
 database up to date when the new release starts. It gives every release its
-own port in `PORT`, which the app uses when `APP_PORT` is empty. The old
-release keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
+own port in `PORT`, and the app uses it even when `APP_PORT` is filled in
+(ARVES GO versions before this one need `APP_PORT=${PORT}`). The old release
+keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
 short drain: let `Run` (or your own serve function) return, and let `main`
 end, so the process exits.
+
+When the health check fails, the deploy log ends with the last lines of the
+app's own output. `connection refused` means the app is not on the port in
+`PORT` or stopped at start, and the lines below it say why. `got 404` means
+the health check path does not exist.
 
 If the app uses the frontend islands, add `npm ci && npm run build` before the
 Go build command.

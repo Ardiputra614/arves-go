@@ -87,7 +87,6 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Koneksi PostgreSQL, MySQL dan MariaDB memakai zona waktu UTC. | Jam yang diisi database sendiri (`CURRENT_TIMESTAMP`, trigger) sekarang UTC, sama dengan jam dari app. Kolom MySQL bertipe `TIMESTAMP` buatan app lama dibaca dalam UTC; kolom dari migrasi ARVES GO (`DATETIME`) tidak berubah. | Untuk tetap memakai zona lama, tulis `timezone=Asia/Jakarta` (PostgreSQL) atau `time_zone=%27%2B07%3A00%27` (MySQL) di `DB_DSN`. |
 | `?` di `DB.Exec` dan `DB.Query` diganti tanda milik database. | SQL mentah yang memakai `?` sebagai operator JSON PostgreSQL bersama nilai. | Pakai `$1` untuk nilainya; SQL yang memuat `$1` tidak diubah. |
 | Helper `date` dan `datetime` memakai nama bulan Indonesia saat `APP_LANG=id`. | "Aug" menjadi "Agu", "Dec" menjadi "Des". | Tidak ada. |
-| `PORT` dipakai kalau `APP_PORT` kosong. | Hanya di server yang mengisi `PORT` tanpa `APP_PORT`. | Tidak ada. |
 | Fitur baru opsional: `app.Stateless`, `app.Wrap`, `app.OnStop`, `app.ScheduleInWeb`, `Router.File`, `middleware.TrimSlash`/`OneHost`/`Compress`/`AllowCSP`, `storage.Local.Public`, `htmlclean`, `cache.NewGroup`, `seo.JSONLD`/`Breadcrumbs`/`RSS`/`Slug`, `Sum`/`Avg`/`Min`/`Max`/`CountBy`/`Increment`, `database.Taken`, `HasColumn`/`HasIndex`, aturan `slug`, `foundation.AskPassword`. | Tidak ada sampai dipakai. | Lihat README. |
 
 ## ARVES Panel (Desember 2026, putaran 9)
@@ -107,3 +106,11 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Perubahan | Dampak | Yang perlu dilakukan |
 |---|---|---|
 | Paket baru `payment` (Tripay, Midtrans, iPaymu) dan `wagateway` (wa-gateway sendiri). | Tidak ada sampai dipasang. | `arves install payment` atau `arves install wagateway`. |
+
+## /health bawaan dan port dari panel hosting
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Setiap app punya `GET /health`, jawabannya sama dengan `/healthz` dan `/livez`. | App yang sudah punya rute `GET /health` sendiri tetap memakai miliknya. App dengan rute seperti `/{slug}`: halaman berslug `health` tertutup rute ini. | Jangan pakai `health` sebagai slug halaman. |
+| `/health` dan `/livez` tetap menjawab 200 saat `arves down`, seperti `/healthz`. | Pemantau tidak lagi me-restart app yang sedang dalam perawatan. | Tidak ada. |
+| `PORT` dipakai lebih dulu daripada `APP_PORT`. | Panel seperti ARVEDEPLOY memberi port sendiri lewat `PORT`. Sebelumnya app tetap membuka `APP_PORT`, jadi health check gagal walau rutenya ada. Hanya terasa di server yang mengisi `PORT`. | Kalau `PORT` di servermu berisi hal lain, kosongkan. Baris `APP_PORT=${PORT}` di Environment panel boleh dihapus. |

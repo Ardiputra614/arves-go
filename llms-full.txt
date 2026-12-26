@@ -54,12 +54,12 @@ errs.Exit(app.Run())
 
 | Bagian | Isi |
 |---|---|
-| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, APP_PORT atau PORT, APP_KEY wajib di production). |
+| `config` | Baca `.env`, nilai bawaan, validasi saat start (APP_ENV, APP_LANG, APP_TIMEZONE, PORT atau APP_PORT, APP_KEY wajib di production). |
 | `router` | Route per method, route bernama, `URL(name, params...)`, group, static file, 404 dan 405 rapi. Nama rute ganda ketahuan saat start, lengkap dengan file dan baris. |
 | `web` | `Context`: `Param`, `Query`, `Form`, `View`, `JSON`, `Text`, `Redirect` (hanya ke path lokal, aman dari open redirect), dukungan htmx (`IsHTMX`, `HX-Redirect`). |
 | `view` | Layout, komponen, halaman dari `resources/views`. Data otomatis di-escape. Helper `asset` (link berisi versi isi file, `?v=…`, jadi browser langsung mengambil CSS/JS baru setelah deploy), `route`, `rupiah`, `date`, `datetime`, `dict`, `upper`, `lower`; tambah sendiri lewat `foundation.Options{Funcs: template.FuncMap{...}}`. Reload otomatis saat local. |
 | `middleware` | Request ID, log per request, header keamanan (CSP, nosniff, HSTS di production), batas ukuran body, CORS. |
-| `foundation` | Merakit semuanya, `/healthz`, timeout server, berhenti dengan rapi saat Ctrl+C. |
+| `foundation` | Merakit semuanya, `/health`, timeout server, berhenti dengan rapi saat Ctrl+C. |
 | `errs` | Format error 3 baris dengan kode, file dan baris. |
 
 ## API JSON
@@ -487,7 +487,7 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 - **Penyimpanan file:** `storage.Local{Root: "storage/app", BaseURL: "/files"}` dengan `Put`, `Open`, `Delete`, `URL`; nama yang keluar folder ditolak, termasuk lewat symlink di dalam folder (memakai `os.Root`). File ditulis lengkap dulu baru dipindah, izinnya 0640, dan `URL` meng-escape nama.
 - **Notifikasi:** `notify.Send(ctx, msg, notify.Mail(app.Mailer), notify.Database(app.DB))`, daftar belum dibaca dengan `notify.Unread`.
 - **Backup:** `arves backup:run`, `backup:list`, `backup:restore <file>`. SQLite memakai `VACUUM INTO`; PostgreSQL dan MySQL memakai `pg_dump` dan `mysqldump` (password lewat environment, tidak terlihat di daftar proses). Simpan 14 file terbaru. Jadwalkan dengan `app.Schedule`.
-- **Mode maintenance:** `arves down rahasia` lalu `arves up`. Pengunjung dapat 503, kecuali yang membuka `/?secret=rahasia`. `/healthz` tetap jalan.
+- **Mode maintenance:** `arves down rahasia` lalu `arves up`. Pengunjung dapat 503, kecuali yang membuka `/?secret=rahasia`. `/health`, `/healthz`, dan `/livez` tetap menjawab 200.
 - **Terjemahan:** file `lang/en.json` dan `lang/id.json` lewat `foundation.Options{Lang: ...}`, lalu `{{t "welcome" .Name}}`.
 - **Log:** teks saat coding, JSON di production. Error 5xx mencatat penyebab aslinya.
 - **Perintah sendiri:** `app.Command("laporan:kirim", fn)` lalu `go run . laporan:kirim`.
@@ -748,7 +748,7 @@ Ringkasan: [docs/production-hardening.md](docs/production-hardening.md). Laporan
 - **Sesi yang bisa dicabut:** bawaan di semua app dengan database. Logout menghapus perangkat di server sehingga salinan cookie tidak bisa dipakai lagi; `auth.TrackWith(db, auth.TrackOptions{MaxSessions, IdleTimeout})` menambah batas perangkat dan batas waktu diam; `auth.RotateSession` setelah perubahan hak; `LogoutDevice`, `LogoutOthers`, `LogoutEverywhere`, `PruneDevices`. [docs/session-management.md](docs/session-management.md)
 - **Rate limit Redis** untuk banyak server, atomik, dengan kebijakan gagal `RateFailClosed` (bawaan), `RateFailOpen` atau `RateFailLocal`; kunci per pengguna/token lewat `auth.RateKey`. [docs/distributed-rate-limit.md](docs/distributed-rate-limit.md)
 - **Presence lintas server:** `hub.UseRedis` membagi daftar anggota, dengan heartbeat dan TTL; `realtime.InTenant` dan `realtime.TenantChannel` untuk channel per tenant. [docs/realtime-presence.md](docs/realtime-presence.md)
-- **Health:** `/livez`, `/readyz` (cek database dan migrasi yang belum jalan otomatis, tambah dengan `app.HealthCheck`), `/healthz` tetap. `DB_MIGRATE_ON_START=true` menjalankan migrasi yang belum jalan sebelum server menyala (untuk deploy tanpa release command seperti ARVEDEPLOY; app dengan fungsi serve sendiri memanggil `app.MigrateOnStart(ctx)`). Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
+- **Health:** setiap app langsung punya `/health` (sama dengan `/healthz` dan `/livez`: proses hidup, tanpa menyentuh database) dan `/readyz` (cek database dan migrasi yang belum jalan otomatis, tambah dengan `app.HealthCheck`). `DB_MIGRATE_ON_START=true` menjalankan migrasi yang belum jalan sebelum server menyala (untuk deploy tanpa release command seperti ARVEDEPLOY; app dengan fungsi serve sendiri memanggil `app.MigrateOnStart(ctx)`). Metrics Prometheus opsional dengan `METRICS_ENABLED=true` (dan `METRICS_TOKEN`). `redis.Client.Ping`, `queue.Database.Check`, `queue.Memory.Check`, `schedule.Scheduler.Check`.
 - **Queue:** payload dari input pengguna tidak bisa lagi memilih tenant job-nya.
 - **Benchmark nyata** dengan kondisi pengukuran: [docs/performa.md](docs/performa.md).
 - **Contoh SaaS** yang dikompilasi dan dites: `examples/saas` (tenant dari header dengan cek keanggotaan, produk per tenant, token ber-scope yang diikat tenant, kunci akun, rate limit yang bisa lewat Redis).
@@ -825,7 +825,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
 - `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
 - `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `TrackDefault` (dipasang foundation), `Track`/`TrackWith`, `RotateSession`; `auth/guard.go` batas password salah per akun; `Login`/`Logout` memakai tracking dari context.
-- `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
+- `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/health`, `/healthz`, `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
 - `storage.Local` membuka folder dengan `os.Root` di setiap operasi; jangan kembali ke `filepath.Join` biasa.
 - `foundation/stateless.go` rute tanpa sesi dan CSRF (webhook, API publik); `foundation/app.go` `Wrap`, `OnStop`, `ScheduleInWeb`; `foundation/password.go` `AskPassword`.
@@ -1399,7 +1399,8 @@ on a very large table) by hand first.
 
 `/readyz` answers 503 while a migration has not run (check `migrations`),
 so a health check on `/readyz` never sends traffic to a release whose code
-expects a newer database. `/healthz` only says that the process answers.
+expects a newer database. `/health` (also `/healthz` and `/livez`) only says
+that the process answers.
 Background work: run `./bin/app queue:work` and `./bin/app schedule:work`
 as extra processes (systemd services or containers) when you use them.
 
@@ -1410,15 +1411,21 @@ Set the project up as a Go app:
 | Field | Value |
 |---|---|
 | Preset | Go (detected from `go.mod`); ARVEDEPLOY builds and starts the binary itself |
-| Health check | `/readyz` (not `/healthz`, which passes before the database is ready) |
-| Environment | the settings above, plus `DB_MIGRATE_ON_START=true`. Leave `APP_PORT` out |
+| Health check | `/readyz` (not `/health`, which passes before the database is ready) |
+| Environment | the settings above, plus `DB_MIGRATE_ON_START=true` |
 
 ARVEDEPLOY has no release command, so `DB_MIGRATE_ON_START=true` brings the
 database up to date when the new release starts. It gives every release its
-own port in `PORT`, which the app uses when `APP_PORT` is empty. The old
-release keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
+own port in `PORT`, and the app uses it even when `APP_PORT` is filled in
+(ARVES GO versions before this one need `APP_PORT=${PORT}`). The old release
+keeps serving until the new one passes `/readyz`, then it gets SIGTERM after a
 short drain: let `Run` (or your own serve function) return, and let `main`
 end, so the process exits.
+
+When the health check fails, the deploy log ends with the last lines of the
+app's own output. `connection refused` means the app is not on the port in
+`PORT` or stopped at start, and the lines below it say why. `got 404` means
+the health check path does not exist.
 
 If the app uses the frontend islands, add `npm ci && npm run build` before the
 Go build command.
@@ -1825,7 +1832,7 @@ Yang sudah benar dan dicek ulang (VERIFIED):
 
 | Rute | Arti | Menyentuh database? |
 |---|---|---|
-| `/livez`, `/healthz` | proses hidup dan menjawab | tidak |
+| `/health`, `/healthz`, `/livez` | proses hidup dan menjawab, juga saat `arves down` | tidak |
 | `/readyz` | siap menerima trafik: semua pemeriksaan lulus | ya |
 
 `/readyz` menjalankan semua pemeriksaan bersamaan, masing-masing paling lama 2 detik, dan menjawab:
@@ -2212,7 +2219,6 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Koneksi PostgreSQL, MySQL dan MariaDB memakai zona waktu UTC. | Jam yang diisi database sendiri (`CURRENT_TIMESTAMP`, trigger) sekarang UTC, sama dengan jam dari app. Kolom MySQL bertipe `TIMESTAMP` buatan app lama dibaca dalam UTC; kolom dari migrasi ARVES GO (`DATETIME`) tidak berubah. | Untuk tetap memakai zona lama, tulis `timezone=Asia/Jakarta` (PostgreSQL) atau `time_zone=%27%2B07%3A00%27` (MySQL) di `DB_DSN`. |
 | `?` di `DB.Exec` dan `DB.Query` diganti tanda milik database. | SQL mentah yang memakai `?` sebagai operator JSON PostgreSQL bersama nilai. | Pakai `$1` untuk nilainya; SQL yang memuat `$1` tidak diubah. |
 | Helper `date` dan `datetime` memakai nama bulan Indonesia saat `APP_LANG=id`. | "Aug" menjadi "Agu", "Dec" menjadi "Des". | Tidak ada. |
-| `PORT` dipakai kalau `APP_PORT` kosong. | Hanya di server yang mengisi `PORT` tanpa `APP_PORT`. | Tidak ada. |
 | Fitur baru opsional: `app.Stateless`, `app.Wrap`, `app.OnStop`, `app.ScheduleInWeb`, `Router.File`, `middleware.TrimSlash`/`OneHost`/`Compress`/`AllowCSP`, `storage.Local.Public`, `htmlclean`, `cache.NewGroup`, `seo.JSONLD`/`Breadcrumbs`/`RSS`/`Slug`, `Sum`/`Avg`/`Min`/`Max`/`CountBy`/`Increment`, `database.Taken`, `HasColumn`/`HasIndex`, aturan `slug`, `foundation.AskPassword`. | Tidak ada sampai dipakai. | Lihat README. |
 
 ## ARVES Panel (Desember 2026, putaran 9)
@@ -2232,3 +2238,11 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Perubahan | Dampak | Yang perlu dilakukan |
 |---|---|---|
 | Paket baru `payment` (Tripay, Midtrans, iPaymu) dan `wagateway` (wa-gateway sendiri). | Tidak ada sampai dipasang. | `arves install payment` atau `arves install wagateway`. |
+
+## /health bawaan dan port dari panel hosting
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Setiap app punya `GET /health`, jawabannya sama dengan `/healthz` dan `/livez`. | App yang sudah punya rute `GET /health` sendiri tetap memakai miliknya. App dengan rute seperti `/{slug}`: halaman berslug `health` tertutup rute ini. | Jangan pakai `health` sebagai slug halaman. |
+| `/health` dan `/livez` tetap menjawab 200 saat `arves down`, seperti `/healthz`. | Pemantau tidak lagi me-restart app yang sedang dalam perawatan. | Tidak ada. |
+| `PORT` dipakai lebih dulu daripada `APP_PORT`. | Panel seperti ARVEDEPLOY memberi port sendiri lewat `PORT`. Sebelumnya app tetap membuka `APP_PORT`, jadi health check gagal walau rutenya ada. Hanya terasa di server yang mengisi `PORT`. | Kalau `PORT` di servermu berisi hal lain, kosongkan. Baris `APP_PORT=${PORT}` di Environment panel boleh dihapus. |

@@ -307,7 +307,7 @@ func (a *App) Wrap(mw ...func(http.Handler) http.Handler) { a.wraps = append(a.w
 // runs in the background. All functions together get 30 seconds.
 func (a *App) OnStop(fn func(ctx context.Context) error) { a.onStop = append(a.onStop, fn) }
 
-// Run starts the server on APP_PORT and stops cleanly on Ctrl+C or SIGTERM,
+// Run starts the server on PORT or APP_PORT and stops cleanly on Ctrl+C or SIGTERM,
 // letting running requests finish for up to 10 seconds.
 func (a *App) Run() error { return a.run(context.Background()) }
 

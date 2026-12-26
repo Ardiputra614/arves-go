@@ -39,8 +39,11 @@ func (a *App) addHealthRoutes() {
 	alive := func(c *web.Context) error {
 		return c.JSON(http.StatusOK, web.Map{"status": "ok", "app": name})
 	}
-	// /healthz and /livez say the process answers; they never touch the
-	// database, so a slow database does not get the app restarted.
+	// /health, /healthz and /livez say the process answers; they never touch
+	// the database, so a slow database does not get the app restarted.
+	// /health has no route name: an app that already has its own GET /health,
+	// maybe named "health", keeps it.
+	a.Router.Get("/health", alive)
 	a.Router.Get("/healthz", alive).Name("healthz")
 	a.Router.Get("/livez", alive).Name("livez")
 	a.Router.Get("/readyz", a.ready).Name("readyz")

@@ -26,7 +26,7 @@ Yang sudah benar dan dicek ulang (VERIFIED):
 
 | Rute | Arti | Menyentuh database? |
 |---|---|---|
-| `/livez`, `/healthz` | proses hidup dan menjawab | tidak |
+| `/health`, `/healthz`, `/livez` | proses hidup dan menjawab, juga saat `arves down` | tidak |
 | `/readyz` | siap menerima trafik: semua pemeriksaan lulus | ya |
 
 `/readyz` menjalankan semua pemeriksaan bersamaan, masing-masing paling lama 2 detik, dan menjawab:

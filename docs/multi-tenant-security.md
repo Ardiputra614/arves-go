@@ -86,7 +86,7 @@ Helper ini memastikan nilainya benar; kondisi `tenant_id` tetap harus ditulis di
 ## Cache, file, job dan realtime
 
 - **Cache:** `cache.ForTenant(store)` menaruh kunci di `tenant:<id>:...`. Tanpa tenant di context, Get/Set/Delete gagal dengan `cache.ErrNoTenant`, tidak jatuh ke kunci bersama.
-- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). URL publik bisa dibuka siapa pun yang punya linknya; sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
+- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). `Local.Public()` tidak menyajikan `tenants/` (kecuali `PublicTenants: true`); di S3, URL publik bisa dibuka siapa pun yang punya linknya. Sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
 - **Queue:** job membawa tenant dari context saat `Push` dan berjalan dengan tenant yang sama. Setiap job dibungkus, jadi payload dari input pengguna (misalnya body request yang diteruskan apa adanya) tidak bisa memilih tenant job-nya. Celah ini ada di versi sebelumnya dan sudah diperbaiki.
 - **Realtime:** beri nama channel dengan tenant dan pakai `realtime.InTenant(rule)`:
 
@@ -97,6 +97,8 @@ allow := realtime.Channels{
 }.Allow
 app.Hub.Publish(realtime.TenantChannel(ctx, "orders"), "created", order)
 ```
+
+Channel `tenant.<id>.*` hanya terbuka untuk request tenant `<id>`, jadi pasang `tenant.Middleware` di rute `/events` dan `/ws`. Lihat [realtime-presence.md](realtime-presence.md).
 
 - **Token API:** token bisa diikat ke satu tenant (lihat [api-token-scopes.md](api-token-scopes.md)).
 - **Panel admin dan export:** memakai query builder, jadi ikut dibatasi tenant di context; tanpa tenant mereka gagal ARV-DB-017.

@@ -63,9 +63,14 @@ func (h *Hub) WebSocket(allow func(c *web.Context, channel string) bool, opt WSO
 		if !originAllowed(r, opt.Origins) {
 			return web.Abort(http.StatusForbidden, "origin not allowed")
 		}
-		if !permitted(c, channel, allow) {
+		if !h.tenantAllowed(c, channel, allow != nil) || !permitted(c, channel, allow) {
 			return web.Abort(http.StatusForbidden, "not allowed")
 		}
+		release, ok := h.take(c)
+		if !ok {
+			return web.Abort(http.StatusTooManyRequests, "too many open connections")
+		}
+		defer release()
 		var here []Member
 		presence := isPresence(channel)
 		if presence {

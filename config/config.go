@@ -124,6 +124,18 @@ func strongKey(key string) bool {
 	return len(seen) >= 8
 }
 
+// WeakKeys counts the keys in a comma separated list (APP_PREVIOUS_KEYS)
+// that production would not accept as APP_KEY.
+func WeakKeys(list string) int {
+	n := 0
+	for _, k := range strings.Split(list, ",") {
+		if strings.TrimSpace(k) != "" && !strongKey(k) {
+			n++
+		}
+	}
+	return n
+}
+
 // IsProduction reports whether APP_ENV=production.
 func (a App) IsProduction() bool { return a.Env == "production" }
 

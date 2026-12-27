@@ -472,7 +472,7 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 | `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
 | `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs`. Job dijamin jalan minimal sekali, jadi buat handler aman dijalankan ulang (misal cek dulu apakah email sudah terkirim) |
 | `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai. Banyak server: `app.Schedule.UseLock(schedule.DatabaseLock{DB: app.DB})` (tambah `schedule.RegisterMigrations()`) atau `schedule.RedisLock`, lalu `.OnOneServer()` di task yang cukup jalan di satu server; `.LockFor(2*time.Hour)` untuk task yang lama |
-| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`, koneksi yang diam lebih dari `IdleTimeout` (bawaan 70 detik) ditutup). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
+| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`, koneksi yang diam lebih dari `IdleTimeout` (bawaan 70 detik) ditutup). Stream dibatasi per client (`MaxPerClient`, 100) dan per server (`MaxConnections`, 10.000); channel `tenant.<id>.*` hanya untuk tenant itu. Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
 
 ### Lainnya
 
@@ -735,7 +735,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `Where("kolom", nil)` menjadi `IS NULL`.
 - Upload menolak file kosong dan semua jenis HTML/SVG/XML. Tanpa `Types` hanya JPEG, PNG, GIF, WebP, PDF, teks dan ZIP; file yang lebih besar dari batas atau terpotong tidak pernah disimpan.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
-- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Lihat [docs/deploy.md](docs/deploy.md).
+- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Di production, `TRUSTED_PROXIES` yang mempercayai semua orang ditolak, `HSTS=host` atau `HSTS=off` mengatur HSTS, dan `/metrics` butuh `METRICS_TOKEN`. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
@@ -1329,7 +1329,8 @@ s.Call("backup", func(ctx context.Context) error {
 - Ditulis ke file sementara dengan nama unik, di-`fsync`, lalu diberi nama akhir. Proses yang mati di tengah tidak meninggalkan file yang terlihat lengkap.
 - Nama file memuat waktu sampai mikrodetik dan bagian acak, jadi dua backup yang mulai bersamaan (dua server, cron tumpang tindih) tidak saling menimpa. Sebelumnya mereka bisa saling merusak; sudah diperbaiki dan dites.
 - Setiap backup dicek (`backup.Verify`) sebelum backup lama dihapus (`Keep`), jadi backup rusak tidak pernah menggantikan yang bagus.
-- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`).
+- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`), termasuk DSN PostgreSQL yang menaruhnya di `?password=` atau `password='...'`.
+- File backup dan file sementaranya berizin `0600`: hanya user aplikasi yang bisa membaca.
 - Disk penuh saat menulis: penulisan gagal, alat dump dihentikan, file sementara dihapus.
 
 ## Restore
@@ -1354,6 +1355,17 @@ File selalu dicek dulu; file terpotong atau salah jenis ditolak sebelum apa pun 
 - Selama restore staging, data yang ditulis ke database live setelah backup dibuat akan berpindah ke `NAMA_old_WAKTU` bersama tabel lama. Hentikan penulisan (maintenance mode) saat restore.
 - `NAMA_old_WAKTU` disimpan supaya bisa kembali; hapus dengan `DROP DATABASE` kalau sudah tidak perlu. Ini memakai ruang disk sebesar database lama.
 - Foreign key antar tabel ikut pindah bersama tabelnya (dites di MariaDB 10.11).
+
+## Enkripsi dan simpan di luar server
+
+File backup berisi seluruh data pengguna dan **tidak dienkripsi** oleh `backup.Run`. Disarankan:
+
+1. Enkripsi sebelum dikirim keluar, misalnya dengan [age](https://github.com/FiloSottile/age): `age -r <kunci publik> -o backup.sql.gz.age backup.sql.gz`. Simpan kunci privat di luar server.
+2. Kirim hasilnya ke penyimpanan di luar server (bucket S3 terpisah) dengan izin tulis saja, versioning dan masa simpan, supaya server yang diretas tidak bisa menghapus backup lama.
+3. Jangan taruh folder backup di dalam disk yang disajikan `Public()`.
+4. Sekali sebulan, uji restore di database salinan.
+
+Restore hanya boleh dijalankan oleh operator dengan file yang kamu percaya: jangan pernah menyambungkan `backup.Restore` ke nama file atau unggahan dari request.
 
 ## Tes
 
@@ -1441,6 +1453,12 @@ docker run -p 8080:8080 --env-file .env.production toko
 Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
 the app in production. For Server-Sent Events, turn response buffering off
 (the app sends `X-Accel-Buffering: no` for Nginx).
+
+The default HSTS covers every subdomain. If some subdomain still runs plain
+HTTP, set `HSTS=host`; if the proxy sends its own header, set `HSTS=off`.
+
+`/metrics` needs `METRICS_TOKEN` in production, and `TRUSTED_PROXIES` with a
+prefix shorter than `/8` (such as `0.0.0.0/0`) stops the app (ARV-CFG-009).
 
 The proxy must pass the visitor's address, or every visitor looks like the
 proxy: one rate-limit bucket for all of them (one person could lock everyone
@@ -1580,7 +1598,13 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Webhook ke alamat milik pelanggan memakai `notify.CustomerWebhook`, bukan `notify.Webhook`.
 - [ ] Provider OAuth buatan sendiri: `TokenURL` dan `UserURL` https, dan hostnya sama dengan `AuthURL` atau ada di `AllowHosts`.
 - [ ] Webhook pembayaran memakai `payment.Fulfil` (hanya status lunas, nominal cocok, sekali saja, atomik).
-- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya.
+- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya; channel tenant dinamai `tenant.<id>.*` dan `Hub.MaxPerClient` sesuai kebutuhan.
+
+## Backup dan production
+
+- [ ] Backup dienkripsi dan disalin ke luar server ([backup-restore.md](backup-restore.md)).
+- [ ] `METRICS_TOKEN` diisi kalau metrics dinyalakan; `TRUSTED_PROXIES` hanya proxy sendiri.
+- [ ] `APP_PREVIOUS_KEYS` kosong setelah rotasi selesai.
 
 ## Log
 
@@ -1676,7 +1700,7 @@ Helper ini memastikan nilainya benar; kondisi `tenant_id` tetap harus ditulis di
 ## Cache, file, job dan realtime
 
 - **Cache:** `cache.ForTenant(store)` menaruh kunci di `tenant:<id>:...`. Tanpa tenant di context, Get/Set/Delete gagal dengan `cache.ErrNoTenant`, tidak jatuh ke kunci bersama.
-- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). URL publik bisa dibuka siapa pun yang punya linknya; sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
+- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). `Local.Public()` tidak menyajikan `tenants/` (kecuali `PublicTenants: true`); di S3, URL publik bisa dibuka siapa pun yang punya linknya. Sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
 - **Queue:** job membawa tenant dari context saat `Push` dan berjalan dengan tenant yang sama. Setiap job dibungkus, jadi payload dari input pengguna (misalnya body request yang diteruskan apa adanya) tidak bisa memilih tenant job-nya. Celah ini ada di versi sebelumnya dan sudah diperbaiki.
 - **Realtime:** beri nama channel dengan tenant dan pakai `realtime.InTenant(rule)`:
 
@@ -1687,6 +1711,8 @@ allow := realtime.Channels{
 }.Allow
 app.Hub.Publish(realtime.TenantChannel(ctx, "orders"), "created", order)
 ```
+
+Channel `tenant.<id>.*` hanya terbuka untuk request tenant `<id>`, jadi pasang `tenant.Middleware` di rute `/events` dan `/ws`. Lihat [realtime-presence.md](realtime-presence.md).
 
 - **Token API:** token bisa diikat ke satu tenant (lihat [api-token-scopes.md](api-token-scopes.md)).
 - **Panel admin dan export:** memakai query builder, jadi ikut dibatasi tenant di context; tanpa tenant mereka gagal ARV-DB-017.
@@ -1884,7 +1910,7 @@ Mati secara bawaan dan bukan dependensi. Nyalakan dengan `METRICS_ENABLED=true`;
 - `arves_http_errors_total`, `arves_http_request_duration_seconds` (histogram), `arves_http_in_flight`
 - `arves_goroutines`, `arves_heap_bytes`, `arves_uptime_seconds`
 
-Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Tanpa token, hanya request dari mesin itu sendiri (loopback) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
+Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Di production token wajib: tanpa token `/metrics` tidak dipasang. Di luar production, tanpa token hanya request langsung dari mesin itu sendiri (loopback, tanpa header proxy) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
 
 ## Structured logging dan request id
 
@@ -1940,6 +1966,21 @@ allow := realtime.Channels{
 app.Router.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
 // di browser: channel = "presence-tenant.<id>.room"; di server: realtime.TenantChannel(ctx, "presence-room")
 ```
+
+Sejak audit 27 Desember 2026, channel bernama `tenant.<id>.*` (juga `private-tenant.` dan `presence-tenant.`) hanya terbuka untuk request yang tenant-nya `<id>`, apa pun jawaban `allow`. Pasang `tenant.Middleware` di rute `/events` dan `/ws`. Dashboard admin tanpa tenant butuh `hub.CrossTenant`:
+
+```go
+app.Hub.CrossTenant = func(c *web.Context) bool { return auth.HasRole(c, "admin") }
+```
+
+## Batas koneksi
+
+```go
+app.Hub.MaxPerClient = 20     // per user (dari Identify) atau per IP; bawaan 100, negatif: tanpa batas
+app.Hub.MaxConnections = 5000 // seluruh server ini; bawaan 10.000
+```
+
+Lewat batas, jawabannya 429. Batas ini per server, bukan gabungan semua server.
 
 ## Batasan
 
@@ -2181,6 +2222,11 @@ arves check
 | OAuth: `TokenURL`/`UserURL` wajib https dan host dikenal; redirect tidak diikuti. | Provider buatan sendiri yang token-nya di host lain ditolak. | Isi `Provider.AllowHosts`. |
 | `notify.Webhook` dan `PostJSON` tidak mengikuti redirect dan menolak alamat link-local. | Penerima yang menjawab 301/302 sekarang dianggap gagal. | Pakai alamat akhirnya. |
 | `safehttp` membatasi jawaban 10 MB, menolak redirect https ke http dan beberapa rentang IPv6 lama. | Unduhan besar lewat `safehttp` gagal dengan `ErrTooLarge`. | `Options{MaxResponse: ...}` (negatif: tanpa batas). |
+| `Local.Public()` tidak menyajikan folder `tenants/`. | Link publik ke file tenant menjawab 404. | Sajikan lewat handler yang memeriksa tenant, atau `PublicTenants: true` kalau memang publik. |
+| Channel realtime `tenant.<id>.*` hanya untuk request tenant itu. | Rute `/events` atau `/ws` tanpa `tenant.Middleware` menjawab 403 untuk channel tenant. | Pasang `tenant.Middleware`; admin lintas tenant: `Hub.CrossTenant`. |
+| Stream SSE/WebSocket dibatasi 100 per client dan 10.000 per server. | Di atasnya 429. | `Hub.MaxPerClient`, `Hub.MaxConnections`. |
+| Production: `/metrics` butuh `METRICS_TOKEN`. Di luar production, request lewat proxy tanpa token ditolak. | Scraper tanpa token mendapat 404. | Isi `METRICS_TOKEN`. |
+| Production menolak `TRUSTED_PROXIES` dengan prefix di bawah `/8` (ARV-CFG-009). | App berhenti saat start. | Tulis alamat proxy yang sebenarnya. |
 | Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
 | App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
 

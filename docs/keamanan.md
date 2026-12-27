@@ -52,7 +52,13 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Webhook ke alamat milik pelanggan memakai `notify.CustomerWebhook`, bukan `notify.Webhook`.
 - [ ] Provider OAuth buatan sendiri: `TokenURL` dan `UserURL` https, dan hostnya sama dengan `AuthURL` atau ada di `AllowHosts`.
 - [ ] Webhook pembayaran memakai `payment.Fulfil` (hanya status lunas, nominal cocok, sekali saja, atomik).
-- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya.
+- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya; channel tenant dinamai `tenant.<id>.*` dan `Hub.MaxPerClient` sesuai kebutuhan.
+
+## Backup dan production
+
+- [ ] Backup dienkripsi dan disalin ke luar server ([backup-restore.md](backup-restore.md)).
+- [ ] `METRICS_TOKEN` diisi kalau metrics dinyalakan; `TRUSTED_PROXIES` hanya proxy sendiri.
+- [ ] `APP_PREVIOUS_KEYS` kosong setelah rotasi selesai.
 
 ## Log
 

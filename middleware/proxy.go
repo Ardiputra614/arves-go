@@ -128,6 +128,13 @@ func metricsAllowed(r *http.Request, token string) bool {
 		return len(h) > 7 && strings.EqualFold(h[:7], "bearer ") &&
 			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(h[7:])), []byte(token)) == 1
 	}
+	// Without a token a request that came through a proxy is refused, also
+	// when the address looks local.
+	for _, h := range []string{"X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Host"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
 	ip := net.ParseIP(ClientIP(r))
 	return ip != nil && ip.IsLoopback()
 }

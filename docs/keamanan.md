@@ -64,6 +64,16 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 - [ ] Log request hanya berisi path, tanpa query string. Jangan menulis password atau token ke log sendiri.
 
+## Standar API
+
+Tiga lapis, semuanya bawaan, tanpa layanan berbayar.
+
+1. **Tahu semua endpoint.** `arves route:list --open` menampilkan semua yang bisa dibuka tanpa login, termasuk yang ditambahkan `Static`, `Mount` dan `Stateless`. Sebelum rilis, setiap baris di situ harus memang publik, atau memeriksa sendiri (webhook dengan tanda tangan, rute dengan middleware buatanmu). Yang dikenali hanya `auth.Required`, `auth.Active`, `auth.RequireScopes` dan `auth.ResourceScopes`; pemeriksaan di dalam handler tidak terlihat.
+2. **Token berumur pendek dan bisa dicabut.** ARVES GO tidak memakai JWT: token API adalah 32 byte acak, disimpan sebagai hash, dan dicek ke database di setiap request, jadi pencabutan (`RevokeToken`, `RevokeTokenID`, `RevokeTokens`) berlaku saat itu juga. Beri `TTL` saat membuat token dan isi `API_TOKEN_MAX_DAYS`. `arves check` menandai `IssueToken` tanpa umur.
+3. **Blokir otomatis.** `AUTOBLOCK_LIMIT=100`: IP yang 100 kali mendapat 401, 403 atau 404 dalam 10 menit dijawab 429 selama 15 menit, dan tercatat di log. Hitungan per server, IP loopback tidak pernah diblokir. Di balik proxy atau CDN, isi `TRUSTED_PROXIES`, kalau tidak semua pengunjung dihitung sebagai satu alamat. Kalau banyak penggunamu berbagi satu IP (kantor, seluler), naikkan angkanya.
+
+Ini bukan pengganti rate limit, `tenant`, atau pemeriksaan izin per data.
+
 ## CI dan rantai pasok
 
 Untuk repo framework ini:

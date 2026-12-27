@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -127,10 +128,26 @@ func (a *App) Start() error {
 		fmt.Println("seeded")
 		return nil
 	case "route:list":
+		// --open: only what has no login middleware in front
+		open := slices.Contains(args[1:], "--open")
 		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(w, "METHOD\tPATH\tNAME")
-		for _, rt := range a.Router.Routes() {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", rt.Method, rt.Pattern, rt.Name)
+		fmt.Fprintln(w, "METHOD\tPATH\tNAME\tLOGIN\tMIDDLEWARE")
+		for _, e := range a.Endpoints() {
+			if open && e.Login {
+				continue
+			}
+			login := "-"
+			if e.Login {
+				login = "yes"
+			}
+			// the middleware every route has says nothing
+			var own []string
+			for _, m := range e.Middleware {
+				if m != "auth.TrackDefault" && strings.HasPrefix(m, "auth.") || strings.HasPrefix(m, "tenant.") || strings.HasPrefix(m, "panel.") {
+					own = append(own, m)
+				}
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Method, e.Path, e.Name, login, strings.Join(own, ", "))
 		}
 		return w.Flush()
 	case "api:docs":

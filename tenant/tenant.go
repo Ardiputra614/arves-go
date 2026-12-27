@@ -93,6 +93,8 @@ func FromHeader(name string) Resolver {
 //
 // A nil allow refuses every request with 403, because a valid tenant id alone
 // proves nothing. For pages that anyone may see use Public.
+//
+//go:noinline
 func Middleware(resolve Resolver, allow func(r *http.Request, id string) bool) func(http.Handler) http.Handler {
 	if allow == nil {
 		slog.Error(errs.New("ARV-TNT-001").Error())
@@ -104,6 +106,8 @@ func Middleware(resolve Resolver, allow func(r *http.Request, id string) bool) f
 // Public is Middleware for tenant pages that anyone may see, such as a public
 // storefront on a subdomain: it sets the tenant without asking who is calling.
 // Never put it in front of routes that read private data or that change data.
+//
+//go:noinline
 func Public(resolve Resolver) func(http.Handler) http.Handler {
 	return resolveWith(resolve, func(*http.Request, string) bool { return true })
 }

@@ -10,17 +10,46 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	neturl "net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Ardiputra614/arves-go/errs"
+	"github.com/Ardiputra614/arves-go/safehttp"
 )
 
-var client = &http.Client{Timeout: 15 * time.Second}
+// client sends PostJSON. The address comes from the app's settings, so an
+// internal gateway is fine, but never link-local addresses (cloud metadata
+// lives there), and a redirect is not followed: it would hand the signed body
+// to another address.
+var client = newClient()
+
+func newClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: refuseMetadata}).DialContext
+	return &http.Client{
+		Timeout:       15 * time.Second,
+		Transport:     tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+func refuseMetadata(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && (ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.ParseIP("fd00:ec2::254"))) {
+		return safehttp.ErrBlocked
+	}
+	return nil
+}
 
 // Text is the plain message for chat apps: title, body and link. A link
 // that is not a full address would not open in a chat, so it is left out.
@@ -43,6 +72,10 @@ func Text(m Message) string {
 // (Telegram) put the secret token in the path. Packages for other chat
 // services use it.
 func PostJSON(ctx context.Context, url string, body any, header http.Header) error {
+	return postJSON(ctx, client, url, body, header)
+}
+
+func postJSON(ctx context.Context, client *http.Client, url string, body any, header http.Header) error {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -76,7 +109,26 @@ func PostJSON(ctx context.Context, url string, body any, header http.Header) err
 // Slack, n8n or anything else. With a secret, each request carries
 // X-Arves-Timestamp and X-Arves-Signature (sha256=HMAC of "timestamp.body"),
 // which the receiver checks with VerifyWebhook.
-func Webhook(url, secret string) Channel {
+//
+// url comes from your own settings. For an address that a customer or user
+// typed, use CustomerWebhook.
+func Webhook(url, secret string) Channel { return webhook(client, url, secret) }
+
+// CustomerWebhook is Webhook for an address that a customer or user gave you:
+// it refuses private, loopback and metadata addresses, also after DNS (see
+// package safehttp).
+func CustomerWebhook(url, secret string) Channel {
+	return webhook(customerClient, url, secret)
+}
+
+var customerClient = noRedirect(safehttp.New(safehttp.Options{Timeout: 15 * time.Second, MaxResponse: 1 << 20}))
+
+func noRedirect(c *http.Client) *http.Client {
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
+func webhook(client *http.Client, url, secret string) Channel {
 	return func(ctx context.Context, m Message) error {
 		payload := map[string]any{
 			"user_id": m.UserID, "email": m.Email, "phone": m.Phone, "telegram_chat": m.TelegramChat,
@@ -90,7 +142,7 @@ func Webhook(url, secret string) Channel {
 			h.Set("X-Arves-Timestamp", ts)
 			h.Set("X-Arves-Signature", sign(secret, ts, b))
 		}
-		return PostJSON(ctx, url, json.RawMessage(b), h)
+		return postJSON(ctx, client, url, json.RawMessage(b), h)
 	}
 }
 

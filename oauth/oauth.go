@@ -25,8 +25,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,16 +62,50 @@ type Provider struct {
 	// providers that need a second call (GitHub emails).
 	ReadUser func(ctx context.Context, p *Provider, token string, body map[string]any) (User, error)
 	Client   *http.Client
+	// AllowHosts are the hosts that may receive the client secret and the
+	// access token (TokenURL and UserURL). Empty allows only the host of
+	// AuthURL. Google and GitHub fill it in.
+	AllowHosts []string
+}
+
+// ErrEndpoint means TokenURL or UserURL is not one the secret may be sent to.
+var ErrEndpoint = errors.New("oauth: TokenURL and UserURL must use https and a host in AllowHosts")
+
+// checkEndpoint refuses plain http and unknown hosts. A mock provider on this
+// machine is fine outside production.
+func (p *Provider) checkEndpoint(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return ErrEndpoint
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	if os.Getenv("APP_ENV") != "production" && (host == "localhost" || ip != nil && ip.IsLoopback()) {
+		return nil
+	}
+	allowed := p.AllowHosts
+	if len(allowed) == 0 {
+		auth, err := url.Parse(p.AuthURL)
+		if err != nil {
+			return ErrEndpoint
+		}
+		allowed = []string{auth.Hostname()}
+	}
+	if u.Scheme != "https" || !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, host) }) {
+		return fmt.Errorf("%w: %s", ErrEndpoint, u.Host)
+	}
+	return nil
 }
 
 // Google logs in with a Google account (scopes openid, email, profile).
 func Google(clientID, secret, redirectURL string) *Provider {
 	return &Provider{
 		Name: "google", ClientID: clientID, ClientSecret: secret, RedirectURL: redirectURL,
-		AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenURL: "https://oauth2.googleapis.com/token",
-		UserURL:  "https://openidconnect.googleapis.com/v1/userinfo",
-		Scopes:   []string{"openid", "email", "profile"},
+		AuthURL:    "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:   "https://oauth2.googleapis.com/token",
+		UserURL:    "https://openidconnect.googleapis.com/v1/userinfo",
+		Scopes:     []string{"openid", "email", "profile"},
+		AllowHosts: []string{"oauth2.googleapis.com", "openidconnect.googleapis.com"},
 		ReadUser: func(_ context.Context, p *Provider, _ string, b map[string]any) (User, error) {
 			return User{Provider: p.Name, ID: str(b["sub"]), Email: str(b["email"]), EmailVerified: b["email_verified"] == true,
 				Name: str(b["name"]), Avatar: str(b["picture"])}, nil
@@ -80,10 +117,11 @@ func Google(clientID, secret, redirectURL string) *Provider {
 func GitHub(clientID, secret, redirectURL string) *Provider {
 	return &Provider{
 		Name: "github", ClientID: clientID, ClientSecret: secret, RedirectURL: redirectURL,
-		AuthURL:  "https://github.com/login/oauth/authorize",
-		TokenURL: "https://github.com/login/oauth/access_token",
-		UserURL:  "https://api.github.com/user",
-		Scopes:   []string{"read:user", "user:email"},
+		AuthURL:    "https://github.com/login/oauth/authorize",
+		TokenURL:   "https://github.com/login/oauth/access_token",
+		UserURL:    "https://api.github.com/user",
+		Scopes:     []string{"read:user", "user:email"},
+		AllowHosts: []string{"github.com", "api.github.com"},
 		ReadUser: func(ctx context.Context, p *Provider, token string, b map[string]any) (User, error) {
 			u := User{Provider: p.Name, ID: str(b["id"]), Name: str(b["name"]), Avatar: str(b["avatar_url"])}
 			if u.Name == "" {
@@ -119,11 +157,15 @@ func str(v any) string {
 	return ""
 }
 
+// client never follows a redirect: the next address was not checked and
+// would get the client secret or the token.
 func (p *Provider) client() *http.Client {
+	c := http.Client{Timeout: 10 * time.Second}
 	if p.Client != nil {
-		return p.Client
+		c = *p.Client
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
 }
 
 func (p *Provider) key(s string) string { return "oauth_" + p.Name + "_" + s }
@@ -168,6 +210,13 @@ func (p *Provider) Callback(c *web.Context) (User, error) {
 	if code == "" {
 		return User{}, ErrState
 	}
+	// both addresses are checked before anything secret leaves
+	if err := p.checkEndpoint(p.TokenURL); err != nil {
+		return User{}, err
+	}
+	if err := p.checkEndpoint(p.UserURL); err != nil {
+		return User{}, err
+	}
 	ctx := c.Context()
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -189,7 +238,7 @@ func (p *Provider) Callback(c *web.Context) (User, error) {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&tok); err != nil || tok.AccessToken == "" {
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&tok); err != nil || res.StatusCode != http.StatusOK || tok.AccessToken == "" {
 		if tok.Error != "" {
 			return User{}, fmt.Errorf("oauth: %s refused the code: %s", p.Name, tok.Error)
 		}

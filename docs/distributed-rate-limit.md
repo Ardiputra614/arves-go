@@ -1,6 +1,6 @@
 # Rate limit di banyak server
 
-Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
+Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Counter yang masih berjalan tidak pernah dibuang: saat 100.000 penuh, key baru berbagi 256 counter cadangan per jendela waktu, sehingga lebih cepat kena batas. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
 
 ## Dengan Redis
 

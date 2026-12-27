@@ -1,0 +1,5 @@
+# Alerts accepted as the baseline on 2026-12-27. ZAP fails CI on any alert not
+# listed here. Columns are separated by tabs: id, action, reason.
+10049	IGNORE	(Storable and Cacheable Content: informational, the example pages hold nothing private)
+10063	IGNORE	(Permissions-Policy: which device features an app needs is the app's choice)
+90004	IGNORE	(Cross-Origin-Embedder-Policy: would block images and frames from other sites)

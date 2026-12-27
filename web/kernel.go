@@ -46,6 +46,10 @@ func (k *Kernel) Serve(h Handler) http.HandlerFunc {
 				k.HandleError(c, err)
 			}
 		}()
+		if err := CheckGuards(r.Context()); err != nil {
+			k.HandleError(c, err)
+			return
+		}
 		if err := h(c); err != nil {
 			k.HandleError(c, err)
 		}

@@ -82,6 +82,12 @@ Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
 the app in production. For Server-Sent Events, turn response buffering off
 (the app sends `X-Accel-Buffering: no` for Nginx).
 
+The default HSTS covers every subdomain. If some subdomain still runs plain
+HTTP, set `HSTS=host`; if the proxy sends its own header, set `HSTS=off`.
+
+`/metrics` needs `METRICS_TOKEN` in production, and `TRUSTED_PROXIES` with a
+prefix shorter than `/8` (such as `0.0.0.0/0`) stops the app (ARV-CFG-009).
+
 The proxy must pass the visitor's address, or every visitor looks like the
 proxy: one rate-limit bucket for all of them (one person could lock everyone
 out of the login page) and the proxy's address in the device list.

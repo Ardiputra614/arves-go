@@ -282,7 +282,7 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 | `arves make:seeder Product` / `make:middleware Auth` | seeder dan middleware |
 | `arves migrate`, `migrate:rollback [n]`, `migrate:status` | menjalankan migrasi milik app |
 | `arves db:seed [nama...]` | menjalankan seeder |
-| `arves route:list` | semua rute: method, path dan nama |
+| `arves route:list` | semua yang dijawab app (termasuk `Static`, `Mount` dan `Stateless`), dengan tanda rute yang butuh login; `--open` hanya yang tidak |
 | `arves key:generate` | APP_KEY baru di `.env` |
 | `arves make:request`, `make:job`, `make:mail`, `make:notification` | input form dengan aturan, job latar belakang, email, notifikasi |
 | `arves make:event`, `make:channel` | event realtime dan aturan siapa yang boleh mendengar channel |
@@ -385,7 +385,7 @@ app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(g *router.R
 - **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
 - **Link bertanda tangan:** `app.Keys.SignURL("/invoices/7/download", 24*time.Hour)` dan middleware `app.Signed`.
 - **Rotasi kunci:** pindahkan kunci lama ke `APP_PREVIOUS_KEYS`; data dan link lama tetap terbaca.
-- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF).
+- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF) dan membatasi jawaban 10 MB. Gateway internal yang memang perlu: `safehttp.Options{AllowHosts: []string{"n8n.internal:5678"}}`.
 - **Tes serangan:** folder `security/` mencoba XSS, CSRF, SQL injection, open redirect, cookie palsu, mass assignment, path traversal, upload palsu, SSRF, link palsu dan brute force.
 
 ## Auth dan layanan (tahap 5)
@@ -425,7 +425,7 @@ auth.Login(c, u.ID)
   Untuk halaman konfirmasi password pengguna yang sudah masuk, pakai `guard.AllowUser(c)` dan `guard.PassedUser(c)`.
 - **Pengguna nonaktif:** `g.Use(auth.Active("/login", func(c *web.Context) (bool, error) { ... }))` mengeluarkan pengguna yang diblokir atau dihapus di request berikutnya, tanpa menunggu sesinya habis.
 - **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
-- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat). Beri umur pada token; `API_TOKEN_MAX_DAYS` (90 di app baru) menolak token yang lebih tua, juga yang dibuat tanpa kedaluwarsa. Lihat [standar API](docs/keamanan.md#standar-api).
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
 - **2FA siap pakai:** `auth.RegisterTwoFactorMigrations()` membuat tabel `user_two_factors` (tabel users tidak berubah). Menyalakan: `auth.SetupTwoFactor` (secret untuk QR), lalu `auth.EnableTwoFactor(ctx, db, id, kode)` yang memberi 8 kode cadangan. Saat login, setelah password benar:
 
@@ -462,7 +462,7 @@ r.Get("/auth/google/callback", func(c *web.Context) error {
 })
 ```
 
-Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri.
+Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri; `TokenURL` dan `UserURL` wajib https dan berhost sama dengan `AuthURL`, atau daftarkan di `AllowHosts`. Redirect dari provider tidak diikuti.
 
 ### Layanan bawaan di `app`
 
@@ -472,7 +472,7 @@ Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email ha
 | `app.Mailer` | `app.Mailer.Send(ctx, mail.Message{To: ..., Subject: ..., HTML: ..., Text: ...})`; SMTP dengan STARTTLS, atau dicatat di log saat coding |
 | `app.Queue` | `queue.Register("nama", handler)` lalu `app.Queue.Push(ctx, "nama", data, 0)`; driver memory atau database (`queue.RegisterMigrations()`, `arves queue:work`), retry dengan jeda bertambah, gagal masuk `failed_jobs`. Job dijamin jalan minimal sekali, jadi buat handler aman dijalankan ulang (misal cek dulu apakah email sudah terkirim) |
 | `app.Schedule` | `app.Schedule.Call("laporan", fn).DailyAt("07:00")`, `.Hourly()`, `.Cron("*/15 * * * *")`; jalankan `arves schedule:work`; tidak dobel jika run sebelumnya belum selesai. Banyak server: `app.Schedule.UseLock(schedule.DatabaseLock{DB: app.DB})` (tambah `schedule.RegisterMigrations()`) atau `schedule.RedisLock`, lalu `.OnOneServer()` di task yang cukup jalan di satu server; `.LockFor(2*time.Hour)` untuk task yang lama |
-| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`, koneksi yang diam lebih dari `IdleTimeout` (bawaan 70 detik) ditutup). Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
+| `app.Hub` | realtime lewat Server-Sent Events (`app.Hub.Handler(allow)`, cocok dengan ekstensi sse htmx) atau WebSocket (`app.Hub.WebSocket(allow, realtime.WSOptions{})`, tanpa library luar, hanya menerima halaman dari situs sendiri kecuali `Origins` diisi, bisa menerima pesan lewat `OnMessage`, koneksi yang diam lebih dari `IdleTimeout` (bawaan 70 detik) ditutup). Stream dibatasi per client (`MaxPerClient`, 100) dan per server (`MaxConnections`, 10.000); channel `tenant.<id>.*` hanya untuk tenant itu. Kirim manual dengan `app.Hub.Publish("orders", "created", order)`, atau otomatis setiap data berubah dengan `app.Hub.BroadcastChanges(app.DB, "orders")` |
 
 ### Lainnya
 
@@ -522,7 +522,7 @@ func TestProduk(t *testing.T) {
 
 ### CI framework
 
-Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL, MariaDB dan SQL Server 2022, pengecekan ARVES Panel di Chrome sungguhan (desktop dan HP, terang dan gelap, dengan screenshot sebagai artifact), `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
+Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL, MariaDB dan SQL Server 2022, pengecekan ARVES Panel di Chrome sungguhan (desktop dan HP, terang dan gelap, dengan screenshot sebagai artifact), `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, pindaian OWASP ZAP pada contoh app, pemindaian rahasia (gitleaks) pada seluruh riwayat, pemeriksaan dependensi di setiap pull request, dan CodeQL. Rinciannya di [docs/keamanan.md](docs/keamanan.md#ci-dan-rantai-pasok). Tes database bisa dijalankan sendiri:
 
 ```bash
 ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable' go test ./database
@@ -653,7 +653,7 @@ notify.Send(ctx, msg,
     notify.Via("telegram"), notify.Via("whatsapp"))                                                 // dari paket
 ```
 
-- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak. Redirect tidak diikuti dan alamat metadata cloud ditolak. Alamat yang diisi pelanggan memakai `notify.CustomerWebhook` (menolak alamat internal). Dalam 5 menit itu permintaan yang sama masih bisa diulang, jadi penerima harus aman kalau menerima dua kali.
 - `notify.Via("nama")` memakai saluran yang didaftarkan paket. Kalau paketnya belum dipasang, pengiriman gagal dengan ARV-NTF-001 yang menyebut paket yang perlu dipasang. Paketmu sendiri bisa menambah saluran dengan `notify.Extend("nama", saluran)`.
 - Paket WhatsApp memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu isi `WHATSAPP_TEMPLATE` dengan template yang sudah disetujui.
 - Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.
@@ -698,7 +698,9 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 ```go
 // rute: toko1.contoh.com, toko2.contoh.com
-r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), nil))
+r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), func(r *http.Request, id string) bool {
+    return anggotaAktif(r, id) // pengguna login, anggota, dan tenant tidak diblokir
+}))
 
 type Invoice struct {
     database.Model
@@ -716,11 +718,12 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `Create`, `CreateMany` dan `Save` mengisi `tenant_id` sendiri; menulis `tenant_id` tenant lain ditolak (ARV-DB-018). `Update` tidak boleh mengubah `tenant_id`.
 - `Upsert` pada model tenant wajib memakai `tenant_id` di kolom unik (ARV-DB-019).
 - Relasi, soft delete bertingkat, `Count`, `Delete`, `Restore`, `ForceDelete` ikut dibatasi.
-- `WithoutTenant()` membuka semua tenant, khusus untuk admin pusat atau laporan.
+- `WithoutTenant("alasan")` membuka semua tenant, khusus untuk admin pusat atau laporan; tanpa alasan ditolak (ARV-DB-023), dan `app.DB.GuardCrossTenant` bisa melarangnya.
+- SQL mentah ke tabel tenant: `db.TenantQuery`/`db.TenantExec` mengisi tanda `{tenant}` dengan tenant request.
 - Job queue membawa tenant pembuatnya, jadi handler job membaca data tenant yang sama.
 - `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah. Lebih aman lagi: `cache.ForTenant(store)` dan `storage.ForTenant(ctx, disk)` memisahkan sendiri dan menolak bekerja tanpa tenant.
-- `WithoutTenant("alasan")` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
-- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403.
+- `WithoutTenant` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
+- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403. `allow` nil menolak semua; halaman publik per tenant pakai `tenant.Public(resolve)`.
 
 **Perubahan dari audit.** Laporan lengkap ada di [docs/audit-2026-12.md](docs/audit-2026-12.md). Dokumen pendukung: [arsitektur](docs/arsitektur.md), [checklist keamanan](docs/keamanan.md), [performa dan benchmark](docs/performa.md), [panduan upgrade](docs/upgrade.md). Yang perlu diketahui saat memakai:
 - CORS `Origins: ["*"]` tidak pernah mengirim credentials. Butuh cookie lintas domain? Tulis origin satu per satu.
@@ -730,9 +733,9 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Saat server berhenti, koneksi SSE dan WebSocket ditutup rapi dan koneksi database ditutup.
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL/MariaDB memakai database staging lalu satu `RENAME TABLE` atomik ([docs/backup-restore.md](docs/backup-restore.md)).
 - `Where("kolom", nil)` menjadi `IS NULL`.
-- Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Upload menolak file kosong dan semua jenis HTML/SVG/XML. Tanpa `Types` hanya JPEG, PNG, GIF, WebP, PDF, teks dan ZIP; file yang lebih besar dari batas atau terpotong tidak pernah disimpan.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
-- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Lihat [docs/deploy.md](docs/deploy.md).
+- Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Di production, `TRUSTED_PROXIES` yang mempercayai semua orang ditolak, `HSTS=host` atau `HSTS=off` mengatur HSTS, dan `/metrics` butuh `METRICS_TOKEN`. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
 - Scheduler bisa berbagi kunci lewat database atau Redis (`UseLock`), sehingga `OnOneServer()` jalan di satu server saja dan task yang masih berjalan tidak dimulai lagi oleh `schedule:run` berikutnya. Tanpa `UseLock`, kunci hanya berlaku di satu proses. Saat berhenti, `schedule:work` menunggu task yang sedang jalan; panic di task menjadi error.
 - CI menjalankan `govulncheck` untuk dependensi, menjalankan setiap benchmark sekali, dan membangun app baru hasil `arves new` + `make:auth`.
@@ -820,10 +823,11 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `auth` login sesi, token API, izin (gate), 2FA TOTP.
 - `cache` (memori, Redis), `seo`, `mail`, `queue`, `schedule`, `realtime` (SSE, WebSocket, channel privat/presence, Redis), `storage` (lokal, S3), `notify` (email, database, webhook; paket lain mendaftar lewat `notify.Extend`), `backup`, `lang`, `redis` (klien kecil tanpa library).
 - `packages/telegram`, `packages/whatsapp`, `packages/fcm`, `packages/wagateway`, `packages/payment`: paket resmi di luar inti, masing-masing modul Go sendiri (go.mod sendiri, `replace` ke `../..` hanya untuk kerja lokal), dipasang dengan `arves install telegram|whatsapp|fcm|wagateway|payment` (daftar nama pendek di `official` di `cmd/arves/packages.go`). `go test ./...` di root tidak menjalankan tesnya; job CI "official packages" yang menjalankan. Paket butuh fitur inti baru? Push perubahan inti dulu, lalu naikkan `require` di go.mod paket ke versi commit itu (`go get github.com/Ardiputra614/arves-go@<commit>`), karena app yang memasang paket tidak memakai `replace`.
+- Standar API (rute terbuka, umur token, blokir otomatis): `router/endpoints.go`, `middleware/autoblock.go`, docs/keamanan.md.
 - `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
-- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
+- `tenant` membaca tenant (subdomain/header), `Middleware` menolak `allow` nil (publik: `tenant.Public`), `tenant.Key`/`tenant.Path`; token tenant ditegakkan lewat `web.Guard` (`web/guard.go`); `database/tenantsql.go` SQL mentah bertanda `{tenant}`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
 - `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `TrackDefault` (dipasang foundation), `Track`/`TrackWith`, `RotateSession`; `auth/guard.go` batas password salah per akun; `Login`/`Logout` memakai tracking dari context.
 - `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/health`, `/healthz`, `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
@@ -916,7 +920,7 @@ Di handler: `auth.TokenCan(c, "settings:manage")`.
 - Pengunjung tanpa login: 401.
 - Token tanpa scope yang diminta: 403 dengan `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."`.
 - Login lewat sesi browser tidak dibatasi scope (pengguna bertindak langsung); pakai gate (`auth.Authorize`) untuk izin per peran.
-- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`. Kalau sesudahnya (karena cek keanggotaan tenant butuh pengguna yang login, seperti di `examples/saas`), penolakan terjadi di `RequireScopes`, `ResourceScopes` dan `TokenCan`; jadi rute untuk token yang diikat tenant harus memakai salah satunya.
+- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant, apa pun urutan middlewarenya. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`; kalau sesudahnya (seperti di `examples/saas`), router menolaknya tepat sebelum handler. Rute tanpa `tenant.Middleware` menolak token itu.
 
 ## Mengelola token
 
@@ -1326,7 +1330,8 @@ s.Call("backup", func(ctx context.Context) error {
 - Ditulis ke file sementara dengan nama unik, di-`fsync`, lalu diberi nama akhir. Proses yang mati di tengah tidak meninggalkan file yang terlihat lengkap.
 - Nama file memuat waktu sampai mikrodetik dan bagian acak, jadi dua backup yang mulai bersamaan (dua server, cron tumpang tindih) tidak saling menimpa. Sebelumnya mereka bisa saling merusak; sudah diperbaiki dan dites.
 - Setiap backup dicek (`backup.Verify`) sebelum backup lama dihapus (`Keep`), jadi backup rusak tidak pernah menggantikan yang bagus.
-- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`).
+- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`), termasuk DSN PostgreSQL yang menaruhnya di `?password=` atau `password='...'`.
+- File backup dan file sementaranya berizin `0600`: hanya user aplikasi yang bisa membaca.
 - Disk penuh saat menulis: penulisan gagal, alat dump dihentikan, file sementara dihapus.
 
 ## Restore
@@ -1351,6 +1356,17 @@ File selalu dicek dulu; file terpotong atau salah jenis ditolak sebelum apa pun 
 - Selama restore staging, data yang ditulis ke database live setelah backup dibuat akan berpindah ke `NAMA_old_WAKTU` bersama tabel lama. Hentikan penulisan (maintenance mode) saat restore.
 - `NAMA_old_WAKTU` disimpan supaya bisa kembali; hapus dengan `DROP DATABASE` kalau sudah tidak perlu. Ini memakai ruang disk sebesar database lama.
 - Foreign key antar tabel ikut pindah bersama tabelnya (dites di MariaDB 10.11).
+
+## Enkripsi dan simpan di luar server
+
+File backup berisi seluruh data pengguna dan **tidak dienkripsi** oleh `backup.Run`. Disarankan:
+
+1. Enkripsi sebelum dikirim keluar, misalnya dengan [age](https://github.com/FiloSottile/age): `age -r <kunci publik> -o backup.sql.gz.age backup.sql.gz`. Simpan kunci privat di luar server.
+2. Kirim hasilnya ke penyimpanan di luar server (bucket S3 terpisah) dengan izin tulis saja, versioning dan masa simpan, supaya server yang diretas tidak bisa menghapus backup lama.
+3. Jangan taruh folder backup di dalam disk yang disajikan `Public()`.
+4. Sekali sebulan, uji restore di database salinan.
+
+Restore hanya boleh dijalankan oleh operator dengan file yang kamu percaya: jangan pernah menyambungkan `backup.Restore` ke nama file atau unggahan dari request.
 
 ## Tes
 
@@ -1446,6 +1462,12 @@ Terminate TLS in Caddy or Nginx and proxy to `127.0.0.1:8080`. HSTS is sent by
 the app in production. For Server-Sent Events, turn response buffering off
 (the app sends `X-Accel-Buffering: no` for Nginx).
 
+The default HSTS covers every subdomain. If some subdomain still runs plain
+HTTP, set `HSTS=host`; if the proxy sends its own header, set `HSTS=off`.
+
+`/metrics` needs `METRICS_TOKEN` in production, and `TRUSTED_PROXIES` with a
+prefix shorter than `/8` (such as `0.0.0.0/0`) stops the app (ARV-CFG-009).
+
 The proxy must pass the visitor's address, or every visitor looks like the
 proxy: one rate-limit bucket for all of them (one person could lock everyone
 out of the login page) and the proxy's address in the device list.
@@ -1466,7 +1488,7 @@ empty to believe no one.
 
 # Rate limit di banyak server
 
-Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
+Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Counter yang masih berjalan tidak pernah dibuang: saat 100.000 penuh, key baru berbagi 256 counter cadangan per jendela waktu, sehingga lebih cepat kena batas. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
 
 ## Dengan Redis
 
@@ -1568,7 +1590,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 - [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
 - [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin`. Field tanpa tag, `id` dan `tenant_id` sudah ditolak, tetapi tag `json` di model tetap membuka field itu.
-- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
+- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant("alasan")` hanya di halaman admin pusat, dibatasi dengan `GuardCrossTenant`; SQL mentah lewat `TenantQuery`/`TenantExec`; `allow` memeriksa keanggotaan dan status tenant.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).
 
@@ -1580,12 +1602,51 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 ## HTTP keluar dan realtime
 
-- [ ] Panggilan ke URL dari pengguna memakai `safehttp` (menolak alamat internal).
-- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya.
+- [ ] Panggilan ke URL dari pengguna memakai `safehttp` (menolak alamat internal; jawaban dibatasi 10 MB). Alamat internal yang memang perlu ditulis di `safehttp.Options.AllowHosts`.
+- [ ] Webhook ke alamat milik pelanggan memakai `notify.CustomerWebhook`, bukan `notify.Webhook`.
+- [ ] Provider OAuth buatan sendiri: `TokenURL` dan `UserURL` https, dan hostnya sama dengan `AuthURL` atau ada di `AllowHosts`.
+- [ ] Webhook pembayaran memakai `payment.Fulfil` (hanya status lunas, nominal cocok, sekali saja, atomik).
+- [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya; channel tenant dinamai `tenant.<id>.*` dan `Hub.MaxPerClient` sesuai kebutuhan.
+
+## Backup dan production
+
+- [ ] Backup dienkripsi dan disalin ke luar server ([backup-restore.md](backup-restore.md)).
+- [ ] `METRICS_TOKEN` diisi kalau metrics dinyalakan; `TRUSTED_PROXIES` hanya proxy sendiri.
+- [ ] `APP_PREVIOUS_KEYS` kosong setelah rotasi selesai.
 
 ## Log
 
 - [ ] Log request hanya berisi path, tanpa query string. Jangan menulis password atau token ke log sendiri.
+
+## Standar API
+
+Tiga lapis, semuanya bawaan, tanpa layanan berbayar.
+
+1. **Tahu semua endpoint.** `arves route:list --open` menampilkan semua yang bisa dibuka tanpa login, termasuk yang ditambahkan `Static`, `Mount` dan `Stateless`. Sebelum rilis, setiap baris di situ harus memang publik, atau memeriksa sendiri (webhook dengan tanda tangan, rute dengan middleware buatanmu). Yang dikenali hanya `auth.Required`, `auth.Active`, `auth.RequireScopes` dan `auth.ResourceScopes`; pemeriksaan di dalam handler tidak terlihat.
+2. **Token berumur pendek dan bisa dicabut.** ARVES GO tidak memakai JWT: token API adalah 32 byte acak, disimpan sebagai hash, dan dicek ke database di setiap request, jadi pencabutan (`RevokeToken`, `RevokeTokenID`, `RevokeTokens`) berlaku saat itu juga. Beri `TTL` saat membuat token dan isi `API_TOKEN_MAX_DAYS`. `arves check` menandai `IssueToken` tanpa umur.
+3. **Blokir otomatis.** `AUTOBLOCK_LIMIT=100`: IP yang 100 kali mendapat 401, 403 atau 404 dalam 10 menit dijawab 429 selama 15 menit, dan tercatat di log. Hitungan per server, IP loopback tidak pernah diblokir. Di balik proxy atau CDN, isi `TRUSTED_PROXIES`, kalau tidak semua pengunjung dihitung sebagai satu alamat. Kalau banyak penggunamu berbagi satu IP (kantor, seluler), naikkan angkanya.
+
+Ini bukan pengganti rate limit, `tenant`, atau pemeriksaan izin per data.
+
+## CI dan rantai pasok
+
+Untuk repo framework ini:
+
+- Setiap job hanya punya izin baca; pengecualiannya publish Pages, unggah hasil CodeQL dan tanda tangan rilis.
+- Action dipaku ke commit, alat ke versi, image ke digest. `.github/dependabot.yml` mengusulkan pembaruan action dan modul setiap bulan; digest image di `ci.yml` diperbarui dengan tangan.
+- `govulncheck`, `gosec`, `gitleaks`, ZAP, dependency review dan CodeQL gagal kalau menemukan sesuatu. Laporannya tersimpan sebagai artifact atau di tab Security.
+- ZAP hanya melewatkan alert yang tertulis di `.github/zap-rules.tsv`, beserta alasannya. Menambah baris di sana berarti menerima risikonya.
+- `.gitleaksignore` berisi satu nilai contoh publik dari RFC 6455.
+- Tag `v*` membuat CLI, daftar isinya (SBOM CycloneDX), `SHA256SUMS` dan provenance. Cek dengan `gh attestation verify <file> --repo Ardiputra614/arves-go`.
+
+App baru dari `arves new` mendapat workflow dengan izin baca, action yang dipaku dan `govulncheck` berversi.
+
+### Diatur di GitHub (tidak bisa lewat kode)
+
+- [ ] Settings > Rules: lindungi `main` (wajib pull request, wajib CI hijau, tolak force push dan hapus branch).
+- [ ] Settings > Code security: nyalakan dependency graph, Dependabot alerts dan security updates, secret scanning dengan push protection, private vulnerability reporting.
+- [ ] Settings > Actions: token bawaan "read repository contents", dan jangan izinkan Actions membuat atau menyetujui pull request.
+- [ ] Akun: 2FA aktif.
 
 <!-- docs/multi-tenant-security.md -->
 
@@ -1597,7 +1658,7 @@ Halaman ini menjelaskan apa yang dijaga framework untuk aplikasi SaaS dengan ban
 
 `tenant.Middleware(resolver, allow)` membaca tenant dari request (subdomain dengan `tenant.FromSubdomain("toko.app")` atau header dengan `tenant.FromHeader("X-Tenant")`) dan menaruhnya di context. Id tenant hanya boleh huruf, angka, `_` dan `-` (maksimal 64), jadi tidak bisa membawa `../` atau `:`.
 
-Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. Jangan biarkan `allow` nil di rute yang membaca data tenant:
+Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. `allow` nil menolak semua request (403, ARV-TNT-001). Periksa keanggotaan **dan** status tenant di sana:
 
 ```go
 r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, id string) bool {
@@ -1606,6 +1667,10 @@ r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, 
 ```
 
 Jangan pernah mengambil `tenant_id` dari body, query atau form. Query builder mengisinya sendiri dari context.
+
+Halaman yang boleh dilihat siapa saja (etalase toko di subdomain) menyatakannya sendiri dengan `tenant.Public(resolver)`. Jangan pasang di depan rute yang membaca data pribadi atau mengubah data.
+
+Token API yang diikat ke tenant hanya jalan di request tenant itu. Di rute tanpa tenant ia ditolak (403). Handler `http.Handler` biasa di luar router perlu memanggil `web.CheckGuards(r.Context())` sendiri.
 
 ## Yang dijaga query builder
 
@@ -1627,6 +1692,17 @@ Model yang menanam `database.BelongsToTenant` (id angka) atau `database.BelongsT
 `WhereRaw` menolak kondisi yang tidak utuh: kurung atau kutip yang tidak tertutup, komentar (`--`, `/*`, dan `#` di MySQL) dan `;` (ARV-DB-020). Tanpa ini, `WhereRaw("1=1)) OR ((1=1")` bisa keluar dari scope tenant.
 
 ## Akses lintas tenant dan jejak audit
+
+Alasan wajib diisi (ARV-DB-023). Di production, batasi siapa yang boleh lewat `GuardCrossTenant`; error dari sana menolak query (ARV-DB-024):
+
+```go
+app.DB.GuardCrossTenant(func(ctx context.Context, c database.CrossTenant) error {
+    if c.Tenant != "" { // request milik tenant tidak boleh keluar dari tenantnya
+        return errors.New("lintas tenant di request tenant")
+    }
+    return nil
+})
+```
 
 `WithoutTenant("alasan")` mematikan scope untuk satu query, misalnya laporan admin atau perintah pemeliharaan. Setiap query seperti itu pada model tenant dicatat:
 
@@ -1650,10 +1726,19 @@ rows, err := db.Query(ctx, "SELECT SUM(total) FROM invoices WHERE tenant_id = ?"
 
 Sebisa mungkin pakai query builder.
 
+Untuk tabel dengan `tenant_id`, pakai `db.TenantQuery` dan `db.TenantExec`: setiap tanda `{tenant}` di luar kutip dan komentar diisi tenant dari context, tanpa tenant ditolak (ARV-DB-017), tanpa tanda ditolak (ARV-DB-025):
+
+```go
+rows, err := db.TenantQuery(ctx,
+    "SELECT id, total FROM invoices WHERE tenant_id = {tenant} AND total > ?", 1000)
+```
+
+Helper ini memastikan nilainya benar; kondisi `tenant_id` tetap harus ditulis di setiap SELECT, JOIN dan subquery.
+
 ## Cache, file, job dan realtime
 
 - **Cache:** `cache.ForTenant(store)` menaruh kunci di `tenant:<id>:...`. Tanpa tenant di context, Get/Set/Delete gagal dengan `cache.ErrNoTenant`, tidak jatuh ke kunci bersama.
-- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). URL publik bisa dibuka siapa pun yang punya linknya; sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
+- **File:** `storage.ForTenant(ctx, disk)` menyimpan file di `tenants/<id>/`, menolak nama dengan `..` atau NUL, dan gagal tanpa tenant (`storage.ErrNoTenant`). `Local.Public()` tidak menyajikan `tenants/` (kecuali `PublicTenants: true`); di S3, URL publik bisa dibuka siapa pun yang punya linknya. Sajikan file rahasia lewat handler yang mengecek tenant atau link bertanda tangan.
 - **Queue:** job membawa tenant dari context saat `Push` dan berjalan dengan tenant yang sama. Setiap job dibungkus, jadi payload dari input pengguna (misalnya body request yang diteruskan apa adanya) tidak bisa memilih tenant job-nya. Celah ini ada di versi sebelumnya dan sudah diperbaiki.
 - **Realtime:** beri nama channel dengan tenant dan pakai `realtime.InTenant(rule)`:
 
@@ -1664,6 +1749,8 @@ allow := realtime.Channels{
 }.Allow
 app.Hub.Publish(realtime.TenantChannel(ctx, "orders"), "created", order)
 ```
+
+Channel `tenant.<id>.*` hanya terbuka untuk request tenant `<id>`, jadi pasang `tenant.Middleware` di rute `/events` dan `/ws`. Lihat [realtime-presence.md](realtime-presence.md).
 
 - **Token API:** token bisa diikat ke satu tenant (lihat [api-token-scopes.md](api-token-scopes.md)).
 - **Panel admin dan export:** memakai query builder, jadi ikut dibatasi tenant di context; tanpa tenant mereka gagal ARV-DB-017.
@@ -1861,7 +1948,7 @@ Mati secara bawaan dan bukan dependensi. Nyalakan dengan `METRICS_ENABLED=true`;
 - `arves_http_errors_total`, `arves_http_request_duration_seconds` (histogram), `arves_http_in_flight`
 - `arves_goroutines`, `arves_heap_bytes`, `arves_uptime_seconds`
 
-Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Tanpa token, hanya request dari mesin itu sendiri (loopback) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
+Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Di production token wajib: tanpa token `/metrics` tidak dipasang. Di luar production, tanpa token hanya request langsung dari mesin itu sendiri (loopback, tanpa header proxy) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
 
 ## Structured logging dan request id
 
@@ -1918,6 +2005,21 @@ app.Router.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
 // di browser: channel = "presence-tenant.<id>.room"; di server: realtime.TenantChannel(ctx, "presence-room")
 ```
 
+Sejak audit 27 Desember 2026, channel bernama `tenant.<id>.*` (juga `private-tenant.` dan `presence-tenant.`) hanya terbuka untuk request yang tenant-nya `<id>`, apa pun jawaban `allow`. Pasang `tenant.Middleware` di rute `/events` dan `/ws`. Dashboard admin tanpa tenant butuh `hub.CrossTenant`:
+
+```go
+app.Hub.CrossTenant = func(c *web.Context) bool { return auth.HasRole(c, "admin") }
+```
+
+## Batas koneksi
+
+```go
+app.Hub.MaxPerClient = 20     // per user (dari Identify) atau per IP; bawaan 100, negatif: tanpa batas
+app.Hub.MaxConnections = 5000 // seluruh server ini; bawaan 10.000
+```
+
+Lewat batas, jawabannya 429. Batas ini per server, bukan gabungan semua server.
+
 ## Batasan
 
 - Event bisa terlambat sampai `PresenceTTL` untuk server yang mati mendadak.
@@ -1935,7 +2037,7 @@ Sesi ARVES GO disimpan di cookie terenkripsi (AES-GCM), jadi tidak butuh penyimp
 
 ## Memasang
 
-Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan.
+Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, di luar production sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan; di production request yang sudah login dijawab 503 dan `/readyz` gagal, karena logout tidak bisa mematikan salinan cookie. Atur dengan `SESSION_TRACKING=required` atau `optional`. Kalau database tidak bisa ditanya, request yang login selalu dijawab 503, di lingkungan mana pun (juga di `auth.Track`).
 
 - Request pengguna yang login: satu query kecil ke `user_sessions`, dibaca dari server tulis supaya tidak tertinggal replika. Pengunjung biasa: tanpa query.
 - Sesi yang sudah dikeluarkan menjadi pengunjung biasa; `auth.Required` lalu mengarahkannya ke halaman login.
@@ -2142,6 +2244,31 @@ arves check
 ```
 
 `arves upgrade` menjalankan `go get`, mengubah kode lama ke bentuk baru di tempat yang dikenalnya (lalu mencetak file yang diubah), menjalankan `gofmt`, `go mod tidy`, build dan `go vet`. Kalau build gagal, ia menunjuk halaman ini. Setelah itu jalankan `arves migrate` kalau ada migrasi baru dari paket yang kamu pakai, dan `arves agents:update` untuk memperbarui AGENTS.md proyek.
+
+## Audit keamanan 27 Desember 2026
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `tenant.Middleware(resolve, nil)` menolak semua request (403, ARV-TNT-001). | Halaman per tenant yang memang publik berhenti bisa dibuka. | Ganti dengan `tenant.Public(resolve)`, atau beri fungsi `allow`. |
+| Token yang diikat tenant ditolak di rute tanpa `tenant.Middleware`. | Rute seperti `/api/me` tanpa tenant menjawab 403 untuk token itu. | Pasang `tenant.Middleware` di rute yang dipakai token tenant, atau pakai token tanpa tenant. |
+| `WithoutTenant()` tanpa alasan gagal di model tenant (ARV-DB-023). | Query admin/laporan tanpa alasan error. | Isi alasan: `WithoutTenant("laporan bulanan")`. |
+| `Update`, `UpdateMany`, `Increment` dan `Upsert` menolak `tenant_id` dengan huruf apa pun. Upsert model tenant di MySQL/MariaDB tidak mengubah baris tenant lain. | Upsert yang menabrak indeks unik tanpa `tenant_id` di baris tenant lain tidak mengubah apa pun. | Sertakan `tenant_id` di semua indeks unik tabel tenant. |
+| Rate limit memori tidak lagi membuang counter yang masih berjalan. | Saat lebih dari 100.000 key, key baru berbagi counter dan lebih cepat kena batas. | Banyak server atau sangat ramai: `RedisRateStore`. |
+| Upload tanpa `Types` hanya menerima JPEG, PNG, GIF, WebP, PDF, teks dan ZIP (termasuk DOCX/XLSX). | Jenis lain (video, audio, biner) sekarang ditolak. | Tulis jenisnya di `UploadRules.Types`. |
+| `tenant.Path` membuang `..` dari nama. | Tidak ada untuk nama biasa. | Tidak ada. |
+| Production: request yang login dijawab 503 kalau tabel `user_sessions` tidak ada. Di semua lingkungan: 503 kalau database sesi tidak bisa ditanya. | App production yang belum `arves migrate` tidak bisa dipakai user yang login. | `arves migrate`, atau `SESSION_TRACKING=optional`. |
+| OAuth: `TokenURL`/`UserURL` wajib https dan host dikenal; redirect tidak diikuti. | Provider buatan sendiri yang token-nya di host lain ditolak. | Isi `Provider.AllowHosts`. |
+| `notify.Webhook` dan `PostJSON` tidak mengikuti redirect dan menolak alamat link-local. | Penerima yang menjawab 301/302 sekarang dianggap gagal. | Pakai alamat akhirnya. |
+| `safehttp` membatasi jawaban 10 MB, menolak redirect https ke http dan beberapa rentang IPv6 lama. | Unduhan besar lewat `safehttp` gagal dengan `ErrTooLarge`. | `Options{MaxResponse: ...}` (negatif: tanpa batas). |
+| `Local.Public()` tidak menyajikan folder `tenants/`. | Link publik ke file tenant menjawab 404. | Sajikan lewat handler yang memeriksa tenant, atau `PublicTenants: true` kalau memang publik. |
+| Channel realtime `tenant.<id>.*` hanya untuk request tenant itu. | Rute `/events` atau `/ws` tanpa `tenant.Middleware` menjawab 403 untuk channel tenant. | Pasang `tenant.Middleware`; admin lintas tenant: `Hub.CrossTenant`. |
+| Stream SSE/WebSocket dibatasi 100 per client dan 10.000 per server. | Di atasnya 429. | `Hub.MaxPerClient`, `Hub.MaxConnections`. |
+| Production: `/metrics` butuh `METRICS_TOKEN`. Di luar production, request lewat proxy tanpa token ditolak. | Scraper tanpa token mendapat 404. | Isi `METRICS_TOKEN`. |
+| Production menolak `TRUSTED_PROXIES` dengan prefix di bawah `/8` (ARV-CFG-009). | App berhenti saat start. | Tulis alamat proxy yang sebenarnya. |
+| Baru, opsional: `AUTOBLOCK_LIMIT`, `API_TOKEN_MAX_DAYS`, `route:list --open`. App baru mendapat 100 dan 90 di `.env`. | App lama tidak berubah sampai variabelnya diisi. Kolom `route:list` bertambah. | Isi di `.env` kalau mau. |
+| Workflow CI dari `arves new` memakai action yang dipaku ke commit dan `govulncheck` berversi. | App lama tidak berubah. | Salin `.github/workflows/ci.yml` dari app baru kalau mau. |
+| Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
+| App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
 
 ## Dari versi sebelum audit Desember 2026
 

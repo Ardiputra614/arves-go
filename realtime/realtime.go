@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ardiputra614/arves-go/middleware"
 	"github.com/Ardiputra614/arves-go/web"
 )
 
@@ -41,6 +42,19 @@ type Hub struct {
 	// heartbeat (default one minute). Only used with UseRedis.
 	PresenceTTL time.Duration
 
+	// MaxPerClient caps the open streams (SSE and WebSocket) of one client:
+	// the user named by Identify, else the IP address. Default 100, below
+	// zero for no limit. MaxConnections caps all of them on this server,
+	// default 10,000. Over a limit the answer is 429.
+	MaxPerClient   int
+	MaxConnections int
+	// CrossTenant lets a request without a tenant of its own, such as an
+	// admin dashboard, listen to channels of any tenant. Without it a channel
+	// named tenant.ID.* is only open to requests of that tenant.
+	CrossTenant func(c *web.Context) bool
+
+	open     map[string]int // streams per client
+	total    int
 	mu       sync.RWMutex
 	subs     map[string]map[chan Event]struct{}
 	broker   func(Event)
@@ -51,6 +65,45 @@ type Hub struct {
 // NewHub makes an empty hub.
 func NewHub() *Hub {
 	return &Hub{subs: map[string]map[chan Event]struct{}{}, presence: map[string]map[string]*member{}}
+}
+
+// take counts a new stream of this client, or refuses it. Call the returned
+// function when the stream ends.
+func (h *Hub) take(c *web.Context) (func(), bool) {
+	key := ""
+	if h.Identify != nil {
+		if id, _ := h.Identify(c); id != "" {
+			key = "user:" + id
+		}
+	}
+	if key == "" {
+		key = "ip:" + middleware.ClientKey(c.Request)
+	}
+	perClient, all := h.MaxPerClient, h.MaxConnections
+	if perClient == 0 {
+		perClient = 100
+	}
+	if all == 0 {
+		all = 10_000
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if all > 0 && h.total >= all || perClient > 0 && h.open[key] >= perClient {
+		return nil, false
+	}
+	if h.open == nil {
+		h.open = map[string]int{}
+	}
+	h.open[key]++
+	h.total++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.total--
+		if h.open[key]--; h.open[key] <= 0 {
+			delete(h.open, key)
+		}
+	}, true
 }
 
 // Subscribe returns a channel of events and a function to stop.
@@ -119,9 +172,14 @@ func (h *Hub) Handler(allow func(c *web.Context, channel string) bool) web.Handl
 		if channel == "" || len(channel) > 100 {
 			return web.Abort(http.StatusBadRequest, "channel is required")
 		}
-		if !permitted(c, channel, allow) {
+		if !h.tenantAllowed(c, channel, allow != nil) || !permitted(c, channel, allow) {
 			return web.Abort(http.StatusForbidden, "not allowed")
 		}
+		done, ok := h.take(c)
+		if !ok {
+			return web.Abort(http.StatusTooManyRequests, "too many open connections")
+		}
+		defer done()
 		var leave func()
 		var here []Member
 		if isPresence(channel) {

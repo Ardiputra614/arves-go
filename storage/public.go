@@ -17,6 +17,8 @@ import (
 // SVG and HTML included, is sent as a download, so an uploaded file can never
 // run as a page of your site. Folders are not listed and hidden files are not
 // served. Uploads get random names, so browsers may keep them for a year.
+// The tenants/ folder is not served unless PublicTenants is set: serve those
+// files through a handler that checks the tenant.
 func (l Local) Public() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -25,7 +27,9 @@ func (l Local) Public() http.Handler {
 			return
 		}
 		p, err := rel(r.URL.Path)
-		if err != nil || strings.HasPrefix(p, ".") || strings.Contains(p, "/.") {
+		first, _, _ := strings.Cut(p, "/")
+		if err != nil || strings.HasPrefix(p, ".") || strings.Contains(p, "/.") ||
+			!l.PublicTenants && strings.EqualFold(first, "tenants") {
 			http.NotFound(w, r)
 			return
 		}

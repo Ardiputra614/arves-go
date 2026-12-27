@@ -37,7 +37,7 @@ Di handler: `auth.TokenCan(c, "settings:manage")`.
 - Pengunjung tanpa login: 401.
 - Token tanpa scope yang diminta: 403 dengan `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."`.
 - Login lewat sesi browser tidak dibatasi scope (pengguna bertindak langsung); pakai gate (`auth.Authorize`) untuk izin per peran.
-- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`. Kalau sesudahnya (karena cek keanggotaan tenant butuh pengguna yang login, seperti di `examples/saas`), penolakan terjadi di `RequireScopes`, `ResourceScopes` dan `TokenCan`; jadi rute untuk token yang diikat tenant harus memakai salah satunya.
+- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant, apa pun urutan middlewarenya. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`; kalau sesudahnya (seperti di `examples/saas`), router menolaknya tepat sebelum handler. Rute tanpa `tenant.Middleware` menolak token itu.
 
 ## Mengelola token
 

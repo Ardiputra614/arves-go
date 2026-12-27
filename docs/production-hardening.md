@@ -55,7 +55,7 @@ Mati secara bawaan dan bukan dependensi. Nyalakan dengan `METRICS_ENABLED=true`;
 - `arves_http_errors_total`, `arves_http_request_duration_seconds` (histogram), `arves_http_in_flight`
 - `arves_goroutines`, `arves_heap_bytes`, `arves_uptime_seconds`
 
-Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Tanpa token, hanya request dari mesin itu sendiri (loopback) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
+Isi `METRICS_TOKEN` untuk meminta `Authorization: Bearer <token>`. Di production token wajib: tanpa token `/metrics` tidak dipasang. Di luar production, tanpa token hanya request langsung dari mesin itu sendiri (loopback, tanpa header proxy) yang dilayani; yang lain mendapat 404. Biaya sekitar 0,24 µs per request.
 
 ## Structured logging dan request id
 

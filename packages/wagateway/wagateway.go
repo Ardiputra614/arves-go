@@ -204,7 +204,16 @@ func (c *Client) Logout(ctx context.Context) error {
 	return c.json(ctx, http.MethodPost, "/api/logout", map[string]string{}, &map[string]any{})
 }
 
-var defaultHTTP = &http.Client{Timeout: 15 * time.Second}
+// defaultHTTP does not follow a redirect to another host, which would take
+// the keys of the request with it.
+var defaultHTTP = &http.Client{Timeout: 15 * time.Second, CheckRedirect: sameHost}
+
+func sameHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 || req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
 
 func (c *Client) call(ctx context.Context, method, path string, body any) (int, []byte, error) {
 	if !c.Configured() {

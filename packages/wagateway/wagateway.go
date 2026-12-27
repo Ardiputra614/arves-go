@@ -68,7 +68,9 @@ func (c *Client) Channel() notify.Channel {
 // Configured reports whether the address and key are filled in.
 func (c *Client) Configured() bool { return c != nil && c.URL != "" && c.Key != "" }
 
-// Phone writes an Indonesian number as 62812...; "" when it has no digits.
+// Phone writes a number as the gateway wants it, digits with the country
+// code; "" when it has no digits. A number that starts with + or 00 already
+// has its country code; any other number is Indonesian (0812... is 62812...).
 func Phone(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -78,6 +80,10 @@ func Phone(s string) string {
 	}
 	p := b.String()
 	switch {
+	case strings.HasPrefix(strings.TrimSpace(s), "+"):
+		return p
+	case strings.HasPrefix(p, "00"):
+		return p[2:]
 	case p == "" || strings.HasPrefix(p, "62"):
 		return p
 	case strings.HasPrefix(p, "0"):

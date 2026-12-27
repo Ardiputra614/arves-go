@@ -3,12 +3,14 @@ module github.com/Ardiputra614/arves-go
 go 1.26.0
 
 require (
+	github.com/deepteams/webp v1.2.9
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/joho/godotenv v1.5.1
 	github.com/microsoft/go-mssqldb v1.12.0
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0

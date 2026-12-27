@@ -23,6 +23,7 @@ package panel
 import (
 	"context"
 	"embed"
+	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -72,6 +73,13 @@ type Config struct {
 	// Notices are shown on top of the dashboard, such as settings that still
 	// need filling in.
 	Notices func(c *web.Context) ([]Notice, error)
+	// Views replaces panel pages with your own files, so the panel can look like
+	// the rest of your admin. A file here wins over the built-in one with the
+	// same name, such as "layouts/app.html"; "components/*.html" may be added.
+	Views fs.FS
+	// Data is given to every panel page as .App, for what your own layout shows,
+	// such as the name of the user.
+	Data func(c *web.Context) (any, error)
 }
 
 // Notice is a message on the dashboard with an optional link.
@@ -138,6 +146,9 @@ func New(app *foundation.App, cfg Config) *Panel {
 		cfg.Accent = "indigo"
 	}
 	views, _ := fs.Sub(files, "views")
+	if cfg.Views != nil {
+		views = overlay{cfg.Views, views}
+	}
 	p := &Panel{App: app, cfg: cfg, disk: cfg.Disk}
 	if p.disk == nil {
 		p.disk = storage.Local{Root: "storage/uploads", BaseURL: cfg.Path + "/files"}
@@ -318,6 +329,14 @@ func (p *Panel) page(c *web.Context, name string, data web.Map) error {
 		}
 	}
 	data["Panel"] = p.cfg
+	data["App"] = nil
+	if p.cfg.Data != nil {
+		app, err := p.cfg.Data(c)
+		if err != nil {
+			return err
+		}
+		data["App"] = app
+	}
 	data["Nav"] = nav
 	data["Palette"] = palette
 	data["CSRF"] = c.Session().Token
@@ -508,4 +527,15 @@ func AllowIDs(list string) auth.Rule {
 		}
 	}
 	return func(_ *web.Context, uid int64, _ any) bool { return ids[uid] }
+}
+
+// overlay reads a file from top and, when top has none, from base.
+type overlay struct{ top, base fs.FS }
+
+func (o overlay) Open(name string) (fs.File, error) {
+	f, err := o.top.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return o.base.Open(name)
+	}
+	return f, err
 }

@@ -273,8 +273,10 @@ type tokenKey struct{}
 //
 // A token bound to a tenant (TokenOptions.Tenant) works only on requests of
 // that tenant. When tenant.Middleware runs before Bearer, a token of another
-// tenant is refused here; when it runs after (because the tenant check
-// needs the user), RequireScopes, ResourceScopes and TokenCan refuse it.
+// tenant is refused here. When it runs after (because the membership check
+// needs the user), the router refuses it right before the handler: with 403
+// for another tenant and also when no tenant.Middleware ran at all. A plain
+// http.Handler outside the router calls web.CheckGuards itself.
 // The token is never written to a log or an error response.
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -311,7 +313,18 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 			}
 			ctx := context.WithValue(r.Context(), tokenUser{}, t.UserID)
 			ctx = context.WithValue(ctx, tokenKey{}, &tokenInfo{id: t.ID, scopes: strings.Fields(t.Scopes), tenant: t.Tenant})
-			next.ServeHTTP(w, r.WithContext(ctx))
+			r = r.WithContext(ctx)
+			if bound := t.Tenant; bound != "" {
+				// The tenant may be set by middleware after this one, so the
+				// last word is said right before the handler.
+				r = web.Guard(r, func(ctx context.Context) error {
+					if id, ok := tenant.ID(ctx); !ok || id != bound {
+						return web.Abort(http.StatusForbidden, "this token belongs to another tenant")
+					}
+					return nil
+				})
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }

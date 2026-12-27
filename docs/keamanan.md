@@ -36,7 +36,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 - [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
 - [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin`. Field tanpa tag, `id` dan `tenant_id` sudah ditolak, tetapi tag `json` di model tetap membuka field itu.
-- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
+- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant("alasan")` hanya di halaman admin pusat, dibatasi dengan `GuardCrossTenant`; SQL mentah lewat `TenantQuery`/`TenantExec`; `allow` memeriksa keanggotaan dan status tenant.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).
 

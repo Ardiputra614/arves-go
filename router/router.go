@@ -174,8 +174,17 @@ func (r *Router) Static(prefix string, fsys fs.FS) {
 	r.mux.Head(r.path(prefix+"/*"), serve)
 }
 
-// Mount attaches any http.Handler under a prefix.
-func (r *Router) Mount(prefix string, h http.Handler) { r.mux.Mount(r.path(prefix), h) }
+// Mount attaches any http.Handler under a prefix. Checks added with web.Guard
+// run before it, as they do for routes.
+func (r *Router) Mount(prefix string, h http.Handler) {
+	r.mux.Mount(r.path(prefix), http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if err := web.CheckGuards(req.Context()); err != nil {
+			r.kernel.HandleError(web.NewContext(r.kernel, w, req), err)
+			return
+		}
+		h.ServeHTTP(w, req)
+	}))
+}
 
 // ServeHTTP lets the router be used as an http.Handler.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.mux.ServeHTTP(w, req) }

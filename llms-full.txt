@@ -698,7 +698,9 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 ```go
 // rute: toko1.contoh.com, toko2.contoh.com
-r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), nil))
+r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), func(r *http.Request, id string) bool {
+    return anggotaAktif(r, id) // pengguna login, anggota, dan tenant tidak diblokir
+}))
 
 type Invoice struct {
     database.Model
@@ -716,11 +718,12 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `Create`, `CreateMany` dan `Save` mengisi `tenant_id` sendiri; menulis `tenant_id` tenant lain ditolak (ARV-DB-018). `Update` tidak boleh mengubah `tenant_id`.
 - `Upsert` pada model tenant wajib memakai `tenant_id` di kolom unik (ARV-DB-019).
 - Relasi, soft delete bertingkat, `Count`, `Delete`, `Restore`, `ForceDelete` ikut dibatasi.
-- `WithoutTenant()` membuka semua tenant, khusus untuk admin pusat atau laporan.
+- `WithoutTenant("alasan")` membuka semua tenant, khusus untuk admin pusat atau laporan; tanpa alasan ditolak (ARV-DB-023), dan `app.DB.GuardCrossTenant` bisa melarangnya.
+- SQL mentah ke tabel tenant: `db.TenantQuery`/`db.TenantExec` mengisi tanda `{tenant}` dengan tenant request.
 - Job queue membawa tenant pembuatnya, jadi handler job membaca data tenant yang sama.
 - `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah. Lebih aman lagi: `cache.ForTenant(store)` dan `storage.ForTenant(ctx, disk)` memisahkan sendiri dan menolak bekerja tanpa tenant.
-- `WithoutTenant("alasan")` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
-- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403.
+- `WithoutTenant` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
+- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403. `allow` nil menolak semua; halaman publik per tenant pakai `tenant.Public(resolve)`.
 
 **Perubahan dari audit.** Laporan lengkap ada di [docs/audit-2026-12.md](docs/audit-2026-12.md). Dokumen pendukung: [arsitektur](docs/arsitektur.md), [checklist keamanan](docs/keamanan.md), [performa dan benchmark](docs/performa.md), [panduan upgrade](docs/upgrade.md). Yang perlu diketahui saat memakai:
 - CORS `Origins: ["*"]` tidak pernah mengirim credentials. Butuh cookie lintas domain? Tulis origin satu per satu.
@@ -730,7 +733,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Saat server berhenti, koneksi SSE dan WebSocket ditutup rapi dan koneksi database ditutup.
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL/MariaDB memakai database staging lalu satu `RENAME TABLE` atomik ([docs/backup-restore.md](docs/backup-restore.md)).
 - `Where("kolom", nil)` menjadi `IS NULL`.
-- Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Upload menolak file kosong dan semua jenis HTML/SVG/XML. Tanpa `Types` hanya JPEG, PNG, GIF, WebP, PDF, teks dan ZIP; file yang lebih besar dari batas atau terpotong tidak pernah disimpan.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
 - Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.
@@ -823,7 +826,7 @@ Panduan untuk agen AI dan kontributor yang mengubah repo ARVES GO.
 - `internal/docsgen` membuat llms.txt, llms-full.txt, dan situs HTML (`go run ./internal/docsgen -site _site`, renderer Markdown kecil di `markdown.go` yang meng-escape semua teks; alat untuk repo ini saja, tidak masuk app, jadi gosec melewati folder `internal`). Halaman baru di docs/*.md otomatis masuk situs dan llms. Tes ke layanan asli: lihat docs/uji-layanan.md; tesnya bernama `TestLive`/`TestS3Live`/`TestWebhookLive` dan dilewati tanpa variabel.
 - Ubah README, AGENTS.md atau docs/? Jalankan `go run ./internal/docsgen`, kalau tidak tes gagal.
 - Klien JS realtime ada di `cmd/arves/stubs/web/arves.js.tmpl`, salinannya di `examples/katalog/public/js/arves.js` harus sama persis (dites).
-- `tenant` membaca tenant (subdomain/header), `tenant.Key`/`tenant.Path`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
+- `tenant` membaca tenant (subdomain/header), `Middleware` menolak `allow` nil (publik: `tenant.Public`), `tenant.Key`/`tenant.Path`; token tenant ditegakkan lewat `web.Guard` (`web/guard.go`); `database/tenantsql.go` SQL mentah bertanda `{tenant}`; `database/tenant.go` `BelongsToTenant`/`BelongsToTenantKey`, `scoped`, `stampTenant` dan jejak audit `OnCrossTenant`. Setiap jalur query baru (baca, tulis, relasi, cascade) wajib lewat `q.scoped(ctx, "aksi")` (atau `auditCross` untuk insert/save) dan dapat tes di `database/tenant_test.go` atau `tenant_hardening_test.go`. `cache.ForTenant`, `storage.ForTenant`, `realtime.InTenant` untuk data tenant di luar database. Payload queue selalu dibungkus amplop (`queue/queue.go` encode/decode).
 - `auth/scopes.go` scope token API, `RequireScopes`, `ResourceScopes`, `RateKey`, migrasi `AddTokenScopes`; `auth/devices.go` `TrackDefault` (dipasang foundation), `Track`/`TrackWith`, `RotateSession`; `auth/guard.go` batas password salah per akun; `Login`/`Logout` memakai tracking dari context.
 - `middleware/ratelimit.go` `RateLimitWith`, `RedisRateStore` (skrip Lua); `middleware/metrics.go` metrics tanpa label path; `foundation/health.go` `/livez`, `/readyz`, `HealthCheck`.
 - `realtime/presence.go` presence Redis (field per server+user, heartbeat, skrip Lua). `backup/mysql.go` restore staging MySQL/MariaDB.
@@ -916,7 +919,7 @@ Di handler: `auth.TokenCan(c, "settings:manage")`.
 - Pengunjung tanpa login: 401.
 - Token tanpa scope yang diminta: 403 dengan `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."`.
 - Login lewat sesi browser tidak dibatasi scope (pengguna bertindak langsung); pakai gate (`auth.Authorize`) untuk izin per peran.
-- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`. Kalau sesudahnya (karena cek keanggotaan tenant butuh pengguna yang login, seperti di `examples/saas`), penolakan terjadi di `RequireScopes`, `ResourceScopes` dan `TokenCan`; jadi rute untuk token yang diikat tenant harus memakai salah satunya.
+- Token yang diikat ke tenant ditolak (403) di request tenant lain dan di request tanpa tenant, apa pun urutan middlewarenya. Kalau `tenant.Middleware` dipasang sebelum `auth.Bearer`, penolakan terjadi di `Bearer`; kalau sesudahnya (seperti di `examples/saas`), router menolaknya tepat sebelum handler. Rute tanpa `tenant.Middleware` menolak token itu.
 
 ## Mengelola token
 
@@ -1459,7 +1462,7 @@ empty to believe no one.
 
 # Rate limit di banyak server
 
-Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
+Instalasi dasar tidak butuh Redis. `middleware.RateLimit(limit, window, key)` menghitung di memori, per server, tanpa goroutine, dan memegang paling banyak 100.000 klien. Counter yang masih berjalan tidak pernah dibuang: saat 100.000 penuh, key baru berbagi 256 counter cadangan per jendela waktu, sehingga lebih cepat kena batas. Kalau app jalan di beberapa server di belakang load balancer, setiap server menghitung sendiri; pakai Redis untuk satu batas bersama.
 
 ## Dengan Redis
 
@@ -1561,7 +1564,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 - [ ] Nilai query selalu lewat parameter; jangan menyusun SQL dari input. `WhereRaw` hanya untuk teks tetap. Kotak pencarian memakai `WhereContains`.
 - [ ] `c.Bind`/`c.Validate` ke struct form khusus, bukan langsung ke model, supaya pengguna tidak bisa mengisi kolom seperti `is_admin`. Field tanpa tag, `id` dan `tenant_id` sudah ditolak, tetapi tag `json` di model tetap membuka field itu.
-- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant()` hanya di halaman admin pusat.
+- [ ] Aplikasi multi-tenant: model memakai `database.BelongsToTenant`, rute memakai `tenant.Middleware`, cache memakai `tenant.Key`, file memakai `tenant.Path`. `WithoutTenant("alasan")` hanya di halaman admin pusat, dibatasi dengan `GuardCrossTenant`; SQL mentah lewat `TenantQuery`/`TenantExec`; `allow` memeriksa keanggotaan dan status tenant.
 - [ ] Data rahasia di kolom `secure.Encrypted`.
 - [ ] Backup terjadwal, dan restore pernah dicoba di server uji (`arves backup:verify`).
 
@@ -1590,7 +1593,7 @@ Halaman ini menjelaskan apa yang dijaga framework untuk aplikasi SaaS dengan ban
 
 `tenant.Middleware(resolver, allow)` membaca tenant dari request (subdomain dengan `tenant.FromSubdomain("toko.app")` atau header dengan `tenant.FromHeader("X-Tenant")`) dan menaruhnya di context. Id tenant hanya boleh huruf, angka, `_` dan `-` (maksimal 64), jadi tidak bisa membawa `../` atau `:`.
 
-Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. Jangan biarkan `allow` nil di rute yang membaca data tenant:
+Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. `allow` nil menolak semua request (403, ARV-TNT-001). Periksa keanggotaan **dan** status tenant di sana:
 
 ```go
 r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, id string) bool {
@@ -1599,6 +1602,10 @@ r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, 
 ```
 
 Jangan pernah mengambil `tenant_id` dari body, query atau form. Query builder mengisinya sendiri dari context.
+
+Halaman yang boleh dilihat siapa saja (etalase toko di subdomain) menyatakannya sendiri dengan `tenant.Public(resolver)`. Jangan pasang di depan rute yang membaca data pribadi atau mengubah data.
+
+Token API yang diikat ke tenant hanya jalan di request tenant itu. Di rute tanpa tenant ia ditolak (403). Handler `http.Handler` biasa di luar router perlu memanggil `web.CheckGuards(r.Context())` sendiri.
 
 ## Yang dijaga query builder
 
@@ -1621,6 +1628,17 @@ Model yang menanam `database.BelongsToTenant` (id angka) atau `database.BelongsT
 
 ## Akses lintas tenant dan jejak audit
 
+Alasan wajib diisi (ARV-DB-023). Di production, batasi siapa yang boleh lewat `GuardCrossTenant`; error dari sana menolak query (ARV-DB-024):
+
+```go
+app.DB.GuardCrossTenant(func(ctx context.Context, c database.CrossTenant) error {
+    if c.Tenant != "" { // request milik tenant tidak boleh keluar dari tenantnya
+        return errors.New("lintas tenant di request tenant")
+    }
+    return nil
+})
+```
+
 `WithoutTenant("alasan")` mematikan scope untuk satu query, misalnya laporan admin atau perintah pemeliharaan. Setiap query seperti itu pada model tenant dicatat:
 
 ```go
@@ -1642,6 +1660,15 @@ rows, err := db.Query(ctx, "SELECT SUM(total) FROM invoices WHERE tenant_id = ?"
 ```
 
 Sebisa mungkin pakai query builder.
+
+Untuk tabel dengan `tenant_id`, pakai `db.TenantQuery` dan `db.TenantExec`: setiap tanda `{tenant}` di luar kutip dan komentar diisi tenant dari context, tanpa tenant ditolak (ARV-DB-017), tanpa tanda ditolak (ARV-DB-025):
+
+```go
+rows, err := db.TenantQuery(ctx,
+    "SELECT id, total FROM invoices WHERE tenant_id = {tenant} AND total > ?", 1000)
+```
+
+Helper ini memastikan nilainya benar; kondisi `tenant_id` tetap harus ditulis di setiap SELECT, JOIN dan subquery.
 
 ## Cache, file, job dan realtime
 
@@ -2135,6 +2162,18 @@ arves check
 ```
 
 `arves upgrade` menjalankan `go get`, mengubah kode lama ke bentuk baru di tempat yang dikenalnya (lalu mencetak file yang diubah), menjalankan `gofmt`, `go mod tidy`, build dan `go vet`. Kalau build gagal, ia menunjuk halaman ini. Setelah itu jalankan `arves migrate` kalau ada migrasi baru dari paket yang kamu pakai, dan `arves agents:update` untuk memperbarui AGENTS.md proyek.
+
+## Audit keamanan 27 Desember 2026
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `tenant.Middleware(resolve, nil)` menolak semua request (403, ARV-TNT-001). | Halaman per tenant yang memang publik berhenti bisa dibuka. | Ganti dengan `tenant.Public(resolve)`, atau beri fungsi `allow`. |
+| Token yang diikat tenant ditolak di rute tanpa `tenant.Middleware`. | Rute seperti `/api/me` tanpa tenant menjawab 403 untuk token itu. | Pasang `tenant.Middleware` di rute yang dipakai token tenant, atau pakai token tanpa tenant. |
+| `WithoutTenant()` tanpa alasan gagal di model tenant (ARV-DB-023). | Query admin/laporan tanpa alasan error. | Isi alasan: `WithoutTenant("laporan bulanan")`. |
+| `Update`, `UpdateMany`, `Increment` dan `Upsert` menolak `tenant_id` dengan huruf apa pun. Upsert model tenant di MySQL/MariaDB tidak mengubah baris tenant lain. | Upsert yang menabrak indeks unik tanpa `tenant_id` di baris tenant lain tidak mengubah apa pun. | Sertakan `tenant_id` di semua indeks unik tabel tenant. |
+| Rate limit memori tidak lagi membuang counter yang masih berjalan. | Saat lebih dari 100.000 key, key baru berbagi counter dan lebih cepat kena batas. | Banyak server atau sangat ramai: `RedisRateStore`. |
+| Upload tanpa `Types` hanya menerima JPEG, PNG, GIF, WebP, PDF, teks dan ZIP (termasuk DOCX/XLSX). | Jenis lain (video, audio, biner) sekarang ditolak. | Tulis jenisnya di `UploadRules.Types`. |
+| `tenant.Path` membuang `..` dari nama. | Tidak ada untuk nama biasa. | Tidak ada. |
 
 ## Dari versi sebelum audit Desember 2026
 

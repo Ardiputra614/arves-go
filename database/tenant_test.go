@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -192,7 +193,7 @@ func TestTenantIsolation(t *testing.T) {
 	}
 
 	// Eager loading stays inside the tenant, even if a foreign key points across.
-	if err := lines.WithoutTenant().Create(base, &InvLine{BelongsToTenant: database.BelongsToTenant{TenantID: 2}, InvoiceID: ia.ID, Item: "sisipan"}); err != nil {
+	if err := lines.WithoutTenant("tes: sisipan lintas tenant").Create(base, &InvLine{BelongsToTenant: database.BelongsToTenant{TenantID: 2}, InvoiceID: ia.ID, Item: "sisipan"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := inv.With("Lines").Find(a, ia.ID)
@@ -209,7 +210,7 @@ func TestTenantIsolation(t *testing.T) {
 	}
 
 	// WithoutTenant is the explicit way to see everything.
-	if n, _ := inv.WithoutTenant().WithTrashed().Count(base); n != 3 {
+	if n, _ := inv.WithoutTenant("tes: hitung semua").WithTrashed().Count(base); n != 3 {
 		t.Fatalf("WithoutTenant count = %d, want 3", n)
 	}
 }
@@ -242,4 +243,125 @@ func TestTenantKeyAndConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestCrossTenantNeedsReasonAndGuard(t *testing.T) {
+	db, base := setup(t)
+	inv := database.For[Invoice](db)
+	a := tenant.With(base, "1")
+	if err := inv.Create(a, &Invoice{Number: "A-1", Total: 100}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []*database.Query[Invoice]{inv.WithoutTenant(), inv.WithoutTenant("  ")} {
+		if _, err := q.Get(base); code(err) != "ARV-DB-023" {
+			t.Fatalf("read without a reason: %v", err)
+		}
+		if _, err := q.Delete(base); code(err) != "ARV-DB-023" {
+			t.Fatalf("delete without a reason: %v", err)
+		}
+		if err := q.Create(base, &Invoice{BelongsToTenant: database.BelongsToTenant{TenantID: 1}, Number: "x"}); code(err) != "ARV-DB-023" {
+			t.Fatalf("create without a reason: %v", err)
+		}
+	}
+	var seen []string
+	db.OnCrossTenant(func(_ context.Context, c database.CrossTenant) { seen = append(seen, c.Table+" "+c.Action) })
+	db.GuardCrossTenant(func(_ context.Context, c database.CrossTenant) error {
+		if c.Tenant != "" {
+			return errors.New("not from a tenant request")
+		}
+		return nil
+	})
+	if _, err := inv.WithoutTenant("laporan").Get(a); code(err) != "ARV-DB-024" || len(seen) != 0 {
+		t.Fatalf("the guard must refuse: %v %v", err, seen)
+	}
+	if rows, err := inv.WithoutTenant("laporan").Get(base); err != nil || len(rows) != 1 || len(seen) != 1 {
+		t.Fatalf("allowed: %v %v %v", rows, err, seen)
+	}
+	if _, err := inv.Where("id", 1).Update(a, map[string]any{"Tenant_ID": 2}); code(err) != "ARV-DB-018" {
+		t.Fatalf("tenant_id in another case: %v", err)
+	}
+	if _, err := inv.Where("id", 1).Increment(a, "tenant_id", 1); code(err) != "ARV-DB-018" {
+		t.Fatalf("increment tenant_id: %v", err)
+	}
+	if _, err := inv.Upsert(a, []Invoice{{Number: "A-1"}}, []string{"tenant_id", "number"}, []string{"tenant_id"}); code(err) != "ARV-DB-018" {
+		t.Fatalf("upsert updating tenant_id: %v", err)
+	}
+}
+
+// MySQL fires ON DUPLICATE KEY UPDATE on any unique index, so tenant B must
+// not overwrite tenant A through a unique column without tenant_id. On the
+// other databases such a conflict is an error.
+func TestUpsertCannotTakeAnotherTenantsRow(t *testing.T) {
+	db, base := setup(t)
+	s := &migrate.Schema{DB: db, Ctx: base}
+	_ = s.DropIfExists("skus")
+	if err := s.Create("skus", func(t *migrate.Table) {
+		t.ID()
+		t.TenantID()
+		t.String("code", 40).Unique()
+		t.String("name", 40)
+		t.Timestamps()
+		t.Unique("tenant_id", "code")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	skus := database.For[Sku](db)
+	a, b := tenant.With(base, "1"), tenant.With(base, "2")
+	if err := skus.Create(a, &Sku{Code: "K1", Name: "milik A"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range [][]string{{"name"}, nil} {
+		_, _ = skus.Upsert(b, []Sku{{Code: "K1", Name: "milik B"}}, []string{"tenant_id", "code"}, update)
+		got, err := skus.Get(a)
+		if err != nil || len(got) != 1 || got[0].Name != "milik A" {
+			t.Fatalf("tenant 1's row after tenant 2's upsert: %+v %v", got, err)
+		}
+	}
+}
+
+type Sku struct {
+	database.Model
+	database.BelongsToTenant
+	Code string `db:"code"`
+	Name string `db:"name"`
+}
+
+func TestTenantRawSQL(t *testing.T) {
+	db, base := setup(t)
+	inv := database.For[Invoice](db)
+	a, b := tenant.With(base, "1"), tenant.With(base, "2")
+	for ctx, n := range map[context.Context]string{a: "A-1", b: "B-1"} {
+		if err := inv.Create(ctx, &Invoice{Number: n, Total: 5}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.TenantQuery(a, "SELECT number FROM invoices WHERE total > ? AND tenant_id = {tenant} AND number <> '{tenant}?' AND total < ?", 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n)
+	}
+	rows.Close()
+	if len(got) != 1 || got[0] != "A-1" {
+		t.Fatalf("tenant 1 sees %v", got)
+	}
+	if _, err := db.TenantExec(base, "UPDATE invoices SET total = 0 WHERE tenant_id = {tenant}"); code(err) != "ARV-DB-017" {
+		t.Fatalf("without a tenant: %v", err)
+	}
+	if _, err := db.TenantExec(a, "UPDATE invoices SET total = 0 -- {tenant}"); code(err) != "ARV-DB-025" {
+		t.Fatalf("a mark inside a comment does not count: %v", err)
+	}
+	if _, err := db.TenantExec(a, "UPDATE invoices SET total = ? WHERE tenant_id = {tenant}", 7); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := inv.Get(b); err != nil || got[0].Total != 5 {
+		t.Fatalf("tenant 2 was changed: %+v %v", got, err)
+	}
 }

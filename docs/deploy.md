@@ -63,6 +63,14 @@ app's own output. `connection refused` means the app is not on the port in
 `PORT` or stopped at start, and the lines below it say why. `got 404` means
 the health check path does not exist.
 
+A database made with **Environment → Database project** works as it is. For
+PostgreSQL the panel sets `DATABASE_URL`, for MariaDB `DB_CONNECTION`,
+`DB_HOST` and the settings next to it, and ARVES GO reads both when `DB_DSN`
+is empty. Do not copy `DB_CONNECTION` from `.env.example`: when it names
+another kind of database than `DATABASE_URL`, the app stops with ARV-DB-022.
+The driver must be in `main.go`, for example
+`import _ "github.com/jackc/pgx/v5/stdlib"` for PostgreSQL.
+
 If the app uses the frontend islands, add `npm ci && npm run build` before the
 Go build command.
 

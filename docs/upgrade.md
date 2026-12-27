@@ -140,3 +140,11 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Setiap app punya `GET /health`, jawabannya sama dengan `/healthz` dan `/livez`. | App yang sudah punya rute `GET /health` sendiri tetap memakai miliknya. App dengan rute seperti `/{slug}`: halaman berslug `health` tertutup rute ini. | Jangan pakai `health` sebagai slug halaman. |
 | `/health` dan `/livez` tetap menjawab 200 saat `arves down`, seperti `/healthz`. | Pemantau tidak lagi me-restart app yang sedang dalam perawatan. | Tidak ada. |
 | `PORT` dipakai lebih dulu daripada `APP_PORT`. | Panel seperti ARVEDEPLOY memberi port sendiri lewat `PORT`. Sebelumnya app tetap membuka `APP_PORT`, jadi health check gagal walau rutenya ada. Hanya terasa di server yang mengisi `PORT`. | Kalau `PORT` di servermu berisi hal lain, kosongkan. Baris `APP_PORT=${PORT}` di Environment panel boleh dihapus. |
+
+## Database dari panel hosting
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `DATABASE_URL` dipakai kalau `DB_DSN` kosong. Jenis database diambil dari awalannya (`postgres`, `mysql`, `mariadb`, `sqlite`, `sqlserver`). | App yang selama ini jalan tanpa database, tetapi servernya mengisi `DATABASE_URL`, sekarang membuka database itu saat start. | Hapus `DATABASE_URL` kalau bukan untuk app ini. |
+| `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` dipakai kalau `DB_DSN` kosong dan `DB_CONNECTION` berisi mysql, mariadb atau postgres. | Sebelumnya app berhenti dengan ARV-CFG-001. | Tidak ada. |
+| `DATABASE_URL` yang tidak cocok dengan `DB_CONNECTION` (ARV-DB-022) atau tidak bisa dibaca (ARV-DB-021) menghentikan app saat start. | Pesannya tidak pernah menampilkan isi URL. | Kosongkan `DB_CONNECTION`, atau isi `DB_DSN`. |

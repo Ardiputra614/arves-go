@@ -114,6 +114,8 @@ import _ "github.com/go-sql-driver/mysql"  // DB_CONNECTION=mysql atau mariadb
 
 Isi `DB_CONNECTION` dan `DB_DSN` di `.env`, lalu `foundation.New` membuka koneksi `app.DB`. Koneksi lain bisa ditambah dengan `database.Add("laporan", db)`, dan `DB_READ_DSN` memisahkan server baca.
 
+Panel hosting seperti ARVEDEPLOY mengisi databasenya sendiri, dan ARVES GO langsung membacanya kalau `DB_DSN` kosong: `DATABASE_URL` (jenis database dari awalannya, misalnya `postgres://`), atau `DB_CONNECTION` dengan `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`. `DB_DSN` selalu menang. Kalau `DATABASE_URL` tidak cocok dengan `DB_CONNECTION`, app berhenti saat start dengan ARV-DB-022.
+
 ### Model dan relasi
 
 ```go

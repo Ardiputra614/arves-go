@@ -20,7 +20,7 @@ Yang sudah benar dan dicek ulang (VERIFIED):
 - Timeout server HTTP: header 10 detik, baca 30, tulis 60, idle 120; shutdown menunggu request selesai sampai 10 detik, stream realtime ditutup lebih dulu, koneksi database ditutup.
 - Batas body 10 MB bawaan (`Options.BodyLimit`), upload melebihi batas dijawab 413.
 - Jawaban error tidak menampilkan stack trace saat `APP_DEBUG=false`.
-- Log request hanya mencatat path (tanpa query string); token API tidak pernah masuk log; error koneksi database tidak memuat password dari `DB_DSN` (dites untuk PostgreSQL, MySQL dan MariaDB).
+- Log request hanya mencatat path (tanpa query string); token API tidak pernah masuk log; error koneksi database tidak memuat password dari `DB_DSN` atau `DATABASE_URL` (dites untuk PostgreSQL, MySQL dan MariaDB).
 
 ## Health, readiness dan liveness
 

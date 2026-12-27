@@ -52,8 +52,10 @@ func check(args []string) error {
 		if env["MAIL_DRIVER"] == "" || env["MAIL_DRIVER"] == "log" {
 			add("warn", ".env", "MAIL_DRIVER=log in production: emails are not sent")
 		}
-		if strings.Contains(env["DB_DSN"], "sslmode=disable") && !strings.Contains(env["DB_DSN"], "localhost") && !strings.Contains(env["DB_DSN"], "127.0.0.1") {
-			add("warn", ".env", "DB_DSN turns off TLS to a remote database")
+		for _, k := range []string{"DB_DSN", "DATABASE_URL"} {
+			if v := env[k]; strings.Contains(v, "sslmode=disable") && !strings.Contains(v, "localhost") && !strings.Contains(v, "127.0.0.1") {
+				add("warn", ".env", k+" turns off TLS to a remote database")
+			}
 		}
 	}
 	if k := env["APP_KEY"]; k == "" {

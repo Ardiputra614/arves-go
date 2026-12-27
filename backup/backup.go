@@ -37,7 +37,7 @@ import (
 type Options struct {
 	Dir  string // where backup files go; default storage/backups
 	Keep int    // keep the newest N files; 0 keeps all
-	DSN  string // connection string; default DB_DSN
+	DSN  string // connection string; default DB_DSN, or DATABASE_URL
 	// Direct restores MySQL and MariaDB straight into the live database,
 	// statement by statement, as before staging existed. Use it only when
 	// the database user may not create databases; a failure half way then
@@ -50,7 +50,7 @@ func (o *Options) defaults() {
 		o.Dir = filepath.Join("storage", "backups")
 	}
 	if o.DSN == "" {
-		o.DSN = os.Getenv("DB_DSN")
+		o.DSN = database.ConfigFromEnv("").DSN
 	}
 }
 

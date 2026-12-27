@@ -7,7 +7,8 @@
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (_) {} };
 
   // theme and accent, remembered in this browser
-  const dark = store("arvesTheme");
+  // data-theme on <html> fixes the theme, for a layout that has only one.
+  const dark = root.dataset.theme || store("arvesTheme");
   root.classList.toggle("dark", dark ? dark === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
   const acc = store("arvesAccent");
   if (acc) root.dataset.accent = acc;
@@ -72,6 +73,7 @@
 
     // command palette
     const cmd = $("#cmd"), input = $("#cmdIn"), items = $$("#cmdList a");
+    if (!cmd) return; // a layout of your own may leave the palette out
     let sel = 0;
     const visible = () => items.filter((a) => !a.parentElement.hidden);
     const draw = () => {

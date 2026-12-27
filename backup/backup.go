@@ -106,10 +106,19 @@ func ext(kind string) string {
 func sqliteBackup(ctx context.Context, db *database.DB, out string) error {
 	tmp := strings.TrimSuffix(out, ".gz") + ".tmp"
 	os.Remove(tmp)
-	if _, err := db.Exec(ctx, "VACUUM INTO ?", tmp); err != nil {
+	// VACUUM INTO accepts an empty file: make it first, so the copy of the
+	// whole database is never readable by others, not even while it is made.
+	empty, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := empty.Close(); err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
+	if _, err := db.Exec(ctx, "VACUUM INTO ?", tmp); err != nil {
+		return err
+	}
 	f, err := os.Open(tmp)
 	if err != nil {
 		return err
@@ -223,28 +232,77 @@ func randomHex(n int) string {
 // process list. It handles both postgres://user:pass@host/db and
 // "host=... password=..." forms.
 func pgArgs(dsn string) []string {
-	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") && u.User != nil {
-		pass, has := u.User.Password()
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		pass, has := "", false
+		if u.User != nil {
+			if pass, has = u.User.Password(); has {
+				u.User = url.User(u.User.Username())
+			}
+		}
+		if q := u.Query(); q.Has("password") {
+			pass, has = q.Get("password"), true
+			q.Del("password")
+			u.RawQuery = q.Encode()
+		}
 		if has {
-			u.User = url.User(u.User.Username())
 			return []string{"--dbname=" + u.String(), "--pg-password-env=" + pass}
 		}
 		return []string{"--dbname=" + dsn}
 	}
 	var keep []string
 	var pass string
-	for _, f := range strings.Fields(dsn) {
-		if p, ok := strings.CutPrefix(f, "password="); ok {
-			pass = strings.Trim(p, "'")
+	for _, p := range pgPairs(dsn) {
+		if p[0] == "password" {
+			pass = p[1]
 			continue
 		}
-		keep = append(keep, f)
+		v := p[1]
+		if v == "" || strings.ContainsAny(v, " '\\") {
+			v = "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(v) + "'"
+		}
+		keep = append(keep, p[0]+"="+v)
 	}
 	args := []string{"--dbname=" + strings.Join(keep, " ")}
 	if pass != "" {
 		args = append(args, "--pg-password-env="+pass)
 	}
 	return args
+}
+
+// pgPairs reads "key=value key2='quoted value'" the way libpq does, so a
+// password with spaces or quotes is never split into the command line.
+func pgPairs(s string) [][2]string {
+	var out [][2]string
+	const space = " \t\r\n"
+	for {
+		s = strings.TrimLeft(s, space)
+		key, rest, ok := strings.Cut(s, "=")
+		if !ok {
+			return out
+		}
+		rest = strings.TrimLeft(rest, space)
+		quoted := strings.HasPrefix(rest, "'")
+		if quoted {
+			rest = rest[1:]
+		}
+		var v strings.Builder
+		i := 0
+		for ; i < len(rest); i++ {
+			c := rest[i]
+			if c == '\\' && i+1 < len(rest) {
+				i++
+				v.WriteByte(rest[i])
+				continue
+			}
+			if quoted && c == '\'' || !quoted && strings.IndexByte(space, c) >= 0 {
+				i++
+				break
+			}
+			v.WriteByte(c)
+		}
+		out = append(out, [2]string{strings.TrimSpace(key), v.String()})
+		s = rest[min(i, len(rest)):]
+	}
 }
 
 // mysqlArgs turns user:pass@tcp(host:3306)/db?x into mysqldump flags.

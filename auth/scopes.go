@@ -130,6 +130,8 @@ func ViaToken(c *web.Context) (id int64, ok bool) {
 //	    g.Use(auth.RequireScopes("products:write"))
 //	    g.Post("/", create)
 //	})
+//
+//go:noinline
 func RequireScopes(scopes ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +165,8 @@ func RequireScopes(scopes ...string) func(http.Handler) http.Handler {
 //	    g.Get("/", list)
 //	    g.Post("/", create)
 //	})
+//
+//go:noinline
 func ResourceScopes(resource string) func(http.Handler) http.Handler {
 	read, write := RequireScopes(resource+":read"), RequireScopes(resource+":write")
 	return func(next http.Handler) http.Handler {

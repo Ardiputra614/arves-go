@@ -11,6 +11,31 @@ arves check
 
 `arves upgrade` menjalankan `go get`, mengubah kode lama ke bentuk baru di tempat yang dikenalnya (lalu mencetak file yang diubah), menjalankan `gofmt`, `go mod tidy`, build dan `go vet`. Kalau build gagal, ia menunjuk halaman ini. Setelah itu jalankan `arves migrate` kalau ada migrasi baru dari paket yang kamu pakai, dan `arves agents:update` untuk memperbarui AGENTS.md proyek.
 
+## Audit keamanan 27 Desember 2026
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `tenant.Middleware(resolve, nil)` menolak semua request (403, ARV-TNT-001). | Halaman per tenant yang memang publik berhenti bisa dibuka. | Ganti dengan `tenant.Public(resolve)`, atau beri fungsi `allow`. |
+| Token yang diikat tenant ditolak di rute tanpa `tenant.Middleware`. | Rute seperti `/api/me` tanpa tenant menjawab 403 untuk token itu. | Pasang `tenant.Middleware` di rute yang dipakai token tenant, atau pakai token tanpa tenant. |
+| `WithoutTenant()` tanpa alasan gagal di model tenant (ARV-DB-023). | Query admin/laporan tanpa alasan error. | Isi alasan: `WithoutTenant("laporan bulanan")`. |
+| `Update`, `UpdateMany`, `Increment` dan `Upsert` menolak `tenant_id` dengan huruf apa pun. Upsert model tenant di MySQL/MariaDB tidak mengubah baris tenant lain. | Upsert yang menabrak indeks unik tanpa `tenant_id` di baris tenant lain tidak mengubah apa pun. | Sertakan `tenant_id` di semua indeks unik tabel tenant. |
+| Rate limit memori tidak lagi membuang counter yang masih berjalan. | Saat lebih dari 100.000 key, key baru berbagi counter dan lebih cepat kena batas. | Banyak server atau sangat ramai: `RedisRateStore`. |
+| Upload tanpa `Types` hanya menerima JPEG, PNG, GIF, WebP, PDF, teks dan ZIP (termasuk DOCX/XLSX). | Jenis lain (video, audio, biner) sekarang ditolak. | Tulis jenisnya di `UploadRules.Types`. |
+| `tenant.Path` membuang `..` dari nama. | Tidak ada untuk nama biasa. | Tidak ada. |
+| Production: request yang login dijawab 503 kalau tabel `user_sessions` tidak ada. Di semua lingkungan: 503 kalau database sesi tidak bisa ditanya. | App production yang belum `arves migrate` tidak bisa dipakai user yang login. | `arves migrate`, atau `SESSION_TRACKING=optional`. |
+| OAuth: `TokenURL`/`UserURL` wajib https dan host dikenal; redirect tidak diikuti. | Provider buatan sendiri yang token-nya di host lain ditolak. | Isi `Provider.AllowHosts`. |
+| `notify.Webhook` dan `PostJSON` tidak mengikuti redirect dan menolak alamat link-local. | Penerima yang menjawab 301/302 sekarang dianggap gagal. | Pakai alamat akhirnya. |
+| `safehttp` membatasi jawaban 10 MB, menolak redirect https ke http dan beberapa rentang IPv6 lama. | Unduhan besar lewat `safehttp` gagal dengan `ErrTooLarge`. | `Options{MaxResponse: ...}` (negatif: tanpa batas). |
+| `Local.Public()` tidak menyajikan folder `tenants/`. | Link publik ke file tenant menjawab 404. | Sajikan lewat handler yang memeriksa tenant, atau `PublicTenants: true` kalau memang publik. |
+| Channel realtime `tenant.<id>.*` hanya untuk request tenant itu. | Rute `/events` atau `/ws` tanpa `tenant.Middleware` menjawab 403 untuk channel tenant. | Pasang `tenant.Middleware`; admin lintas tenant: `Hub.CrossTenant`. |
+| Stream SSE/WebSocket dibatasi 100 per client dan 10.000 per server. | Di atasnya 429. | `Hub.MaxPerClient`, `Hub.MaxConnections`. |
+| Production: `/metrics` butuh `METRICS_TOKEN`. Di luar production, request lewat proxy tanpa token ditolak. | Scraper tanpa token mendapat 404. | Isi `METRICS_TOKEN`. |
+| Production menolak `TRUSTED_PROXIES` dengan prefix di bawah `/8` (ARV-CFG-009). | App berhenti saat start. | Tulis alamat proxy yang sebenarnya. |
+| Baru, opsional: `AUTOBLOCK_LIMIT`, `API_TOKEN_MAX_DAYS`, `route:list --open`. App baru mendapat 100 dan 90 di `.env`. | App lama tidak berubah sampai variabelnya diisi. Kolom `route:list` bertambah. | Isi di `.env` kalau mau. |
+| Workflow CI dari `arves new` memakai action yang dipaku ke commit dan `govulncheck` berversi. | App lama tidak berubah. | Salin `.github/workflows/ci.yml` dari app baru kalau mau. |
+| Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
+| App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
+
 ## Dari versi sebelum audit Desember 2026
 
 Perubahan perilaku yang perlu dicek. Semua API lama tetap ada.

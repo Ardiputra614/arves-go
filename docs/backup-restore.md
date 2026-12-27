@@ -15,7 +15,8 @@ s.Call("backup", func(ctx context.Context) error {
 - Ditulis ke file sementara dengan nama unik, di-`fsync`, lalu diberi nama akhir. Proses yang mati di tengah tidak meninggalkan file yang terlihat lengkap.
 - Nama file memuat waktu sampai mikrodetik dan bagian acak, jadi dua backup yang mulai bersamaan (dua server, cron tumpang tindih) tidak saling menimpa. Sebelumnya mereka bisa saling merusak; sudah diperbaiki dan dites.
 - Setiap backup dicek (`backup.Verify`) sebelum backup lama dihapus (`Keep`), jadi backup rusak tidak pernah menggantikan yang bagus.
-- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`).
+- Password tidak muncul di daftar proses (`PGPASSWORD`, `MYSQL_PWD`), termasuk DSN PostgreSQL yang menaruhnya di `?password=` atau `password='...'`.
+- File backup dan file sementaranya berizin `0600`: hanya user aplikasi yang bisa membaca.
 - Disk penuh saat menulis: penulisan gagal, alat dump dihentikan, file sementara dihapus.
 
 ## Restore
@@ -40,6 +41,17 @@ File selalu dicek dulu; file terpotong atau salah jenis ditolak sebelum apa pun 
 - Selama restore staging, data yang ditulis ke database live setelah backup dibuat akan berpindah ke `NAMA_old_WAKTU` bersama tabel lama. Hentikan penulisan (maintenance mode) saat restore.
 - `NAMA_old_WAKTU` disimpan supaya bisa kembali; hapus dengan `DROP DATABASE` kalau sudah tidak perlu. Ini memakai ruang disk sebesar database lama.
 - Foreign key antar tabel ikut pindah bersama tabelnya (dites di MariaDB 10.11).
+
+## Enkripsi dan simpan di luar server
+
+File backup berisi seluruh data pengguna dan **tidak dienkripsi** oleh `backup.Run`. Disarankan:
+
+1. Enkripsi sebelum dikirim keluar, misalnya dengan [age](https://github.com/FiloSottile/age): `age -r <kunci publik> -o backup.sql.gz.age backup.sql.gz`. Simpan kunci privat di luar server.
+2. Kirim hasilnya ke penyimpanan di luar server (bucket S3 terpisah) dengan izin tulis saja, versioning dan masa simpan, supaya server yang diretas tidak bisa menghapus backup lama.
+3. Jangan taruh folder backup di dalam disk yang disajikan `Public()`.
+4. Sekali sebulan, uji restore di database salinan.
+
+Restore hanya boleh dijalankan oleh operator dengan file yang kamu percaya: jangan pernah menyambungkan `backup.Restore` ke nama file atau unggahan dari request.
 
 ## Tes
 

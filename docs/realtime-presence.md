@@ -35,6 +35,21 @@ app.Router.Get("/ws", app.Hub.WebSocket(allow, realtime.WSOptions{}))
 // di browser: channel = "presence-tenant.<id>.room"; di server: realtime.TenantChannel(ctx, "presence-room")
 ```
 
+Sejak audit 27 Desember 2026, channel bernama `tenant.<id>.*` (juga `private-tenant.` dan `presence-tenant.`) hanya terbuka untuk request yang tenant-nya `<id>`, apa pun jawaban `allow`. Pasang `tenant.Middleware` di rute `/events` dan `/ws`. Dashboard admin tanpa tenant butuh `hub.CrossTenant`:
+
+```go
+app.Hub.CrossTenant = func(c *web.Context) bool { return auth.HasRole(c, "admin") }
+```
+
+## Batas koneksi
+
+```go
+app.Hub.MaxPerClient = 20     // per user (dari Identify) atau per IP; bawaan 100, negatif: tanpa batas
+app.Hub.MaxConnections = 5000 // seluruh server ini; bawaan 10.000
+```
+
+Lewat batas, jawabannya 429. Batas ini per server, bukan gabungan semua server.
+
 ## Batasan
 
 - Event bisa terlambat sampai `PresenceTTL` untuk server yang mati mendadak.

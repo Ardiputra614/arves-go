@@ -31,8 +31,11 @@ type RateClearer interface {
 }
 
 // MemoryRateStore counts in this server's memory. It holds at most 100,000
-// keys; when full it drops expired keys, then any other, so a flood of made-up
-// keys cannot lock out everyone else.
+// keys and only ever drops expired ones: a counter that is still running is
+// never removed, so a flood of made-up keys cannot reset anybody's count.
+// While it is full, new keys share 256 overflow counters per window, so they
+// are limited together (refused sooner, never let through without a limit).
+// Several servers, or more clients than that? Use RedisRateStore.
 func MemoryRateStore() RateStore {
 	return &memoryRate{keys: map[string]*rateBucket{}, max: maxRateKeys}
 }
@@ -42,7 +45,12 @@ type memoryRate struct {
 	keys  map[string]*rateBucket
 	max   int
 	swept time.Time
+	// overflow counts new keys while keys is full; at most overflowBuckets
+	// per window length.
+	overflow map[string]*rateBucket
 }
+
+const overflowBuckets = 256
 
 func (m *memoryRate) Hit(_ context.Context, key string, window time.Duration) (int64, time.Duration, error) {
 	key = rateKey(key, window)
@@ -58,18 +66,30 @@ func (m *memoryRate) Hit(_ context.Context, key string, window time.Duration) (i
 		m.swept = now
 	}
 	b := m.keys[key]
-	if b == nil || !now.Before(b.reset) {
-		if b == nil && len(m.keys) >= m.max {
-			for k := range m.keys {
-				delete(m.keys, k)
-				break
-			}
-		}
+	switch {
+	case b == nil && len(m.keys) >= m.max:
+		b = m.shared(key, window, now)
+	case b == nil || !now.Before(b.reset):
 		b = &rateBucket{reset: now.Add(window)}
 		m.keys[key] = b
 	}
 	b.count++
 	return int64(b.count), b.reset.Sub(now), nil
+}
+
+// shared is the overflow counter of key.
+func (m *memoryRate) shared(key string, window time.Duration, now time.Time) *rateBucket {
+	sum := sha256.Sum256([]byte(key))
+	k := strconv.FormatInt(window.Milliseconds(), 10) + ":" + strconv.Itoa(int(sum[0])%overflowBuckets)
+	if m.overflow == nil {
+		m.overflow = map[string]*rateBucket{}
+	}
+	b := m.overflow[k]
+	if b == nil || !now.Before(b.reset) {
+		b = &rateBucket{reset: now.Add(window)}
+		m.overflow[k] = b
+	}
+	return b
 }
 
 func (m *memoryRate) Clear(_ context.Context, key string, window time.Duration) error {

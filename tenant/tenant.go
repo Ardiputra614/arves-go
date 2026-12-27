@@ -8,8 +8,11 @@
 // id, and a query without a tenant fails instead of reading everyone's data.
 //
 //	r.Use(web.Sessions(...), tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, id string) bool {
-//	    return userBelongsTo(r, id) // the logged-in user must be a member
+//	    return activeMember(r, id) // logged in, a member, and the tenant is not suspended
 //	}))
+//
+// A public page per tenant, such as a storefront, has no member to check; say
+// so with tenant.Public.
 //
 // Isolation through tenant_id is only as strong as the code that sets it:
 // raw SQL (db.Query, db.Exec) is never scoped, and a tenant id must come
@@ -19,10 +22,14 @@ package tenant
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
+
+	"github.com/Ardiputra614/arves-go/errs"
 )
 
 type ctxKey struct{}
@@ -79,11 +86,33 @@ func FromHeader(name string) Resolver {
 }
 
 // Middleware puts the tenant of each request into its context. A request
-// without a valid tenant gets 404. allow, when given, must confirm that the
-// current user may use this tenant (for example by checking a membership
-// table); a false answer gives 403. Put it after Sessions and Bearer so
-// allow can see the logged-in user.
+// without a valid tenant gets 404. allow must confirm that the current user
+// may use this tenant: that they are a member, that the tenant is active and
+// whatever else gives access. A false answer gives 403. Put it after Sessions
+// and Bearer so allow can see the logged-in user.
+//
+// A nil allow refuses every request with 403, because a valid tenant id alone
+// proves nothing. For pages that anyone may see use Public.
+//
+//go:noinline
 func Middleware(resolve Resolver, allow func(r *http.Request, id string) bool) func(http.Handler) http.Handler {
+	if allow == nil {
+		slog.Error(errs.New("ARV-TNT-001").Error())
+		allow = func(*http.Request, string) bool { return false }
+	}
+	return resolveWith(resolve, allow)
+}
+
+// Public is Middleware for tenant pages that anyone may see, such as a public
+// storefront on a subdomain: it sets the tenant without asking who is calling.
+// Never put it in front of routes that read private data or that change data.
+//
+//go:noinline
+func Public(resolve Resolver) func(http.Handler) http.Handler {
+	return resolveWith(resolve, func(*http.Request, string) bool { return true })
+}
+
+func resolveWith(resolve Resolver, allow func(r *http.Request, id string) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id := resolve(r)
@@ -91,7 +120,7 @@ func Middleware(resolve Resolver, allow func(r *http.Request, id string) bool) f
 				http.Error(w, "404 not found", http.StatusNotFound)
 				return
 			}
-			if allow != nil && !allow(r, id) {
+			if !allow(r, id) {
 				http.Error(w, "403 forbidden", http.StatusForbidden)
 				return
 			}
@@ -112,9 +141,9 @@ func Key(ctx context.Context, key string) string {
 
 // Path puts a storage file name under the tenant's own folder:
 // disk.Put(tenant.Path(ctx, "invoices/12.pdf"), r) writes tenants/ID/invoices/12.pdf.
-// Without a tenant it uses shared/.
+// Without a tenant it uses shared/. ".." in name cannot leave that folder.
 func Path(ctx context.Context, name string) string {
-	name = strings.TrimLeft(name, "/")
+	name = strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, "\\", "/")), "/")
 	if id, ok := ID(ctx); ok {
 		return "tenants/" + id + "/" + name
 	}

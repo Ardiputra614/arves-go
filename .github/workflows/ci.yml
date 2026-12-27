@@ -3,36 +3,62 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # weekly: new advisories for code that did not change
+
+# Every job only reads the code. Actions are pinned to a commit, tools to a
+# version and images to a digest; .github/dependabot.yml proposes updates.
+permissions:
+  contents: read
 
 jobs:
   vulncheck:
     name: govulncheck
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - name: known vulnerabilities in the code paths we use
         run: |
-          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-          for p in packages/*/; do (cd "$p" && go run golang.org/x/vuln/cmd/govulncheck@latest ./...) || exit 1; done
+          set -o pipefail
+          mkdir -p reports
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... | tee reports/govulncheck.txt
+          for p in packages/*/; do
+            echo "== $p" | tee -a reports/govulncheck.txt
+            (cd "$p" && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...) | tee -a reports/govulncheck.txt || exit 1
+          done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: govulncheck-report
+          path: reports
   s3:
     name: s3 (minio)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - name: start MinIO
         run: |
           # MinIO no longer publishes images on Docker Hub; try its Quay image,
           # else build the server from its source.
-          if docker pull quay.io/minio/minio:latest; then
-            docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=arvesminio -e MINIO_ROOT_PASSWORD=arves-minio-secret quay.io/minio/minio:latest server /data
+          image=quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+          if docker pull "$image"; then
+            docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=arvesminio -e MINIO_ROOT_PASSWORD=arves-minio-secret "$image" server /data
           else
-            go install github.com/minio/minio@latest
+            go install github.com/minio/minio@07c3a429bfed433e49018cb0f78a52145d4bedeb # RELEASE.2025-09-07
             mkdir -p /tmp/minio-data
             (MINIO_ROOT_USER=arvesminio MINIO_ROOT_PASSWORD=arves-minio-secret "$(go env GOPATH)/bin/minio" server /tmp/minio-data --address :9000 > /tmp/minio.log 2>&1 &)
           fi
@@ -52,18 +78,26 @@ jobs:
   docs-site:
     name: docs site
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - run: go run ./internal/docsgen -site _site && ls _site
   packages:
     name: official packages
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - name: vet, format and test each module in packages/
@@ -75,15 +109,19 @@ jobs:
   test:
     name: test (sqlite)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     services:
       redis:
-        image: redis:7
+        image: redis:7@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
         ports: ["6379:6379"]
     env:
       REDIS_ADDR: 127.0.0.1:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - run: go vet ./...
@@ -108,12 +146,16 @@ jobs:
   browser:
     name: panel in Chrome
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - name: start the katalog example
@@ -130,7 +172,7 @@ jobs:
         working-directory: .github/browser-check
         env:
           KATALOG_ADMIN_PASSWORD: browser-check-123
-        run: npm install --no-audit --no-fund && node check.mjs
+        run: npm ci --no-audit --no-fund && node check.mjs
       - name: check the docs site
         run: |
           go run ./internal/docsgen -site /tmp/site
@@ -138,7 +180,7 @@ jobs:
           sleep 1
           cd .github/browser-check && node docs.mjs
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: panel-screenshots
           path: .github/browser-check/shots
@@ -146,9 +188,13 @@ jobs:
   tailwind:
     name: tailwind css
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - name: pinned Tailwind downloads match their checksums
@@ -167,14 +213,18 @@ jobs:
   sqlserver:
     name: test (sqlserver)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     services:
       mssql:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+        image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
         env: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Arves-Test-123" }
         ports: ["1433:1433"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - name: wait for SQL Server
@@ -187,6 +237,8 @@ jobs:
   databases:
     name: test (${{ matrix.db }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -199,23 +251,25 @@ jobs:
             dsn: root:root@tcp(127.0.0.1:3307)/arves?parseTime=true
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
         env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: arves }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
       mysql:
-        image: mysql:8.4
+        image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env: { MYSQL_ROOT_PASSWORD: root, MYSQL_DATABASE: arves }
         ports: ["3306:3306"]
         options: --health-cmd "mysqladmin ping -proot" --health-interval 5s --health-retries 20
       mariadb:
-        image: mariadb:11
+        image: mariadb:11@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
         env: { MARIADB_ROOT_PASSWORD: root, MARIADB_DATABASE: arves }
         ports: ["3307:3306"]
         options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - run: go test -count=1 ./database
@@ -232,19 +286,39 @@ jobs:
 
   security:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       # govulncheck runs in its own job (vulncheck) for the core and every package
       - name: gosec framework (high severity, all rules)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd -exclude-dir internal ./...
+        run: |
+          mkdir -p reports
+          go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude-dir examples -exclude-dir cmd -exclude-dir internal -fmt sarif -out reports/gosec-core.sarif -stdout -verbose text ./...
+      - name: gosec packages (high severity, all rules)
+        run: |
+          for p in packages/*/; do
+            (cd "$p" && go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -fmt sarif -out "$GITHUB_WORKSPACE/reports/gosec-$(basename "$p").sarif" -stdout -verbose text ./...) || exit 1
+          done
       # The arves CLI writes files and runs go/npm from the developer's own
       # arguments in their own project, so the taint rules for paths (G703) and
       # commands (G702) always fire there. Every other rule still applies.
       - name: gosec CLI (high severity)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude G702,G703 ./cmd/...
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence high -exclude G702,G703 -fmt sarif -out reports/gosec-cli.sarif -stdout -verbose text ./cmd/...
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosec-report
+          path: reports
+      - name: modules match go.sum
+        run: |
+          go mod verify
+          for p in packages/*/; do (cd "$p" && go mod verify) || exit 1; done
       - name: fuzz (short)
         run: |
           go test -fuzz FuzzFormat -fuzztime 20s ./errs
@@ -253,17 +327,62 @@ jobs:
   zap:
     name: zap baseline scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.26.x"
       - name: start example app
         run: |
-          cd examples/halo && go build -o /tmp/halo . && (APP_KEY=base64:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= /tmp/halo &)
+          cd examples/halo && go build -o /tmp/halo .
+          APP_KEY="base64:$(head -c32 /dev/urandom | base64 | tr -d '\n')" /tmp/halo &
           sleep 2 && curl -sf http://localhost:8080/healthz
-      - uses: zaproxy/action-baseline@v0.14.0
+      # Fails on any alert that .github/zap-rules.tsv does not list. The report
+      # is uploaded as the artifact zap-report.
+      - uses: zaproxy/action-baseline@7c4deb10e6261301961c86d65d54a516394f9aed # v0.14.0
         with:
           target: http://localhost:8080
+          docker_name: ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+          rules_file_name: .github/zap-rules.tsv
+          artifact_name: zap-report
           allow_issue_writing: false
-          fail_action: false
+          fail_action: true
+
+  secrets:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.x"
+      - name: scan the whole history
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner --report-format sarif --report-path gitleaks.sarif .
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-report
+          path: gitleaks.sarif
+
+  dependency-review:
+    name: dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: moderate

@@ -94,6 +94,8 @@ func ConfirmPassword(c *web.Context) {
 // confirmed within the last `within` (default 3 hours). Browsers go to
 // confirmPath; API clients get 423. Use it for deleting an account, changing
 // email, turning off 2FA and similar.
+//
+//go:noinline
 func PasswordConfirmed(confirmPath string, within time.Duration) func(http.Handler) http.Handler {
 	if within <= 0 {
 		within = 3 * time.Hour

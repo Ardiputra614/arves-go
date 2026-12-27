@@ -30,6 +30,10 @@ var ErrBadName = errors.New("storage: file name is not allowed")
 type Local struct {
 	Root    string
 	BaseURL string
+	// PublicTenants lets Public serve the tenants/ folder too, where
+	// ForTenant and tenant.Path keep each tenant's files. Turn it on only
+	// when every file there may be seen by anyone who has its name.
+	PublicTenants bool
 }
 
 // rel turns name into a clean path inside the disk, or ErrBadName.

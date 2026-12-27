@@ -18,6 +18,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,6 +119,8 @@ func User[T any](c *web.Context, db *database.DB) (T, error) {
 
 // Required lets only logged-in users through. Browsers go to loginPath;
 // API clients get 401.
+//
+//go:noinline
 func Required(loginPath string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +149,8 @@ func Required(loginPath string) func(http.Handler) http.Handler {
 //	    u, err := auth.User[models.User](c, app.DB)
 //	    return u.IsActive, err
 //	}))
+//
+//go:noinline
 func Active(loginPath string, isActive func(c *web.Context) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +182,8 @@ func Active(loginPath string, isActive func(c *web.Context) (bool, error)) func(
 
 // Guest lets only visitors who are not logged in through, for login and
 // register pages. Logged-in users go to home.
+//
+//go:noinline
 func Guest(home string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +263,12 @@ func RevokeTokens(ctx context.Context, db *database.DB, userID int64) (int64, er
 	return database.For[Token](db).Where("user_id", userID).Delete(ctx)
 }
 
+// envInt reads a whole number from the environment, 0 when there is none.
+func envInt(key string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	return n
+}
+
 // ErrBadToken means the token is unknown or expired.
 var ErrBadToken = errors.New("auth: token is invalid or expired")
 
@@ -273,10 +287,18 @@ type tokenKey struct{}
 //
 // A token bound to a tenant (TokenOptions.Tenant) works only on requests of
 // that tenant. When tenant.Middleware runs before Bearer, a token of another
-// tenant is refused here; when it runs after (because the tenant check
-// needs the user), RequireScopes, ResourceScopes and TokenCan refuse it.
+// tenant is refused here. When it runs after (because the membership check
+// needs the user), the router refuses it right before the handler: with 403
+// for another tenant and also when no tenant.Middleware ran at all. A plain
+// http.Handler outside the router calls web.CheckGuards itself.
 // The token is never written to a log or an error response.
+//
+// With API_TOKEN_MAX_DAYS set, a token older than that many days is refused,
+// also one issued without an expiry.
+//
+//go:noinline
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
+	maxAge := time.Duration(envInt("API_TOKEN_MAX_DAYS")) * 24 * time.Hour
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := r.Header.Get("Authorization")
@@ -292,7 +314,8 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 			want := hashToken(plain)
 			t, err := database.For[Token](db).Where("token_hash", want).First(r.Context())
 			if err != nil || subtle.ConstantTimeCompare([]byte(t.Hash), []byte(want)) != 1 ||
-				(t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt)) {
+				(t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt)) ||
+				(maxAge > 0 && time.Since(t.CreatedAt) > maxAge) {
 				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 				http.Error(w, "401 invalid token", http.StatusUnauthorized)
 				return
@@ -311,7 +334,18 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 			}
 			ctx := context.WithValue(r.Context(), tokenUser{}, t.UserID)
 			ctx = context.WithValue(ctx, tokenKey{}, &tokenInfo{id: t.ID, scopes: strings.Fields(t.Scopes), tenant: t.Tenant})
-			next.ServeHTTP(w, r.WithContext(ctx))
+			r = r.WithContext(ctx)
+			if bound := t.Tenant; bound != "" {
+				// The tenant may be set by middleware after this one, so the
+				// last word is said right before the handler.
+				r = web.Guard(r, func(ctx context.Context) error {
+					if id, ok := tenant.ID(ctx); !ok || id != bound {
+						return web.Abort(http.StatusForbidden, "this token belongs to another tenant")
+					}
+					return nil
+				})
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }

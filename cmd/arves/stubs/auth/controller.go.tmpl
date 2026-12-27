@@ -23,6 +23,9 @@ type AuthController struct{ App *foundation.App }
 // once. Several servers? Give it a shared Store (see auth.GuardOptions).
 var loginGuard = auth.NewGuard(auth.GuardOptions{})
 
+// resetGuard stops the reset page from filling someone's inbox.
+var resetGuard = auth.NewGuard(auth.GuardOptions{Name: "reset-mail", Tries: 3, AccountTries: 6})
+
 type registerForm struct {
 	Name                 string `form:"name" validate:"required,max=120"`
 	Email                string `form:"email" validate:"required,email,max=191"`
@@ -220,7 +223,10 @@ func (a AuthController) SendReset(c *web.Context) error {
 		return err
 	}
 	u, err := models.Users().Where("email", strings.ToLower(f.Email)).First(c.Context())
-	if err == nil {
+	// over the limit: the same answer, without another mail
+	if wait := resetGuard.Allow(c, f.Email); wait > 0 {
+		err = nil
+	} else if err == nil {
 		link := auth.ResetURL(a.App.Keys, a.App.Config.URL, u.ID, u.Password, time.Hour)
 		// sent in the background, so the answer takes as long as for an
 		// email without an account

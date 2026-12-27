@@ -245,7 +245,9 @@ func newLimiter(limit int, window time.Duration, key func(*http.Request) string,
 func (l *limiter) allow(k string, now time.Time) (ok bool, left int, wait time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if now.Sub(l.swept) >= l.window || len(l.buckets) >= l.max {
+	// When full, look for expired entries at most once a second, so a flood
+	// cannot make every request walk the whole table.
+	if now.Sub(l.swept) >= l.window || len(l.buckets) >= l.max && now.Sub(l.swept) >= time.Second {
 		for key, b := range l.buckets {
 			if now.After(b.reset) {
 				delete(l.buckets, key)

@@ -43,6 +43,8 @@ func emailHash(email string) string {
 // Verified lets through users whose email is verified. isVerified reads that
 // from your users table. Browsers go to notice; API clients get 403.
 // Put it after Required.
+//
+//go:noinline
 func Verified(notice string, isVerified func(c *web.Context) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

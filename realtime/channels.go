@@ -74,6 +74,35 @@ func permitted(c *web.Context, channel string, allow func(*web.Context, string) 
 	return allow(c, channel)
 }
 
+// tenantOf is the tenant a channel name belongs to ("tenant.acme.orders",
+// "presence-tenant.acme.room"), if it names one.
+func tenantOf(channel string) (string, bool) {
+	name := strings.TrimPrefix(strings.TrimPrefix(channel, "presence-"), "private-")
+	rest, ok := strings.CutPrefix(name, "tenant.")
+	if !ok {
+		return "", false
+	}
+	id, _, _ := strings.Cut(rest, ".")
+	return id, true
+}
+
+// tenantAllowed keeps a tenant's channels to that tenant, whatever the allow
+// function says. checked is false when there is no allow function: then a
+// tenant channel is never open.
+func (h *Hub) tenantAllowed(c *web.Context, channel string, checked bool) bool {
+	id, ok := tenantOf(channel)
+	if !ok {
+		return true
+	}
+	if !checked {
+		return false
+	}
+	if own, has := tenant.ID(c.Context()); has {
+		return own == id
+	}
+	return h.CrossTenant != nil && h.CrossTenant(c)
+}
+
 // Member is someone on a presence channel.
 type Member struct {
 	ID   string `json:"id"`

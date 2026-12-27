@@ -213,16 +213,47 @@ func TestRateStoresForgetOnClear(t *testing.T) {
 	}
 }
 
-// A flood of made-up keys must neither grow without end nor refuse new ones.
-func TestMemoryRateStoreIsBounded(t *testing.T) {
+// A flood of made-up keys must not grow without end, and must never remove a
+// counter that is still running (that would reset somebody's limit).
+func TestMemoryRateStoreKeepsActiveCounters(t *testing.T) {
 	m := MemoryRateStore().(*memoryRate)
 	m.max = 100
-	for i := range 1000 {
-		if n, _, _ := m.Hit(context.Background(), strconv.Itoa(i), time.Hour); n != 1 {
-			t.Fatalf("key %d counted %d", i, n)
-		}
+	ctx := context.Background()
+	for range 5 {
+		m.Hit(ctx, "victim", time.Hour)
 	}
-	if len(m.keys) != 100 {
-		t.Errorf("%d keys kept, want 100", len(m.keys))
+	var most int64
+	for i := range 10_000 {
+		n, _, _ := m.Hit(ctx, strconv.Itoa(i), time.Hour)
+		most = max(most, n)
+	}
+	if n, _, _ := m.Hit(ctx, "victim", time.Hour); n != 6 {
+		t.Errorf("the victim's counter is %d after the flood, want 6", n)
+	}
+	if len(m.keys) != 100 || len(m.overflow) > overflowBuckets {
+		t.Errorf("%d keys and %d overflow counters kept", len(m.keys), len(m.overflow))
+	}
+	if most < 10 {
+		t.Errorf("new keys over capacity must share counters (and so be limited), highest count %d", most)
+	}
+	// Clear of a new key must not reset a shared counter.
+	before, _, _ := m.Hit(ctx, "late", time.Hour)
+	_ = m.Clear(ctx, "late", time.Hour)
+	if after, _, _ := m.Hit(ctx, "late", time.Hour); after != before+1 {
+		t.Errorf("Clear reset a shared counter: %d then %d", before, after)
+	}
+}
+
+// Expired counters free their place.
+func TestMemoryRateStoreDropsExpired(t *testing.T) {
+	m := MemoryRateStore().(*memoryRate)
+	m.max = 2
+	ctx := context.Background()
+	m.Hit(ctx, "a", time.Millisecond)
+	m.Hit(ctx, "b", time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	m.swept = time.Time{}
+	if n, _, _ := m.Hit(ctx, "c", time.Hour); n != 1 || len(m.keys) != 1 {
+		t.Errorf("count %d, %d keys", n, len(m.keys))
 	}
 }

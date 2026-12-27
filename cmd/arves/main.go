@@ -40,7 +40,7 @@ Usage:
   arves db:seed [name...]
   arves time:utc --from=+07:00     move old local times to UTC (preview; --yes runs once)
   arves model:prune                remove old soft deleted rows (database.Prunable)
-  arves route:list
+  arves route:list [--open]        everything the app answers; --open: without login
   arves queue:work                 process background jobs (QUEUE_DRIVER=database)
   arves queue:failed | queue:retry <id...|all>
   arves schedule:work | schedule:run | schedule:list

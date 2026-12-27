@@ -692,7 +692,9 @@ Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 ja
 
 ```go
 // rute: toko1.contoh.com, toko2.contoh.com
-r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), nil))
+r.Use(tenant.Middleware(tenant.FromSubdomain("contoh.com"), func(r *http.Request, id string) bool {
+    return anggotaAktif(r, id) // pengguna login, anggota, dan tenant tidak diblokir
+}))
 
 type Invoice struct {
     database.Model
@@ -710,11 +712,12 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - `Create`, `CreateMany` dan `Save` mengisi `tenant_id` sendiri; menulis `tenant_id` tenant lain ditolak (ARV-DB-018). `Update` tidak boleh mengubah `tenant_id`.
 - `Upsert` pada model tenant wajib memakai `tenant_id` di kolom unik (ARV-DB-019).
 - Relasi, soft delete bertingkat, `Count`, `Delete`, `Restore`, `ForceDelete` ikut dibatasi.
-- `WithoutTenant()` membuka semua tenant, khusus untuk admin pusat atau laporan.
+- `WithoutTenant("alasan")` membuka semua tenant, khusus untuk admin pusat atau laporan; tanpa alasan ditolak (ARV-DB-023), dan `app.DB.GuardCrossTenant` bisa melarangnya.
+- SQL mentah ke tabel tenant: `db.TenantQuery`/`db.TenantExec` mengisi tanda `{tenant}` dengan tenant request.
 - Job queue membawa tenant pembuatnya, jadi handler job membaca data tenant yang sama.
 - `tenant.Key(ctx, "produk")` untuk kunci cache dan `tenant.Path(ctx, "logo.png")` untuk path storage, supaya cache dan file juga terpisah. Lebih aman lagi: `cache.ForTenant(store)` dan `storage.ForTenant(ctx, disk)` memisahkan sendiri dan menolak bekerja tanpa tenant.
-- `WithoutTenant("alasan")` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
-- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403.
+- `WithoutTenant` dicatat sebagai jejak audit (`app.DB.OnCrossTenant`). Detail: [docs/multi-tenant-security.md](docs/multi-tenant-security.md).
+- `tenant.Middleware(resolve, allow)`: tanpa tenant sah jawab 404; `allow` (misal cek pengguna anggota tenant) menolak dengan 403. `allow` nil menolak semua; halaman publik per tenant pakai `tenant.Public(resolve)`.
 
 **Perubahan dari audit.** Laporan lengkap ada di [docs/audit-2026-12.md](docs/audit-2026-12.md). Dokumen pendukung: [arsitektur](docs/arsitektur.md), [checklist keamanan](docs/keamanan.md), [performa dan benchmark](docs/performa.md), [panduan upgrade](docs/upgrade.md). Yang perlu diketahui saat memakai:
 - CORS `Origins: ["*"]` tidak pernah mengirim credentials. Butuh cookie lintas domain? Tulis origin satu per satu.
@@ -724,7 +727,7 @@ invoices, err := database.For[Invoice](db).Get(c.Context()) // hanya milik tenan
 - Saat server berhenti, koneksi SSE dan WebSocket ditutup rapi dan koneksi database ditutup.
 - `backup.Run` mengecek file baru sebelum menghapus backup lama. `backup.Restore` mengecek file dulu; restore SQLite memindah database lama ke `*.before-restore-<waktu>`. Restore MySQL/MariaDB memakai database staging lalu satu `RENAME TABLE` atomik ([docs/backup-restore.md](docs/backup-restore.md)).
 - `Where("kolom", nil)` menjadi `IS NULL`.
-- Upload menolak file kosong dan semua jenis HTML/SVG/XML.
+- Upload menolak file kosong dan semua jenis HTML/SVG/XML. Tanpa `Types` hanya JPEG, PNG, GIF, WebP, PDF, teks dan ZIP; file yang lebih besar dari batas atau terpotong tidak pernah disimpan.
 - Bind form menolak angka yang tidak muat di tipe kolomnya (misal 300 ke `int8`) serta `NaN`/`Inf`; aturan `numeric` juga. Backup PostgreSQL mengirim password lewat `PGPASSWORD`, bukan argumen perintah. Restore tetap jalan walau `pg_restore` lebih baru dari server (lewat `psql`, butuh `psql` terpasang), dan backup MariaDB jalan dengan `mysqldump` dari MySQL 8.
 - Di belakang Nginx/Caddy, app membaca IP pengunjung dari `X-Forwarded-For` hanya kalau datang dari `TRUSTED_PROXIES` (bawaan proxy di mesin yang sama). Tanpa ini semua pengunjung terlihat sebagai proxy dan berbagi satu batas rate limit. `middleware.IsHTTPS(r)` juga membaca `X-Forwarded-Proto` dari proxy yang sama, untuk cookie `Secure`. Lihat [docs/deploy.md](docs/deploy.md).
 - Putaran cek produksi: `Query.WhereContains(teks, kolom...)` untuk kotak pencarian (tidak peka huruf besar/kecil di semua database, `%` `_` `[` dicari apa adanya; panel memakainya), `database.EscapeLike`, kirim email SMTP berhenti setelah `mail.SendTimeout` (bawaan 2 menit), sesi di atas 3.900 byte tidak disimpan dan dicatat di log (simpan data besar di database), klien Redis mengulang sekali kalau koneksi di pool sudah ditutup server, `Push` ke queue memori yang penuh berhenti saat context pemanggil selesai.

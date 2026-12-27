@@ -6,7 +6,7 @@ Halaman ini menjelaskan apa yang dijaga framework untuk aplikasi SaaS dengan ban
 
 `tenant.Middleware(resolver, allow)` membaca tenant dari request (subdomain dengan `tenant.FromSubdomain("toko.app")` atau header dengan `tenant.FromHeader("X-Tenant")`) dan menaruhnya di context. Id tenant hanya boleh huruf, angka, `_` dan `-` (maksimal 64), jadi tidak bisa membawa `../` atau `:`.
 
-Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. Jangan biarkan `allow` nil di rute yang membaca data tenant:
+Header dan subdomain dikirim oleh klien, jadi **siapa pun bisa menulis tenant mana pun**. Fungsi `allow` adalah tempat memeriksa bahwa pengguna yang login memang anggota tenant itu. `allow` nil menolak semua request (403, ARV-TNT-001). Periksa keanggotaan **dan** status tenant di sana:
 
 ```go
 r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, id string) bool {
@@ -15,6 +15,10 @@ r.Use(tenant.Middleware(tenant.FromSubdomain("toko.app"), func(r *http.Request, 
 ```
 
 Jangan pernah mengambil `tenant_id` dari body, query atau form. Query builder mengisinya sendiri dari context.
+
+Halaman yang boleh dilihat siapa saja (etalase toko di subdomain) menyatakannya sendiri dengan `tenant.Public(resolver)`. Jangan pasang di depan rute yang membaca data pribadi atau mengubah data.
+
+Token API yang diikat ke tenant hanya jalan di request tenant itu. Di rute tanpa tenant ia ditolak (403). Handler `http.Handler` biasa di luar router perlu memanggil `web.CheckGuards(r.Context())` sendiri.
 
 ## Yang dijaga query builder
 
@@ -37,6 +41,17 @@ Model yang menanam `database.BelongsToTenant` (id angka) atau `database.BelongsT
 
 ## Akses lintas tenant dan jejak audit
 
+Alasan wajib diisi (ARV-DB-023). Di production, batasi siapa yang boleh lewat `GuardCrossTenant`; error dari sana menolak query (ARV-DB-024):
+
+```go
+app.DB.GuardCrossTenant(func(ctx context.Context, c database.CrossTenant) error {
+    if c.Tenant != "" { // request milik tenant tidak boleh keluar dari tenantnya
+        return errors.New("lintas tenant di request tenant")
+    }
+    return nil
+})
+```
+
 `WithoutTenant("alasan")` mematikan scope untuk satu query, misalnya laporan admin atau perintah pemeliharaan. Setiap query seperti itu pada model tenant dicatat:
 
 ```go
@@ -58,6 +73,15 @@ rows, err := db.Query(ctx, "SELECT SUM(total) FROM invoices WHERE tenant_id = ?"
 ```
 
 Sebisa mungkin pakai query builder.
+
+Untuk tabel dengan `tenant_id`, pakai `db.TenantQuery` dan `db.TenantExec`: setiap tanda `{tenant}` di luar kutip dan komentar diisi tenant dari context, tanpa tenant ditolak (ARV-DB-017), tanpa tanda ditolak (ARV-DB-025):
+
+```go
+rows, err := db.TenantQuery(ctx,
+    "SELECT id, total FROM invoices WHERE tenant_id = {tenant} AND total > ?", 1000)
+```
+
+Helper ini memastikan nilainya benar; kondisi `tenant_id` tetap harus ditulis di setiap SELECT, JOIN dan subquery.
 
 ## Cache, file, job dan realtime
 

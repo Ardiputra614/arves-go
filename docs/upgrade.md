@@ -11,6 +11,18 @@ arves check
 
 `arves upgrade` menjalankan `go get`, mengubah kode lama ke bentuk baru di tempat yang dikenalnya (lalu mencetak file yang diubah), menjalankan `gofmt`, `go mod tidy`, build dan `go vet`. Kalau build gagal, ia menunjuk halaman ini. Setelah itu jalankan `arves migrate` kalau ada migrasi baru dari paket yang kamu pakai, dan `arves agents:update` untuk memperbarui AGENTS.md proyek.
 
+## Audit keamanan 27 Desember 2026
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| `tenant.Middleware(resolve, nil)` menolak semua request (403, ARV-TNT-001). | Halaman per tenant yang memang publik berhenti bisa dibuka. | Ganti dengan `tenant.Public(resolve)`, atau beri fungsi `allow`. |
+| Token yang diikat tenant ditolak di rute tanpa `tenant.Middleware`. | Rute seperti `/api/me` tanpa tenant menjawab 403 untuk token itu. | Pasang `tenant.Middleware` di rute yang dipakai token tenant, atau pakai token tanpa tenant. |
+| `WithoutTenant()` tanpa alasan gagal di model tenant (ARV-DB-023). | Query admin/laporan tanpa alasan error. | Isi alasan: `WithoutTenant("laporan bulanan")`. |
+| `Update`, `UpdateMany`, `Increment` dan `Upsert` menolak `tenant_id` dengan huruf apa pun. Upsert model tenant di MySQL/MariaDB tidak mengubah baris tenant lain. | Upsert yang menabrak indeks unik tanpa `tenant_id` di baris tenant lain tidak mengubah apa pun. | Sertakan `tenant_id` di semua indeks unik tabel tenant. |
+| Rate limit memori tidak lagi membuang counter yang masih berjalan. | Saat lebih dari 100.000 key, key baru berbagi counter dan lebih cepat kena batas. | Banyak server atau sangat ramai: `RedisRateStore`. |
+| Upload tanpa `Types` hanya menerima JPEG, PNG, GIF, WebP, PDF, teks dan ZIP (termasuk DOCX/XLSX). | Jenis lain (video, audio, biner) sekarang ditolak. | Tulis jenisnya di `UploadRules.Types`. |
+| `tenant.Path` membuang `..` dari nama. | Tidak ada untuk nama biasa. | Tidak ada. |
+
 ## Dari versi sebelum audit Desember 2026
 
 Perubahan perilaku yang perlu dicek. Semua API lama tetap ada.

@@ -155,12 +155,12 @@ func Open(name string, c Config) (*DB, error) {
 			return nil, err
 		}
 	}
-	return &DB{Name: name, Dialect: d, write: w, read: r, slow: orDur(c.SlowQuery, 500*time.Millisecond), hooks: &changeHooks{}}, nil
+	return &DB{Name: name, Dialect: d, write: w, read: r, slow: orDur(c.SlowQuery, 500*time.Millisecond), hooks: &changeHooks{}, cross: &crossHooks{}}, nil
 }
 
 // Wrap uses an existing *sql.DB, for tests or custom setups.
 func Wrap(name string, sqldb *sql.DB, d Dialect) *DB {
-	return &DB{Name: name, Dialect: d, write: sqldb, read: sqldb, slow: 500 * time.Millisecond, hooks: &changeHooks{}}
+	return &DB{Name: name, Dialect: d, write: sqldb, read: sqldb, slow: 500 * time.Millisecond, hooks: &changeHooks{}, cross: &crossHooks{}}
 }
 
 // SQL returns the write pool for anything the builder does not cover.

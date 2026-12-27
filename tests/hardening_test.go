@@ -71,7 +71,7 @@ func TestTokenScopes(t *testing.T) {
 	a := newApp(t)
 	ok := func(c *web.Context) error { return c.Text(200, "ok "+strconv.FormatInt(auth.ID(c), 10)) }
 	api := router.New(a.Kernel)
-	api.Use(tenant.Middleware(tenant.FromHeader("X-Tenant"), nil), auth.Bearer(db), auth.Required(""))
+	api.Use(tenant.Public(tenant.FromHeader("X-Tenant")), auth.Bearer(db), auth.Required(""))
 	api.Group("/products", func(g *router.Router) {
 		g.Use(auth.RequireScopes("products:read"))
 		g.Get("/", ok)
@@ -167,7 +167,7 @@ func TestTokenScopes(t *testing.T) {
 	late := router.New(a.Kernel)
 	late.Use(auth.Bearer(db), auth.Required(""))
 	late.Group("/t", func(g *router.Router) {
-		g.Use(tenant.Middleware(tenant.FromHeader("X-Tenant"), nil), auth.RequireScopes("products:read"))
+		g.Use(tenant.Public(tenant.FromHeader("X-Tenant")), auth.RequireScopes("products:read"))
 		g.Get("/", ok)
 	})
 	late.Group("/none", func(g *router.Router) {
@@ -338,7 +338,7 @@ func TestMaxSessionsAndIdleTimeout(t *testing.T) {
 	}
 	// A device not seen for longer than IdleTimeout is refused on the server.
 	old := time.Now().UTC().Add(-2 * time.Hour)
-	if _, err := database.For[auth.Device](db).WithoutTenant().Update(context.Background(), map[string]any{"last_seen_at": old}); err != nil {
+	if _, err := database.For[auth.Device](db).Update(context.Background(), map[string]any{"last_seen_at": old}); err != nil {
 		t.Fatal(err)
 	}
 	if me(second) != "out" {

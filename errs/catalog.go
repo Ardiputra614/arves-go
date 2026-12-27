@@ -622,8 +622,8 @@ var catalog = map[string]entry{
 		ID: Text{Message: "proyek API tidak punya halaman untuk diberi gaya", Cause: "Tailwind CSS untuk view, dan proyek APP_API=true tidak punya view.", Fix: "atur gaya di frontend terpisahmu, atau buat proyek web dengan arves new."},
 	},
 	"ARV-DB-017": {
-		EN: Text{Message: "%s belongs to a tenant, but this query has none", Cause: "the request has no tenant, so the query would reach every tenant's rows.", Fix: "add tenant.Middleware to the route, or use WithoutTenant() for cross-tenant jobs."},
-		ID: Text{Message: "%s milik satu tenant, tapi query ini tanpa tenant", Cause: "request tidak punya tenant, jadi query akan mengenai data semua tenant.", Fix: "pasang tenant.Middleware di rute, atau WithoutTenant() untuk tugas lintas tenant."},
+		EN: Text{Message: "%s belongs to a tenant, but this query has none", Cause: "the request has no tenant, so the query would reach every tenant's rows.", Fix: "add tenant.Middleware to the route, or use WithoutTenant(\"why\") for cross-tenant jobs."},
+		ID: Text{Message: "%s milik satu tenant, tapi query ini tanpa tenant", Cause: "request tidak punya tenant, jadi query akan mengenai data semua tenant.", Fix: "pasang tenant.Middleware di rute, atau WithoutTenant(\"alasan\") untuk tugas lintas tenant."},
 	},
 	"ARV-DB-018": {
 		EN: Text{Message: "%s row belongs to another tenant", Cause: "a write may not set or change tenant_id to a tenant other than the request's.", Fix: "leave TenantID empty; the query builder fills it from the request."},
@@ -636,6 +636,23 @@ var catalog = map[string]entry{
 	"ARV-DB-020": {
 		EN: Text{Message: "WhereRaw condition %q is not one complete condition", Cause: "its parentheses or quotes do not close, or it has a comment (--, /*, #) or \";\" that could cut off the tenant or soft delete scope.", Fix: "write one condition with ? marks for values, or use Where, WhereIn and WhereContains."},
 		ID: Text{Message: "kondisi WhereRaw %q bukan satu kondisi utuh", Cause: "kurung atau tanda kutipnya tidak tertutup, atau ada komentar (--, /*, #) atau \";\" yang bisa memotong batas tenant atau soft delete.", Fix: "tulis satu kondisi dengan tanda ? untuk nilai, atau pakai Where, WhereIn dan WhereContains."},
+	},
+	"ARV-DB-023": {
+		EN: Text{Message: "WithoutTenant on %s needs a reason", Cause: "every query across tenants is written to the audit trail with why it ran.", Fix: "pass a short reason, such as WithoutTenant(\"monthly report\")."},
+		ID: Text{Message: "WithoutTenant di %s butuh alasan", Cause: "setiap query lintas tenant dicatat di jejak audit beserta alasannya.", Fix: "isi alasan singkat, misalnya WithoutTenant(\"laporan bulanan\")."},
+	},
+	"ARV-DB-024": {
+		Status: 403,
+		EN:     Text{Message: "cross-tenant query on %s was refused", Cause: "the check set with GuardCrossTenant said no.", Fix: "run it where that check allows it, or change the check."},
+		ID:     Text{Message: "query lintas tenant di %s ditolak", Cause: "pemeriksaan dari GuardCrossTenant menolaknya.", Fix: "jalankan di tempat yang diizinkan, atau ubah pemeriksaannya."},
+	},
+	"ARV-DB-025": {
+		EN: Text{Message: "tenant SQL has no {tenant} mark", Cause: "TenantQuery and TenantExec put the request's tenant where {tenant} stands.", Fix: "add the condition, for example WHERE tenant_id = {tenant}."},
+		ID: Text{Message: "SQL tenant tidak punya tanda {tenant}", Cause: "TenantQuery dan TenantExec menaruh tenant request di tempat {tenant}.", Fix: "tambahkan kondisinya, misalnya WHERE tenant_id = {tenant}."},
+	},
+	"ARV-TNT-001": {
+		EN: Text{Message: "tenant.Middleware has no allow check, so every request gets 403", Cause: "a tenant id alone does not prove the caller may use it.", Fix: "pass a membership check, or use tenant.Public for pages anyone may see."},
+		ID: Text{Message: "tenant.Middleware tanpa pemeriksaan allow, semua request ditolak 403", Cause: "id tenant saja tidak membuktikan pemanggilnya berhak.", Fix: "beri pemeriksaan keanggotaan, atau tenant.Public untuk halaman umum."},
 	},
 	"ARV-NTF-001": {
 		EN: Text{Message: "notification channel %q is not installed", Cause: "a package adds it with notify.Extend when the app starts; none did.", Fix: "run arves install %[1]s, then restart the app."},

@@ -383,7 +383,15 @@ func (q *Query[T]) Get(ctx context.Context) ([]T, error) {
 	if len(q.with) > 0 && len(out) > 0 {
 		rv := reflect.ValueOf(out)
 		for _, name := range q.with {
-			if err := loadRelation(ctx, q.db, q.m, q.m.rels[name], rv, q.noTenant); err != nil {
+			r := q.m.rels[name]
+			// a tenant model loaded from a parent that has no tenant was not
+			// audited by the parent's query
+			if child := metaOf(r.target); q.noTenant && q.m.tenant == nil && child.tenant != nil {
+				if err := q.db.crossTenant(ctx, child.table, "read", q.crossReason); err != nil {
+					return nil, err
+				}
+			}
+			if err := loadRelation(ctx, q.db, q.m, r, rv, q.noTenant); err != nil {
 				return nil, err
 			}
 		}
@@ -531,7 +539,9 @@ func (q *Query[T]) Create(ctx context.Context, row *T) error {
 	if q.err != nil {
 		return q.err
 	}
-	q.auditCross(ctx, "create")
+	if err := q.auditCross(ctx, "create"); err != nil {
+		return err
+	}
 	v := reflect.ValueOf(row).Elem()
 	if err := q.stampTenant(ctx, v); err != nil {
 		return err
@@ -614,6 +624,9 @@ func (q *Query[T]) Upsert(ctx context.Context, rows []T, unique, update []string
 		// key would be overwritten.
 		return 0, errs.New("ARV-DB-019", q.m.typ.Name())
 	}
+	if q.m.tenant != nil && !q.noTenant && slices.ContainsFunc(update, func(c string) bool { return strings.EqualFold(c, "tenant_id") }) {
+		return 0, errs.New("ARV-DB-018", q.m.typ.Name())
+	}
 	return q.insertMany(ctx, rows, unique, update, true)
 }
 
@@ -624,7 +637,9 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	q.auditCross(ctx, "create")
+	if err := q.auditCross(ctx, "create"); err != nil {
+		return 0, err
+	}
 	d := q.db.Dialect
 	cols := q.writable()
 	names := make([]string, len(cols))
@@ -657,6 +672,8 @@ func (q *Query[T]) insertMany(ctx context.Context, rows []T, unique, update []st
 			s := "INSERT INTO " + d.Quote(q.m.table) + " (" + strings.Join(names, ", ") + ") VALUES " + strings.Join(groups, ", ")
 			if upsert && d.Name() == "sqlserver" {
 				s = mergeSQL(d, q.m.table, cols, groups, unique, update, q.m.deleted != nil)
+			} else if upsert && (d.Name() == "mysql" || d.Name() == "mariadb") && q.m.tenant != nil && !q.noTenant {
+				s += tenantDuplicate(d, update)
 			} else if upsert {
 				s += d.Upsert(unique, update, q.m.deleted != nil)
 			}
@@ -687,7 +704,9 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 	if q.m.pk == nil {
 		return errs.New("ARV-DB-012", q.m.typ.Name())
 	}
-	q.auditCross(ctx, "save")
+	if err := q.auditCross(ctx, "save"); err != nil {
+		return err
+	}
 	v := reflect.ValueOf(row).Elem()
 	var tenantVal any
 	if q.m.tenant != nil && !q.noTenant {
@@ -721,6 +740,20 @@ func (q *Query[T]) Save(ctx context.Context, row *T) error {
 	return nil
 }
 
+// movesTenant reports whether values would put a row in another tenant.
+// Databases ignore the case of column names, so the check does too.
+func (q *Query[T]) movesTenant(values map[string]any) bool {
+	if q.m.tenant == nil || q.noTenant {
+		return false
+	}
+	for col := range values {
+		if strings.EqualFold(col, "tenant_id") {
+			return true
+		}
+	}
+	return false
+}
+
 // Update changes columns on every matching row, in one query.
 // It returns how many rows changed.
 func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, error) {
@@ -728,7 +761,7 @@ func (q *Query[T]) Update(ctx context.Context, values map[string]any) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	if _, moves := values["tenant_id"]; moves && q.m.tenant != nil && !q.noTenant {
+	if q.movesTenant(values) {
 		return 0, errs.New("ARV-DB-018", q.m.typ.Name())
 	}
 	if len(values) == 0 {
@@ -788,7 +821,7 @@ func (q *Query[T]) UpdateMany(ctx context.Context, rows map[int64]map[string]any
 		if len(values) == 0 {
 			continue
 		}
-		if _, moves := values["tenant_id"]; moves && q.m.tenant != nil && !q.noTenant {
+		if q.movesTenant(values) {
 			return 0, errs.New("ARV-DB-018", q.m.typ.Name())
 		}
 		ids = append(ids, id)
@@ -964,6 +997,11 @@ func (q *Query[T]) cascade(ctx context.Context, at time.Time) error {
 		}
 		s := "UPDATE " + d.Quote(tm.table) + " SET " + d.Quote("deleted_at") + " = ? WHERE " + cond + " AND " + d.Quote(r.fk) + " IN (" + sub + ")"
 		all := append([]any{val}, args...)
+		if tm.tenant != nil && q.noTenant && q.m.tenant == nil {
+			if err := q.db.crossTenant(ctx, tm.table, "delete", q.crossReason); err != nil {
+				return err
+			}
+		}
 		if tm.tenant != nil && !q.noTenant {
 			// The children's own tenant must match too: a child row of
 			// another tenant that points at this parent stays untouched.
@@ -1211,6 +1249,22 @@ func sortStrings(s []string) {
 			s[j], s[j-1] = s[j-1], s[j]
 		}
 	}
+}
+
+// tenantDuplicate is MySQL's upsert tail for tenant models. ON DUPLICATE KEY
+// UPDATE fires on any unique index, not only the columns given to Upsert, so
+// each column changes only when the existing row is the same tenant's.
+func tenantDuplicate(d Dialect, update []string) string {
+	tid := d.Quote("tenant_id")
+	sets := make([]string, len(update))
+	for i, c := range update {
+		col := d.Quote(c)
+		sets[i] = col + " = IF(" + tid + " = VALUES(" + tid + "), VALUES(" + col + "), " + col + ")"
+	}
+	if len(sets) == 0 {
+		return " ON DUPLICATE KEY UPDATE " + tid + " = " + tid // keep the row
+	}
+	return " ON DUPLICATE KEY UPDATE " + strings.Join(sets, ", ")
 }
 
 // mergeSQL builds SQL Server's upsert: MERGE matches rows on the unique

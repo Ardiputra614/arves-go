@@ -43,15 +43,16 @@ var (
 // reports and jobs that must see every tenant. Every use is a place to
 // review: it is the only way around tenant isolation in the query builder.
 //
-// Give a short reason; it goes to the audit trail (see OnCrossTenant) each
-// time such a query runs on a tenant model:
+// The reason is required: without one, a query on a tenant model fails with
+// ARV-DB-023. It goes to the audit trail (see OnCrossTenant) each time such a
+// query runs, and GuardCrossTenant can refuse it:
 //
 //	database.For[Invoice](db).WithoutTenant("monthly report").Get(ctx)
 func (q *Query[T]) WithoutTenant(reason ...string) *Query[T] {
 	c := q.clone()
 	c.noTenant = true
 	c.tenantCond, c.tenantVal = "", nil
-	c.crossReason = strings.Join(reason, " ")
+	c.crossReason = strings.TrimSpace(strings.Join(reason, " "))
 	return c
 }
 
@@ -64,8 +65,9 @@ type CrossTenant struct {
 }
 
 type crossHooks struct {
-	mu  sync.RWMutex
-	fns []func(context.Context, CrossTenant)
+	mu     sync.RWMutex
+	fns    []func(context.Context, CrossTenant)
+	guards []func(context.Context, CrossTenant) error
 }
 
 // OnCrossTenant runs fn each time a query on a BelongsToTenant model runs
@@ -76,39 +78,80 @@ type crossHooks struct {
 //	    audit.Write(ctx, "cross-tenant", c) // your own audit table
 //	})
 func (db *DB) OnCrossTenant(fn func(ctx context.Context, c CrossTenant)) {
+	h := db.crossHooks()
+	h.mu.Lock()
+	h.fns = append(h.fns, fn)
+	h.mu.Unlock()
+}
+
+// GuardCrossTenant enforces who may cross tenants: fn runs before every query
+// on a tenant model that ran WithoutTenant, and an error from it refuses the
+// query with ARV-DB-024. Refused queries are logged as warnings.
+//
+//	app.DB.GuardCrossTenant(func(ctx context.Context, c database.CrossTenant) error {
+//	    if c.Tenant != "" { // a tenant's own request must stay in its tenant
+//	        return errors.New("cross-tenant query inside a tenant request")
+//	    }
+//	    return nil
+//	})
+func (db *DB) GuardCrossTenant(fn func(ctx context.Context, c CrossTenant) error) {
+	h := db.crossHooks()
+	h.mu.Lock()
+	h.guards = append(h.guards, fn)
+	h.mu.Unlock()
+}
+
+// crossHooks is made by Open and Wrap, so transactions and copies share it.
+func (db *DB) crossHooks() *crossHooks {
 	if db.cross == nil {
 		db.cross = &crossHooks{}
 	}
-	db.cross.mu.Lock()
-	db.cross.fns = append(db.cross.fns, fn)
-	db.cross.mu.Unlock()
+	return db.cross
 }
 
-// auditCross reports a WithoutTenant query on a tenant model, once per call
-// of a public method.
-func (q *Query[T]) auditCross(ctx context.Context, action string) {
+// auditCross checks and reports a WithoutTenant query on a tenant model, once
+// per call of a public method.
+func (q *Query[T]) auditCross(ctx context.Context, action string) error {
 	if q.m.tenant == nil || !q.noTenant || q.audited {
-		return
+		return nil
 	}
-	c := CrossTenant{Table: q.m.table, Action: action, Reason: q.crossReason}
+	return q.db.crossTenant(ctx, q.m.table, action, q.crossReason)
+}
+
+// crossTenant lets one access across tenants through: it needs a reason, asks
+// the guards and writes the audit trail.
+func (db *DB) crossTenant(ctx context.Context, table, action, reason string) error {
+	if reason == "" {
+		return errs.New("ARV-DB-023", table)
+	}
+	c := CrossTenant{Table: table, Action: action, Reason: reason}
 	c.Tenant, _ = tenant.ID(ctx)
 	var fns []func(context.Context, CrossTenant)
-	if q.db.cross != nil {
-		q.db.cross.mu.RLock()
-		fns = append(fns, q.db.cross.fns...)
-		q.db.cross.mu.RUnlock()
+	var guards []func(context.Context, CrossTenant) error
+	if db.cross != nil {
+		db.cross.mu.RLock()
+		fns = append(fns, db.cross.fns...)
+		guards = append(guards, db.cross.guards...)
+		db.cross.mu.RUnlock()
+	}
+	lg := db.Logger
+	if lg == nil {
+		lg = slog.Default()
+	}
+	for _, guard := range guards {
+		if err := guard(ctx, c); err != nil {
+			lg.WarnContext(ctx, "database: cross-tenant query refused", "table", c.Table, "action", c.Action, "reason", c.Reason, "tenant", c.Tenant, "err", err)
+			return errs.New("ARV-DB-024", table).Wrap(err)
+		}
 	}
 	if len(fns) == 0 {
-		lg := q.db.Logger
-		if lg == nil {
-			lg = slog.Default()
-		}
 		lg.InfoContext(ctx, "database: cross-tenant query", "table", c.Table, "action", c.Action, "reason", c.Reason, "tenant", c.Tenant)
-		return
+		return nil
 	}
 	for _, fn := range fns {
 		fn(ctx, c)
 	}
+	return nil
 }
 
 // tenantValue turns the context's tenant id into the model's column type.
@@ -139,7 +182,9 @@ func (q *Query[T]) scoped(ctx context.Context, action string) (*Query[T], error)
 		return q, q.err
 	}
 	if q.noTenant && q.m.tenant != nil && !q.audited {
-		q.auditCross(ctx, action)
+		if err := q.auditCross(ctx, action); err != nil {
+			return q, err
+		}
 		q = q.clone()
 		q.audited = true // inner steps (cascade, Update in Delete) are part of this call
 		return q, nil

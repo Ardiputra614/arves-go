@@ -16,8 +16,11 @@ import (
 
 // UploadRules limits what a file upload may be.
 type UploadRules struct {
-	MaxSize int64    // bytes; default 2 MB
-	Types   []string // allowed types found by reading the file, e.g. "image/jpeg", "image/png", "application/pdf"
+	MaxSize int64 // bytes; default 2 MB
+	// Types are the allowed types, found by reading the file, for example
+	// "image/jpeg" or "image/" for any picture. Empty allows JPEG, PNG, GIF,
+	// WebP, PDF, plain text and ZIP (which includes DOCX and XLSX).
+	Types []string
 }
 
 var extFor = map[string]string{
@@ -26,26 +29,65 @@ var extFor = map[string]string{
 }
 
 // openUpload checks the file of a form field and picks a new random name for
-// it. The caller closes the file.
-func (c *Context) openUpload(field string, rules UploadRules) (multipart.File, string, error) {
+// it. The returned reader is the file, and fails when what it gives is not the
+// size of the upload or goes over rules.MaxSize. The caller closes the file.
+func (c *Context) openUpload(field string, rules UploadRules) (multipart.File, *exactReader, string, error) {
 	fail := func(msg string) error { return uploadError(field, msg) }
 	f, h, err := c.Request.FormFile(field)
 	if err != nil {
 		if errors.Is(err, http.ErrMissingFile) {
-			return nil, "", fail("is required")
+			return nil, nil, "", fail("is required")
 		}
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			return nil, "", fail("is too large") // the whole request passed BodyLimit
+			return nil, nil, "", fail("is too large") // the whole request passed BodyLimit
 		}
-		return nil, "", fail("could not be read")
+		return nil, nil, "", fail("could not be read")
 	}
 	name, err := checkFile(f, h.Size, rules, fail)
 	if err != nil {
 		f.Close()
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	return f, name, nil
+	return f, &exactReader{r: f, size: h.Size, max: rules.MaxSize}, name, nil
+}
+
+var (
+	errUploadTooLarge = errors.New("web: the upload is larger than allowed")
+	errUploadShort    = errors.New("web: the upload ended before its size")
+)
+
+// exactReader counts what is really read, so a file over the limit or cut off
+// makes the write fail instead of being stored short.
+type exactReader struct {
+	r            io.Reader
+	n, size, max int64
+}
+
+func (e *exactReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	e.n += int64(n)
+	if e.n > e.max {
+		return 0, errUploadTooLarge
+	}
+	if err == io.EOF && e.n != e.size {
+		return n, errUploadShort
+	}
+	return n, err
+}
+
+// result turns the outcome of a write into the error for the form. The write
+// is only good when the whole file, and no more, was read.
+func (e *exactReader) result(field string, err error) error {
+	switch {
+	case errors.Is(err, errUploadTooLarge) || e.n > e.max:
+		return uploadError(field, "is too large")
+	case errors.Is(err, errUploadShort):
+		return uploadError(field, "could not be read")
+	case err == nil && e.n != e.size:
+		return uploadError(field, "could not be read")
+	}
+	return err
 }
 
 func uploadError(field, msg string) error {
@@ -64,10 +106,13 @@ func checkFile(f multipart.File, size int64, rules UploadRules, fail func(string
 		return "", fail("is empty")
 	}
 	kind := http.DetectContentType(head[:n])
-	ok := len(rules.Types) == 0
-	for _, t := range rules.Types {
-		if strings.HasPrefix(kind, t) {
-			ok = true
+	_, ok := extFor[kind]
+	if len(rules.Types) > 0 {
+		ok = false
+		for _, t := range rules.Types {
+			if t != "" && strings.HasPrefix(kind, t) {
+				ok = true
+			}
 		}
 	}
 	// HTML, SVG and XML can carry scripts that run when the file is opened
@@ -93,7 +138,7 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 	if rules.MaxSize <= 0 {
 		rules.MaxSize = 2 << 20
 	}
-	f, name, err := c.openUpload(field, rules)
+	f, data, name, err := c.openUpload(field, rules)
 	if err != nil {
 		return "", err
 	}
@@ -105,12 +150,8 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 	if err != nil {
 		return "", err
 	}
-	// Count what is really written: the size in the form header is not
-	// trusted on its own.
-	written, err := io.Copy(out, io.LimitReader(f, rules.MaxSize+1))
-	if err == nil && written > rules.MaxSize {
-		err = uploadError(field, "is too large")
-	}
+	_, err = io.Copy(out, data)
+	err = data.result(field, err)
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -123,6 +164,7 @@ func (c *Context) SaveUpload(field, dir string, rules UploadRules) (string, erro
 
 // StoreUpload is SaveUpload for a storage disk (a local folder or S3): the
 // same checks, and it returns the stored name, such as "products/Ab3x.jpg".
+// A failed upload is removed from the disk again.
 //
 //	name, err := c.StoreUpload("photo", disk, "products",
 //	    web.UploadRules{Types: []string{"image/jpeg", "image/png"}})
@@ -132,13 +174,17 @@ func (c *Context) StoreUpload(field string, disk interface {
 	if rules.MaxSize <= 0 {
 		rules.MaxSize = 2 << 20
 	}
-	f, name, err := c.openUpload(field, rules)
+	f, data, name, err := c.openUpload(field, rules)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	name = path.Join(dir, name)
-	if err := disk.Put(name, io.LimitReader(f, rules.MaxSize+1)); err != nil {
+	err = disk.Put(name, data)
+	if err = data.result(field, err); err != nil {
+		if d, ok := disk.(interface{ Delete(name string) error }); ok {
+			_ = d.Delete(name) // the name is new and random: nobody else's file
+		}
 		return "", err
 	}
 	return name, nil

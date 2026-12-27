@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Ardiputra614/arves-go/errs"
 )
 
 // Sum adds up a column over the matching rows; no rows give 0. Money in
@@ -99,6 +101,9 @@ func (q *Query[T]) Increment(ctx context.Context, col string, by any) (int64, er
 	q, err := q.scoped(ctx, "update")
 	if err != nil {
 		return 0, err
+	}
+	if q.movesTenant(map[string]any{col: by}) {
+		return 0, errs.New("ARV-DB-018", q.m.typ.Name())
 	}
 	name := q.col(col)
 	if q.err != nil {

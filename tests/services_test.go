@@ -411,8 +411,13 @@ func TestLangAndMaintenance(t *testing.T) {
 	if w := get("/", nil); w.Code != 503 || w.Header().Get("Retry-After") == "" {
 		t.Errorf("down: %d", w.Code)
 	}
-	if get("/healthz", nil).Code != 200 {
-		t.Error("healthz stays up")
+	for _, p := range []string{"/health", "/healthz", "/livez"} {
+		if get(p, nil).Code != 200 {
+			t.Errorf("%s stays up", p)
+		}
+	}
+	if get("/healthy", nil).Code != 503 || get("/health/x", nil).Code != 503 {
+		t.Error("only the exact health paths stay up")
 	}
 	w := get("/?secret=rahasia", nil)
 	c := w.Result().Cookies()

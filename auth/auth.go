@@ -119,6 +119,8 @@ func User[T any](c *web.Context, db *database.DB) (T, error) {
 
 // Required lets only logged-in users through. Browsers go to loginPath;
 // API clients get 401.
+//
+//go:noinline
 func Required(loginPath string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +149,8 @@ func Required(loginPath string) func(http.Handler) http.Handler {
 //	    u, err := auth.User[models.User](c, app.DB)
 //	    return u.IsActive, err
 //	}))
+//
+//go:noinline
 func Active(loginPath string, isActive func(c *web.Context) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +182,8 @@ func Active(loginPath string, isActive func(c *web.Context) (bool, error)) func(
 
 // Guest lets only visitors who are not logged in through, for login and
 // register pages. Logged-in users go to home.
+//
+//go:noinline
 func Guest(home string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +295,8 @@ type tokenKey struct{}
 //
 // With API_TOKEN_MAX_DAYS set, a token older than that many days is refused,
 // also one issued without an expiry.
+//
+//go:noinline
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
 	maxAge := time.Duration(envInt("API_TOKEN_MAX_DAYS")) * 24 * time.Hour
 	return func(next http.Handler) http.Handler {

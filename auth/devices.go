@@ -84,6 +84,8 @@ type trackingKey struct{}
 // without tracking, and log says so once; with TrackPolicy{Required: true}
 // (foundation in production) logged-in requests get 503 instead. A database
 // that cannot be asked always gives 503 to logged-in requests.
+//
+//go:noinline
 func TrackDefault(db func() *database.DB, log *slog.Logger, policy ...TrackPolicy) func(http.Handler) http.Handler {
 	ready := &tableCheck{log: log}
 	required := len(policy) > 0 && policy[0].Required

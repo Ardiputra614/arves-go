@@ -1,0 +1,17 @@
+# Keeps the pinned actions and the modules current, as one pull request per
+# group each month. Security updates are turned on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: gomod
+    directories: ["/", "/packages/*"]
+    schedule: { interval: monthly }
+    groups:
+      go: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /.github/browser-check
+    schedule: { interval: monthly }

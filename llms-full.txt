@@ -2232,3 +2232,4 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Perubahan | Dampak | Yang perlu dilakukan |
 |---|---|---|
 | Paket baru `payment` (Tripay, Midtrans, iPaymu) dan `wagateway` (wa-gateway sendiri). | Tidak ada sampai dipasang. | `arves install payment` atau `arves install wagateway`. |
+| `wagateway.Phone`: nomor yang diawali `+` atau `00` dikirim apa adanya (nomor luar negeri); nomor lain tetap dianggap nomor Indonesia. | Sebelumnya `+60...` terkirim sebagai `6260...`. | Perbarui paket `wagateway`. |

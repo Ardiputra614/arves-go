@@ -522,7 +522,7 @@ func TestProduk(t *testing.T) {
 
 ### CI framework
 
-Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL, MariaDB dan SQL Server 2022, pengecekan ARVES Panel di Chrome sungguhan (desktop dan HP, terang dan gelap, dengan screenshot sebagai artifact), `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, dan pindaian OWASP ZAP pada contoh app. Tes database bisa dijalankan sendiri:
+Workflow `.github/workflows/ci.yml` menjalankan: tes dengan race detector, target ukuran binary di bawah 20 MB, tes database di PostgreSQL, MySQL, MariaDB dan SQL Server 2022, pengecekan ARVES Panel di Chrome sungguhan (desktop dan HP, terang dan gelap, dengan screenshot sebagai artifact), `govulncheck`, `gosec` (semua aturan untuk kode framework; untuk CLI `arves` aturan G702/G703 dilewati karena CLI memang menulis file dan menjalankan `go` dari argumen pengembang sendiri), fuzzing singkat, pindaian OWASP ZAP pada contoh app, pemindaian rahasia (gitleaks) pada seluruh riwayat, pemeriksaan dependensi di setiap pull request, dan CodeQL. Rinciannya di [docs/keamanan.md](docs/keamanan.md#ci-dan-rantai-pasok). Tes database bisa dijalankan sendiri:
 
 ```bash
 ARVES_TEST_DB=postgres ARVES_TEST_DSN='postgres://postgres:postgres@127.0.0.1:5432/arves?sslmode=disable' go test ./database
@@ -1610,6 +1610,26 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 - [ ] Log request hanya berisi path, tanpa query string. Jangan menulis password atau token ke log sendiri.
 
+## CI dan rantai pasok
+
+Untuk repo framework ini:
+
+- Setiap job hanya punya izin baca; pengecualiannya publish Pages, unggah hasil CodeQL dan tanda tangan rilis.
+- Action dipaku ke commit, alat ke versi, image ke digest. `.github/dependabot.yml` mengusulkan pembaruan action dan modul setiap bulan; digest image di `ci.yml` diperbarui dengan tangan.
+- `govulncheck`, `gosec`, `gitleaks`, ZAP, dependency review dan CodeQL gagal kalau menemukan sesuatu. Laporannya tersimpan sebagai artifact atau di tab Security.
+- ZAP hanya melewatkan alert yang tertulis di `.github/zap-rules.tsv`, beserta alasannya. Menambah baris di sana berarti menerima risikonya.
+- `.gitleaksignore` berisi satu nilai contoh publik dari RFC 6455.
+- Tag `v*` membuat CLI, daftar isinya (SBOM CycloneDX), `SHA256SUMS` dan provenance. Cek dengan `gh attestation verify <file> --repo Ardiputra614/arves-go`.
+
+App baru dari `arves new` mendapat workflow dengan izin baca, action yang dipaku dan `govulncheck` berversi.
+
+### Diatur di GitHub (tidak bisa lewat kode)
+
+- [ ] Settings > Rules: lindungi `main` (wajib pull request, wajib CI hijau, tolak force push dan hapus branch).
+- [ ] Settings > Code security: nyalakan dependency graph, Dependabot alerts dan security updates, secret scanning dengan push protection, private vulnerability reporting.
+- [ ] Settings > Actions: token bawaan "read repository contents", dan jangan izinkan Actions membuat atau menyetujui pull request.
+- [ ] Akun: 2FA aktif.
+
 <!-- docs/multi-tenant-security.md -->
 
 # Keamanan multi-tenant
@@ -2227,6 +2247,7 @@ arves check
 | Stream SSE/WebSocket dibatasi 100 per client dan 10.000 per server. | Di atasnya 429. | `Hub.MaxPerClient`, `Hub.MaxConnections`. |
 | Production: `/metrics` butuh `METRICS_TOKEN`. Di luar production, request lewat proxy tanpa token ditolak. | Scraper tanpa token mendapat 404. | Isi `METRICS_TOKEN`. |
 | Production menolak `TRUSTED_PROXIES` dengan prefix di bawah `/8` (ARV-CFG-009). | App berhenti saat start. | Tulis alamat proxy yang sebenarnya. |
+| Workflow CI dari `arves new` memakai action yang dipaku ke commit dan `govulncheck` berversi. | App lama tidak berubah. | Salin `.github/workflows/ci.yml` dari app baru kalau mau. |
 | Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
 | App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
 

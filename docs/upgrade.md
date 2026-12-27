@@ -31,6 +31,7 @@ arves check
 | Stream SSE/WebSocket dibatasi 100 per client dan 10.000 per server. | Di atasnya 429. | `Hub.MaxPerClient`, `Hub.MaxConnections`. |
 | Production: `/metrics` butuh `METRICS_TOKEN`. Di luar production, request lewat proxy tanpa token ditolak. | Scraper tanpa token mendapat 404. | Isi `METRICS_TOKEN`. |
 | Production menolak `TRUSTED_PROXIES` dengan prefix di bawah `/8` (ARV-CFG-009). | App berhenti saat start. | Tulis alamat proxy yang sebenarnya. |
+| Workflow CI dari `arves new` memakai action yang dipaku ke commit dan `govulncheck` berversi. | App lama tidak berubah. | Salin `.github/workflows/ci.yml` dari app baru kalau mau. |
 | Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
 | App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
 

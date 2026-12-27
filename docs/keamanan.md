@@ -63,3 +63,23 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 ## Log
 
 - [ ] Log request hanya berisi path, tanpa query string. Jangan menulis password atau token ke log sendiri.
+
+## CI dan rantai pasok
+
+Untuk repo framework ini:
+
+- Setiap job hanya punya izin baca; pengecualiannya publish Pages, unggah hasil CodeQL dan tanda tangan rilis.
+- Action dipaku ke commit, alat ke versi, image ke digest. `.github/dependabot.yml` mengusulkan pembaruan action dan modul setiap bulan; digest image di `ci.yml` diperbarui dengan tangan.
+- `govulncheck`, `gosec`, `gitleaks`, ZAP, dependency review dan CodeQL gagal kalau menemukan sesuatu. Laporannya tersimpan sebagai artifact atau di tab Security.
+- ZAP hanya melewatkan alert yang tertulis di `.github/zap-rules.tsv`, beserta alasannya. Menambah baris di sana berarti menerima risikonya.
+- `.gitleaksignore` berisi satu nilai contoh publik dari RFC 6455.
+- Tag `v*` membuat CLI, daftar isinya (SBOM CycloneDX), `SHA256SUMS` dan provenance. Cek dengan `gh attestation verify <file> --repo Ardiputra614/arves-go`.
+
+App baru dari `arves new` mendapat workflow dengan izin baca, action yang dipaku dan `govulncheck` berversi.
+
+### Diatur di GitHub (tidak bisa lewat kode)
+
+- [ ] Settings > Rules: lindungi `main` (wajib pull request, wajib CI hijau, tolak force push dan hapus branch).
+- [ ] Settings > Code security: nyalakan dependency graph, Dependabot alerts dan security updates, secret scanning dengan push protection, private vulnerability reporting.
+- [ ] Settings > Actions: token bawaan "read repository contents", dan jangan izinkan Actions membuat atau menyetujui pull request.
+- [ ] Akun: 2FA aktif.

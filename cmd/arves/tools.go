@@ -119,6 +119,7 @@ var risky = []struct {
 }{
 	{regexp.MustCompile(`WhereRaw\(.*(Sprintf\(|"\s*\+\s*[a-zA-Z])`), "WhereRaw built from strings can allow SQL injection; pass values as ? arguments"},
 	{regexp.MustCompile(`\.(Exec|Query|QueryRow)(Context)?\(.*(Sprintf\(|"\s*\+\s*[a-zA-Z])`), "SQL built from strings can allow SQL injection; pass values as ? arguments"},
+	{regexp.MustCompile(`auth\.IssueToken\(.*,\s*0\s*\)`), "this API token never expires; give it a lifetime, or set API_TOKEN_MAX_DAYS"},
 	{regexp.MustCompile(`template\.HTML\(`), "template.HTML skips escaping; make sure the value never comes from users"},
 	{regexp.MustCompile(`RedirectAway\(c\.(Query|Form|Param)`), "RedirectAway with user input is an open redirect; use c.Redirect"},
 	{regexp.MustCompile(`InsecureSkipVerify:\s*true`), "TLS checking is turned off"},

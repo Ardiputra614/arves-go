@@ -24,6 +24,16 @@ type stateless struct {
 	h http.Handler
 }
 
+// Endpoints lists everything the app answers, the Stateless routes included.
+// `arves route:list` prints it.
+func (a *App) Endpoints() []router.Endpoint {
+	out := a.Router.Endpoints()
+	for _, s := range a.stateless {
+		out = append(out, s.r.Endpoints()...)
+	}
+	return out
+}
+
 // Stateless registers routes without session and without the CSRF check, for
 // webhooks and public APIs that other servers call:
 //

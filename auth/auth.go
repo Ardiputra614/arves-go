@@ -18,6 +18,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -255,6 +257,12 @@ func RevokeTokens(ctx context.Context, db *database.DB, userID int64) (int64, er
 	return database.For[Token](db).Where("user_id", userID).Delete(ctx)
 }
 
+// envInt reads a whole number from the environment, 0 when there is none.
+func envInt(key string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	return n
+}
+
 // ErrBadToken means the token is unknown or expired.
 var ErrBadToken = errors.New("auth: token is invalid or expired")
 
@@ -278,7 +286,11 @@ type tokenKey struct{}
 // for another tenant and also when no tenant.Middleware ran at all. A plain
 // http.Handler outside the router calls web.CheckGuards itself.
 // The token is never written to a log or an error response.
+//
+// With API_TOKEN_MAX_DAYS set, a token older than that many days is refused,
+// also one issued without an expiry.
 func Bearer(db *database.DB) func(http.Handler) http.Handler {
+	maxAge := time.Duration(envInt("API_TOKEN_MAX_DAYS")) * 24 * time.Hour
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := r.Header.Get("Authorization")
@@ -294,7 +306,8 @@ func Bearer(db *database.DB) func(http.Handler) http.Handler {
 			want := hashToken(plain)
 			t, err := database.For[Token](db).Where("token_hash", want).First(r.Context())
 			if err != nil || subtle.ConstantTimeCompare([]byte(t.Hash), []byte(want)) != 1 ||
-				(t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt)) {
+				(t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt)) ||
+				(maxAge > 0 && time.Since(t.CreatedAt) > maxAge) {
 				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 				http.Error(w, "401 invalid token", http.StatusUnauthorized)
 				return

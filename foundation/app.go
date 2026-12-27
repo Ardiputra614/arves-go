@@ -183,7 +183,11 @@ func New(cfg config.App, opt Options) (*App, error) {
 		a.Metrics = middleware.NewMetrics()
 		r.Use(a.Metrics.Middleware)
 	}
-	r.Use(middleware.TrustProxies(strings.Split(proxies, ",")...), middleware.RequestID, middleware.Logger(log),
+	r.Use(middleware.TrustProxies(strings.Split(proxies, ",")...), middleware.RequestID, middleware.Logger(log))
+	if n, _ := strconv.Atoi(config.Env("AUTOBLOCK_LIMIT", "0")); n > 0 {
+		r.Use(middleware.AutoBlock(middleware.AutoBlockOptions{Limit: n, Log: log}))
+	}
+	r.Use(
 		middleware.SecureHeaders(cfg.IsProduction(), csp), hsts(cfg, log), middleware.BodyLimit(limit),
 		a.serveStateless, middleware.Maintenance(MaintenanceFile))
 	key := cfg.Key

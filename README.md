@@ -276,7 +276,7 @@ arves serve                     # http://localhost:8080, restart otomatis saat f
 | `arves make:seeder Product` / `make:middleware Auth` | seeder dan middleware |
 | `arves migrate`, `migrate:rollback [n]`, `migrate:status` | menjalankan migrasi milik app |
 | `arves db:seed [nama...]` | menjalankan seeder |
-| `arves route:list` | semua rute: method, path dan nama |
+| `arves route:list` | semua yang dijawab app (termasuk `Static`, `Mount` dan `Stateless`), dengan tanda rute yang butuh login; `--open` hanya yang tidak |
 | `arves key:generate` | APP_KEY baru di `.env` |
 | `arves make:request`, `make:job`, `make:mail`, `make:notification` | input form dengan aturan, job latar belakang, email, notifikasi |
 | `arves make:event`, `make:channel` | event realtime dan aturan siapa yang boleh mendengar channel |
@@ -419,7 +419,7 @@ auth.Login(c, u.ID)
   Untuk halaman konfirmasi password pengguna yang sudah masuk, pakai `guard.AllowUser(c)` dan `guard.PassedUser(c)`.
 - **Pengguna nonaktif:** `g.Use(auth.Active("/login", func(c *web.Context) (bool, error) { ... }))` mengeluarkan pengguna yang diblokir atau dihapus di request berikutnya, tanpa menunggu sesinya habis.
 - **Email di belakang layar:** `app.MailLater(ctx, mail.Message{...})` mengirim lewat antrean, jadi pengunjung tidak menunggu dan lama jawaban tidak membocorkan email mana yang terdaftar. Isi email dienkripsi di antrean. Dengan `QUEUE_DRIVER=database`, jalankan `arves queue:work`. Di `APP_ENV=testing` email langsung dikirim supaya mudah dites.
-- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat).
+- **Token API:** `plain, err := auth.IssueToken(ctx, db, userID, "hp", 30*24*time.Hour)`; hanya hash SHA-256 yang disimpan. Pasang `auth.Bearer(db)` dan `auth.Required("")` di rute API. Saat password diganti, panggil `auth.RevokeTokens(ctx, db, userID)` supaya token lama ikut mati (`make:auth` sudah melakukannya di reset password, termasuk mengeluarkan semua perangkat). Beri umur pada token; `API_TOKEN_MAX_DAYS` (90 di app baru) menolak token yang lebih tua, juga yang dibuat tanpa kedaluwarsa. Lihat [standar API](docs/keamanan.md#standar-api).
 - **Izin:** `auth.Define("product.update", rule)`, lalu `auth.Authorize(c, "product.update", product)` (403 jika tidak boleh). Izin yang tidak terdaftar selalu ditolak.
 - **2FA siap pakai:** `auth.RegisterTwoFactorMigrations()` membuat tabel `user_two_factors` (tabel users tidak berubah). Menyalakan: `auth.SetupTwoFactor` (secret untuk QR), lalu `auth.EnableTwoFactor(ctx, db, id, kode)` yang memberi 8 kode cadangan. Saat login, setelah password benar:
 

@@ -197,7 +197,7 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if !cfg.API {
 		r.Use(web.Sessions(keys, web.SessionOptions{Secure: cfg.IsProduction()}), web.CSRF)
 		if !opt.Untracked {
-			r.Use(auth.TrackDefault(func() *database.DB { return a.DB }, log))
+			r.Use(auth.TrackDefault(func() *database.DB { return a.DB }, log, auth.TrackPolicy{Required: sessionsRequired(cfg)}))
 		}
 	}
 
@@ -242,11 +242,30 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if a.DB != nil {
 		a.HealthCheck("database", a.DB.SQL().PingContext)
 		a.HealthCheck("migrations", a.migrationsReady())
+		if !cfg.API && !opt.Untracked && sessionsRequired(cfg) {
+			a.HealthCheck("sessions", func(ctx context.Context) error {
+				_, err := database.For[auth.Device](a.DB).Limit(1).Get(ctx)
+				return err
+			})
+		}
 	}
 	if a.Metrics != nil {
 		r.Mount("/metrics", a.Metrics.Handler(os.Getenv("METRICS_TOKEN")))
 	}
 	return a, nil
+}
+
+// sessionsRequired reads SESSION_TRACKING: "required" refuses logged-in
+// requests while logins cannot be tracked, "optional" lets them through. The
+// default is required in production.
+func sessionsRequired(cfg config.App) bool {
+	switch strings.ToLower(config.Env("SESSION_TRACKING", "")) {
+	case "required":
+		return true
+	case "optional":
+		return false
+	}
+	return cfg.IsProduction()
 }
 
 func (a *App) runOnStop() (err error) {

@@ -255,7 +255,16 @@ func (m missing) Notice(*http.Request, []byte) (Ref, error)   { return Ref{}, Er
 
 // ---- shared by the gateways ----
 
-var defaultHTTP = &http.Client{Timeout: 30 * time.Second}
+// defaultHTTP does not follow a redirect to another host, which would take
+// the keys of the request with it.
+var defaultHTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: sameHost}
+
+func sameHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 || req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
 
 // request sends JSON and reads at most 1 MB of the answer.
 func request(ctx context.Context, c *http.Client, method, address string, payload any, header map[string]string) (int, []byte, error) {

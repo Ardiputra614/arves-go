@@ -385,7 +385,7 @@ app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(g *router.R
 - **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
 - **Link bertanda tangan:** `app.Keys.SignURL("/invoices/7/download", 24*time.Hour)` dan middleware `app.Signed`.
 - **Rotasi kunci:** pindahkan kunci lama ke `APP_PREVIOUS_KEYS`; data dan link lama tetap terbaca.
-- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF).
+- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF) dan membatasi jawaban 10 MB. Gateway internal yang memang perlu: `safehttp.Options{AllowHosts: []string{"n8n.internal:5678"}}`.
 - **Tes serangan:** folder `security/` mencoba XSS, CSRF, SQL injection, open redirect, cookie palsu, mass assignment, path traversal, upload palsu, SSRF, link palsu dan brute force.
 
 ## Auth dan layanan (tahap 5)
@@ -462,7 +462,7 @@ r.Get("/auth/google/callback", func(c *web.Context) error {
 })
 ```
 
-Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri.
+Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri; `TokenURL` dan `UserURL` wajib https dan berhost sama dengan `AuthURL`, atau daftarkan di `AllowHosts`. Redirect dari provider tidak diikuti.
 
 ### Layanan bawaan di `app`
 
@@ -653,7 +653,7 @@ notify.Send(ctx, msg,
     notify.Via("telegram"), notify.Via("whatsapp"))                                                 // dari paket
 ```
 
-- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak. Redirect tidak diikuti dan alamat metadata cloud ditolak. Alamat yang diisi pelanggan memakai `notify.CustomerWebhook` (menolak alamat internal). Dalam 5 menit itu permintaan yang sama masih bisa diulang, jadi penerima harus aman kalau menerima dua kali.
 - `notify.Via("nama")` memakai saluran yang didaftarkan paket. Kalau paketnya belum dipasang, pengiriman gagal dengan ARV-NTF-001 yang menyebut paket yang perlu dipasang. Paketmu sendiri bisa menambah saluran dengan `notify.Extend("nama", saluran)`.
 - Paket WhatsApp memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu isi `WHATSAPP_TEMPLATE` dengan template yang sudah disetujui.
 - Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.
@@ -1576,7 +1576,10 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 
 ## HTTP keluar dan realtime
 
-- [ ] Panggilan ke URL dari pengguna memakai `safehttp` (menolak alamat internal).
+- [ ] Panggilan ke URL dari pengguna memakai `safehttp` (menolak alamat internal; jawaban dibatasi 10 MB). Alamat internal yang memang perlu ditulis di `safehttp.Options.AllowHosts`.
+- [ ] Webhook ke alamat milik pelanggan memakai `notify.CustomerWebhook`, bukan `notify.Webhook`.
+- [ ] Provider OAuth buatan sendiri: `TokenURL` dan `UserURL` https, dan hostnya sama dengan `AuthURL` atau ada di `AllowHosts`.
+- [ ] Webhook pembayaran memakai `payment.Fulfil` (hanya status lunas, nominal cocok, sekali saja, atomik).
 - [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya.
 
 ## Log
@@ -1955,7 +1958,7 @@ Sesi ARVES GO disimpan di cookie terenkripsi (AES-GCM), jadi tidak butuh penyimp
 
 ## Memasang
 
-Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan.
+Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, di luar production sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan; di production request yang sudah login dijawab 503 dan `/readyz` gagal, karena logout tidak bisa mematikan salinan cookie. Atur dengan `SESSION_TRACKING=required` atau `optional`. Kalau database tidak bisa ditanya, request yang login selalu dijawab 503, di lingkungan mana pun (juga di `auth.Track`).
 
 - Request pengguna yang login: satu query kecil ke `user_sessions`, dibaca dari server tulis supaya tidak tertinggal replika. Pengunjung biasa: tanpa query.
 - Sesi yang sudah dikeluarkan menjadi pengunjung biasa; `auth.Required` lalu mengarahkannya ke halaman login.
@@ -2174,6 +2177,12 @@ arves check
 | Rate limit memori tidak lagi membuang counter yang masih berjalan. | Saat lebih dari 100.000 key, key baru berbagi counter dan lebih cepat kena batas. | Banyak server atau sangat ramai: `RedisRateStore`. |
 | Upload tanpa `Types` hanya menerima JPEG, PNG, GIF, WebP, PDF, teks dan ZIP (termasuk DOCX/XLSX). | Jenis lain (video, audio, biner) sekarang ditolak. | Tulis jenisnya di `UploadRules.Types`. |
 | `tenant.Path` membuang `..` dari nama. | Tidak ada untuk nama biasa. | Tidak ada. |
+| Production: request yang login dijawab 503 kalau tabel `user_sessions` tidak ada. Di semua lingkungan: 503 kalau database sesi tidak bisa ditanya. | App production yang belum `arves migrate` tidak bisa dipakai user yang login. | `arves migrate`, atau `SESSION_TRACKING=optional`. |
+| OAuth: `TokenURL`/`UserURL` wajib https dan host dikenal; redirect tidak diikuti. | Provider buatan sendiri yang token-nya di host lain ditolak. | Isi `Provider.AllowHosts`. |
+| `notify.Webhook` dan `PostJSON` tidak mengikuti redirect dan menolak alamat link-local. | Penerima yang menjawab 301/302 sekarang dianggap gagal. | Pakai alamat akhirnya. |
+| `safehttp` membatasi jawaban 10 MB, menolak redirect https ke http dan beberapa rentang IPv6 lama. | Unduhan besar lewat `safehttp` gagal dengan `ErrTooLarge`. | `Options{MaxResponse: ...}` (negatif: tanpa batas). |
+| Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
+| App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
 
 ## Dari versi sebelum audit Desember 2026
 

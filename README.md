@@ -379,7 +379,7 @@ app.Stateless(foundation.StatelessOptions{InMaintenance: true}, func(g *router.R
 - **Enkripsi kolom:** `` Phone secure.Encrypted `db:"phone"` `` disimpan terenkripsi AES-256-GCM dengan `APP_KEY`.
 - **Link bertanda tangan:** `app.Keys.SignURL("/invoices/7/download", 24*time.Hour)` dan middleware `app.Signed`.
 - **Rotasi kunci:** pindahkan kunci lama ke `APP_PREVIOUS_KEYS`; data dan link lama tetap terbaca.
-- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF).
+- **Panggil URL dari pengguna:** `safehttp.Get(ctx, url)` menolak alamat privat, loopback dan metadata cloud (SSRF) dan membatasi jawaban 10 MB. Gateway internal yang memang perlu: `safehttp.Options{AllowHosts: []string{"n8n.internal:5678"}}`.
 - **Tes serangan:** folder `security/` mencoba XSS, CSRF, SQL injection, open redirect, cookie palsu, mass assignment, path traversal, upload palsu, SSRF, link palsu dan brute force.
 
 ## Auth dan layanan (tahap 5)
@@ -456,7 +456,7 @@ r.Get("/auth/google/callback", func(c *web.Context) error {
 })
 ```
 
-Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri.
+Cocokkan akun lewat `u.Provider` + `u.ID`. Hubungkan ke akun lama lewat email hanya jika `u.EmailVerified`. `oauth.GitHub` mengambil email utama yang sudah terverifikasi. Provider lain: isi `oauth.Provider` sendiri; `TokenURL` dan `UserURL` wajib https dan berhost sama dengan `AuthURL`, atau daftarkan di `AllowHosts`. Redirect dari provider tidak diikuti.
 
 ### Layanan bawaan di `app`
 
@@ -647,7 +647,7 @@ notify.Send(ctx, msg,
     notify.Via("telegram"), notify.Via("whatsapp"))                                                 // dari paket
 ```
 
-- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak.
+- `notify.Webhook` mengirim JSON ke alamat mana pun, misalnya gateway WhatsApp milikmu sendiri, tanpa paket tambahan. Dengan secret, penerima mengecek tanda tangannya dengan `notify.VerifyWebhook(r, secret, 0)`; permintaan lebih dari 5 menit ditolak. Redirect tidak diikuti dan alamat metadata cloud ditolak. Alamat yang diisi pelanggan memakai `notify.CustomerWebhook` (menolak alamat internal). Dalam 5 menit itu permintaan yang sama masih bisa diulang, jadi penerima harus aman kalau menerima dua kali.
 - `notify.Via("nama")` memakai saluran yang didaftarkan paket. Kalau paketnya belum dipasang, pengiriman gagal dengan ARV-NTF-001 yang menyebut paket yang perlu dipasang. Paketmu sendiri bisa menambah saluran dengan `notify.Extend("nama", saluran)`.
 - Paket WhatsApp memakai WhatsApp Cloud API dari Meta. Meta hanya mengirim teks bebas dalam 24 jam setelah pengguna terakhir menulis; di luar itu isi `WHATSAPP_TEMPLATE` dengan template yang sudah disetujui.
 - Saluran yang datanya kosong (tanpa nomor atau chat id) dilewati. Token bot tidak muncul di pesan error.

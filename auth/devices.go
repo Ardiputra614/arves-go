@@ -81,13 +81,24 @@ type trackingKey struct{}
 // request, because an app may set its database after its routes.
 //
 // Until the user_sessions table exists (see RegisterMigrations) sessions work
-// without tracking, and log says so once.
-func TrackDefault(db func() *database.DB, log *slog.Logger) func(http.Handler) http.Handler {
+// without tracking, and log says so once; with TrackPolicy{Required: true}
+// (foundation in production) logged-in requests get 503 instead. A database
+// that cannot be asked always gives 503 to logged-in requests.
+func TrackDefault(db func() *database.DB, log *slog.Logger, policy ...TrackPolicy) func(http.Handler) http.Handler {
 	ready := &tableCheck{log: log}
+	required := len(policy) > 0 && policy[0].Required
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d := db()
-			if d == nil || !ready.ok(r.Context(), d) {
+			if d == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if ok, err := ready.ok(r.Context(), d); !ok {
+				if (err != nil || required) && sessionUser(r) != 0 {
+					unchecked(w, r, log, err)
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -98,9 +109,7 @@ func TrackDefault(db func() *database.DB, log *slog.Logger) func(http.Handler) h
 				gone, err := tr.check(c, uid)
 				if err != nil {
 					// Do not guess: the session may have been logged out.
-					log.ErrorContext(r.Context(), "auth: the session could not be checked", "err", err)
-					w.Header().Set("Retry-After", "5")
-					http.Error(w, "503 service unavailable: please try again shortly", http.StatusServiceUnavailable)
+					unchecked(w, r, log, err)
 					return
 				}
 				if gone {
@@ -110,6 +119,20 @@ func TrackDefault(db func() *database.DB, log *slog.Logger) func(http.Handler) h
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// TrackPolicy changes TrackDefault.
+type TrackPolicy struct {
+	// Required refuses logged-in requests while there is no user_sessions
+	// table, because logout could not end a copied cookie.
+	Required bool
+}
+
+// unchecked answers a logged-in request whose session cannot be checked.
+func unchecked(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	log.ErrorContext(r.Context(), "auth: the session could not be checked", "err", err)
+	w.Header().Set("Retry-After", "5")
+	http.Error(w, "503 service unavailable: please try again shortly", http.StatusServiceUnavailable)
 }
 
 // tableCheck remembers whether a database has the user_sessions table. While
@@ -123,27 +146,34 @@ type tableCheck struct {
 	warned bool
 }
 
-func (t *tableCheck) ok(ctx context.Context, db *database.DB) bool {
+// ok reports whether db has a usable user_sessions table. An error means it
+// could not be found out, which is not the same as a missing table.
+func (t *tableCheck) ok(ctx context.Context, db *database.DB) (bool, error) {
 	if t.found.Load() == db {
-		return true
+		return true, nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if time.Now().Before(t.again) {
-		return false
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := database.For[Device](db.Primary()).Limit(1).Get(ctx); err != nil {
-		t.again = time.Now().Add(time.Minute)
-		if !t.warned {
-			t.warned = true
-			t.log.WarnContext(ctx, "auth: no usable user_sessions table, so logout cannot end copies of a session cookie; run: arves migrate", "err", err)
-		}
-		return false
+	_, err := database.For[Device](db.Primary()).Limit(1).Get(ctx)
+	if err == nil {
+		t.found.Store(db)
+		return true, nil
 	}
-	t.found.Store(db)
-	return true
+	has, herr := (&migrate.Schema{DB: db.Primary(), Ctx: ctx}).HasTable("user_sessions")
+	if herr != nil || has {
+		return false, err // the database fails: ask again on the next request
+	}
+	t.again = time.Now().Add(time.Minute)
+	if !t.warned {
+		t.warned = true
+		t.log.WarnContext(ctx, "auth: no user_sessions table, so logout cannot end copies of a session cookie; run: arves migrate", "err", err)
+	}
+	return false, nil
 }
 
 // Track records each logged-in browser in user_sessions, so users can see
@@ -185,7 +215,12 @@ func TrackWith(db *database.DB, opt TrackOptions) func(http.Handler) http.Handle
 				next.ServeHTTP(w, r)
 				return
 			}
-			gone, _ := tr.check(c, uid)
+			gone, err := tr.check(c, uid)
+			if err != nil {
+				// Do not guess: the session may have been logged out.
+				unchecked(w, r, slog.Default(), err)
+				return
+			}
 			if gone { // logged out from another device, or idle too long
 				c.Session().Regenerate()
 				to := r.URL.RequestURI()

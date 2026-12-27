@@ -4,7 +4,7 @@ Sesi ARVES GO disimpan di cookie terenkripsi (AES-GCM), jadi tidak butuh penyimp
 
 ## Memasang
 
-Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan.
+Tidak ada yang perlu dipasang: `foundation.New` mendaftarkan tabelnya dan memeriksa sesi di setiap halaman (`auth.TrackDefault`). Jalankan `arves migrate` sekali. Selama tabelnya belum ada, di luar production sesi tetap jalan tanpa pencatatan dan log menulis satu peringatan; di production request yang sudah login dijawab 503 dan `/readyz` gagal, karena logout tidak bisa mematikan salinan cookie. Atur dengan `SESSION_TRACKING=required` atau `optional`. Kalau database tidak bisa ditanya, request yang login selalu dijawab 503, di lingkungan mana pun (juga di `auth.Track`).
 
 - Request pengguna yang login: satu query kecil ke `user_sessions`, dibaca dari server tulis supaya tidak tertinggal replika. Pengunjung biasa: tanpa query.
 - Sesi yang sudah dikeluarkan menjadi pengunjung biasa; `auth.Required` lalu mengarahkannya ke halaman login.

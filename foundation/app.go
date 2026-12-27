@@ -176,12 +176,15 @@ func New(cfg config.App, opt Options) (*App, error) {
 	if v, ok := os.LookupEnv("TRUSTED_PROXIES"); ok {
 		proxies = v
 	}
+	if err := checkProxies(cfg, proxies, log); err != nil {
+		return nil, err
+	}
 	if config.Bool("METRICS_ENABLED", false) {
 		a.Metrics = middleware.NewMetrics()
 		r.Use(a.Metrics.Middleware)
 	}
 	r.Use(middleware.TrustProxies(strings.Split(proxies, ",")...), middleware.RequestID, middleware.Logger(log),
-		middleware.SecureHeaders(cfg.IsProduction(), csp), middleware.BodyLimit(limit),
+		middleware.SecureHeaders(cfg.IsProduction(), csp), hsts(cfg, log), middleware.BodyLimit(limit),
 		a.serveStateless, middleware.Maintenance(MaintenanceFile))
 	key := cfg.Key
 	if key == "" {
@@ -194,6 +197,9 @@ func New(cfg config.App, opt Options) (*App, error) {
 	}
 	a.Keys = keys
 	secure.SetDefault(keys)
+	if n := config.WeakKeys(os.Getenv("APP_PREVIOUS_KEYS")); n > 0 && cfg.IsProduction() {
+		log.Warn("APP_PREVIOUS_KEYS holds weak keys: whoever guesses one can forge sessions and signed links; remove them as soon as old data is re-encrypted", "weak", n)
+	}
 	if !cfg.API {
 		r.Use(web.Sessions(keys, web.SessionOptions{Secure: cfg.IsProduction()}), web.CSRF)
 		if !opt.Untracked {
@@ -250,7 +256,13 @@ func New(cfg config.App, opt Options) (*App, error) {
 		}
 	}
 	if a.Metrics != nil {
-		r.Mount("/metrics", a.Metrics.Handler(os.Getenv("METRICS_TOKEN")))
+		token := os.Getenv("METRICS_TOKEN")
+		if token == "" && cfg.IsProduction() {
+			// behind a proxy every visitor can look like this machine
+			log.Warn("METRICS_TOKEN is empty, so /metrics is off in production; set METRICS_TOKEN")
+		} else {
+			r.Mount("/metrics", a.Metrics.Handler(token))
+		}
 	}
 	return a, nil
 }

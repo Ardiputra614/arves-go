@@ -10,6 +10,10 @@ type entry struct {
 // between languages, so a code can be searched for online or explained
 // with arves explain.
 var catalog = map[string]entry{
+	"ARV-CFG-009": {
+		EN: Text{Message: "TRUSTED_PROXIES=%s trusts everybody", Cause: "any visitor could then pick their own IP address and pass the rate limits.", Fix: "list only your own proxies, such as 127.0.0.1/8 or the network of your load balancer."},
+		ID: Text{Message: "TRUSTED_PROXIES=%s mempercayai semua orang", Cause: "pengunjung mana pun bisa memilih alamat IP sendiri dan melewati rate limit.", Fix: "isi hanya proxy milikmu, misalnya 127.0.0.1/8 atau jaringan load balancer."},
+	},
 	"ARV-CFG-001": {
 		EN: Text{
 			Message: "%s is empty",

@@ -26,6 +26,11 @@ arves check
 | OAuth: `TokenURL`/`UserURL` wajib https dan host dikenal; redirect tidak diikuti. | Provider buatan sendiri yang token-nya di host lain ditolak. | Isi `Provider.AllowHosts`. |
 | `notify.Webhook` dan `PostJSON` tidak mengikuti redirect dan menolak alamat link-local. | Penerima yang menjawab 301/302 sekarang dianggap gagal. | Pakai alamat akhirnya. |
 | `safehttp` membatasi jawaban 10 MB, menolak redirect https ke http dan beberapa rentang IPv6 lama. | Unduhan besar lewat `safehttp` gagal dengan `ErrTooLarge`. | `Options{MaxResponse: ...}` (negatif: tanpa batas). |
+| `Local.Public()` tidak menyajikan folder `tenants/`. | Link publik ke file tenant menjawab 404. | Sajikan lewat handler yang memeriksa tenant, atau `PublicTenants: true` kalau memang publik. |
+| Channel realtime `tenant.<id>.*` hanya untuk request tenant itu. | Rute `/events` atau `/ws` tanpa `tenant.Middleware` menjawab 403 untuk channel tenant. | Pasang `tenant.Middleware`; admin lintas tenant: `Hub.CrossTenant`. |
+| Stream SSE/WebSocket dibatasi 100 per client dan 10.000 per server. | Di atasnya 429. | `Hub.MaxPerClient`, `Hub.MaxConnections`. |
+| Production: `/metrics` butuh `METRICS_TOKEN`. Di luar production, request lewat proxy tanpa token ditolak. | Scraper tanpa token mendapat 404. | Isi `METRICS_TOKEN`. |
+| Production menolak `TRUSTED_PROXIES` dengan prefix di bawah `/8` (ARV-CFG-009). | App berhenti saat start. | Tulis alamat proxy yang sebenarnya. |
 | Paket `payment` dan `wagateway` tidak mengikuti redirect ke host lain. | Tidak ada untuk gateway resmi. | Tidak ada. |
 | App baru dari `make:auth` membatasi email reset per akun. | App lama tidak berubah. | Salin `resetGuard` dari stub kalau perlu. |
 

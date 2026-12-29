@@ -175,7 +175,9 @@ func (a *AidiPay) Create(ctx context.Context, o Order) (Payment, error) {
 		if d.Reference == "" || d.QR == "" {
 			return Payment{}, &Refused{Gateway: "AidiPay", Message: "the answer has no QR code"}
 		}
-		p.ID, p.QR, p.Raw = "qr|"+d.Reference, d.QR, raw
+		// The status call also wants the date of the payment; the reference
+		// stays last.
+		p.ID, p.QR, p.Raw = "qr|"+time.Now().In(wib).Format(aidipayDate)+"|"+d.Reference, d.QR, raw
 		if t := clock(d.Valid); t != nil {
 			p.ExpiresAt = t
 		}
@@ -214,6 +216,8 @@ func (a *AidiPay) Create(ctx context.Context, o Order) (Payment, error) {
 	return p, nil
 }
 
+const aidipayDate = "2006-01-02T15:04:05-07:00"
+
 // snapState reads latestTransactionStatus of the SNAP standard.
 func snapState(code, desc string) State {
 	if strings.Contains(strings.ToUpper(desc), "EXPIRE") {
@@ -234,7 +238,8 @@ func snapState(code, desc string) State {
 
 // Status asks AidiPay about ref.ID (Payment.ID). The answer about a virtual
 // account does not name the order, so ref.OrderID comes back as it is; keep
-// Payment.ID with the order and check that they belong together.
+// Payment.ID with the order and check that they belong together. QRIS and
+// e-wallet need ref.OrderID, because AidiPay asks for it.
 func (a *AidiPay) Status(ctx context.Context, ref Ref) (Status, error) {
 	if !a.Configured() {
 		return Status{}, ErrNotConfigured
@@ -279,10 +284,17 @@ func (a *AidiPay) Status(ctx context.Context, ref Ref) (Status, error) {
 			s.State = Expired
 		}
 		return s, nil
-	case len(part) == 2 && (part[0] == "qr" || part[0] == "ew"):
-		path := "/v1.0/qr/qr-mpm-query"
-		if part[0] == "ew" {
-			path = "/v1.0/emoney/query-payment-status"
+	case (len(part) == 3 && part[0] == "qr") || (len(part) == 2 && (part[0] == "qr" || part[0] == "ew")):
+		reference := part[len(part)-1]
+		query := map[string]any{"originalReferenceNo": reference, "originalPartnerReferenceNo": ref.OrderID}
+		path := "/v1.0/emoney/query-payment-status"
+		if part[0] == "qr" {
+			path = "/v1.0/qr/qr-mpm-query"
+			date := time.Now().In(wib).Format(aidipayDate) // a notice has no date
+			if len(part) == 3 {
+				date = part[1]
+			}
+			query["serviceCode"], query["transactionDate"] = "54", date
 		}
 		var d struct {
 			Reference string `json:"originalReferenceNo"`
@@ -292,11 +304,11 @@ func (a *AidiPay) Status(ctx context.Context, ref Ref) (Status, error) {
 			Amount    money  `json:"amount"`
 			At        string `json:"paidTime"`
 		}
-		raw, err := a.call(ctx, http.MethodPost, path, map[string]any{"originalReferenceNo": part[1]}, &d)
+		raw, err := a.call(ctx, http.MethodPost, path, query, &d)
 		if err != nil {
 			return Status{}, err
 		}
-		if d.Reference != part[1] {
+		if d.Reference != reference {
 			return Status{}, foreign
 		}
 		s := Status{Ref: Ref{OrderID: or(d.Order, ref.OrderID), ID: ref.ID}, State: snapState(d.Code, d.Desc),
@@ -336,8 +348,11 @@ func (a *AidiPay) Verify(r *http.Request, body []byte) error {
 	return nil
 }
 
-// Notice reads a payment callback. The request path tells an e-wallet notice
-// from a QRIS notice, which look alike.
+// Notice reads a payment callback, in the SNAP form or in AidiPay's own form
+// (external_id and status). The request path tells an e-wallet notice from a
+// QRIS notice, which look alike. When a notice in AidiPay's own form does not
+// hold the reference of the payment, Ref.ID is "": look the order up by
+// Ref.OrderID and ask Status with the Payment.ID that you saved.
 func (a *AidiPay) Notice(r *http.Request, body []byte) (Ref, error) {
 	if err := a.Verify(r, body); err != nil {
 		return Ref{}, err
@@ -349,12 +364,34 @@ func (a *AidiPay) Notice(r *http.Request, body []byte) (Ref, error) {
 		TrxID            string `json:"trxId"`
 		Order            string `json:"originalPartnerReferenceNo"`
 		Reference        string `json:"originalReferenceNo"`
+		External         string `json:"external_id"`
+		MerchantRef      string `json:"merchant_ref"`
+		Status           string `json:"status"`
+		Own              string `json:"reference_no"`
+		Kind             string `json:"payment_method"`
+		Extra            struct {
+			PartnerServiceID string `json:"partner_service_id"`
+			CustomerNo       string `json:"customer_no"`
+			Number           string `json:"virtual_account_no"`
+		} `json:"additional_data"`
 	}
 	if json.Unmarshal(body, &n) != nil {
 		return Ref{}, ErrNotice
 	}
 	if n.Number != "" && n.TrxID != "" {
 		return Ref{OrderID: n.TrxID, ID: strings.Join([]string{"va", n.PartnerServiceID, n.CustomerNo, n.Number}, "|")}, nil
+	}
+	if own := or(n.External, n.MerchantRef); n.Order == "" && own != "" && n.Status != "" {
+		ref := Ref{OrderID: own}
+		switch x := n.Extra; {
+		case n.Kind == "QRIS" && n.Own != "":
+			ref.ID = "qr|" + n.Own
+		case n.Kind == "EWALLET" && n.Own != "":
+			ref.ID = "ew|" + n.Own
+		case x.PartnerServiceID != "" && x.CustomerNo != "" && x.Number != "":
+			ref.ID = strings.Join([]string{"va", x.PartnerServiceID, x.CustomerNo, x.Number}, "|")
+		}
+		return ref, nil
 	}
 	if n.Order == "" || n.Reference == "" {
 		return Ref{}, ErrNotice

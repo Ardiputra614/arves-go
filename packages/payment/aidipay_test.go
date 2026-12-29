@@ -58,13 +58,16 @@ func TestAidiPayQRISAndWallet(t *testing.T) {
 	a, f := newAidiPay(t)
 	f.answers["POST /v1.0/qr/qr-mpm-generate"] = `200 {"responseCode":"2004700","referenceNo":"Q1","qrContent":"000201"}`
 	p, err := a.Create(ctx, Order{ID: "INV-2", Amount: 5000, Method: "qris"})
-	if err != nil || p.ID != "qr|Q1" || p.QR != "000201" || p.ExpiresAt == nil {
+	if err != nil || !strings.HasPrefix(p.ID, "qr|") || !strings.HasSuffix(p.ID, "|Q1") || p.QR != "000201" || p.ExpiresAt == nil {
 		t.Fatalf("payment %+v %v", p, err)
 	}
 	f.answers["POST /v1.0/qr/qr-mpm-query"] = `200 {"responseCode":"2005100","originalReferenceNo":"Q1","originalPartnerReferenceNo":"INV-2","latestTransactionStatus":"00","amount":{"value":"5000.00"}}`
-	s, err := a.Status(ctx, Ref{OrderID: "INV-9", ID: p.ID})
+	s, err := a.Status(ctx, Ref{OrderID: "INV-2", ID: p.ID})
 	if err != nil || s.State != Paid || s.OrderID != "INV-2" || s.Amount != 5000 {
 		t.Fatalf("status %+v %v", s, err)
+	}
+	if f.body["originalPartnerReferenceNo"] != "INV-2" || f.body["serviceCode"] != "54" || f.body["transactionDate"] == "" || f.body["originalReferenceNo"] != "Q1" {
+		t.Fatalf("body %s", f.raw)
 	}
 
 	f.answers["POST /v1.0/emoney/payment-host-to-host"] = `200 {"responseCode":"2005400","referenceNo":"E1","webRedirectUrl":"https://pay.example/E1"}`
@@ -78,6 +81,9 @@ func TestAidiPayQRISAndWallet(t *testing.T) {
 	f.answers["POST /v1.0/emoney/query-payment-status"] = `200 {"responseCode":"2005500","originalReferenceNo":"E1","latestTransactionStatus":"03"}`
 	if s, err = a.Status(ctx, Ref{OrderID: "INV-3", ID: p.ID}); err != nil || s.State != Pending || s.OrderID != "INV-3" {
 		t.Fatalf("status %+v %v", s, err)
+	}
+	if f.body["originalPartnerReferenceNo"] != "INV-3" || f.body["originalReferenceNo"] != "E1" {
+		t.Fatalf("body %s", f.raw)
 	}
 	if _, err := a.Create(ctx, Order{ID: "INV-4", Amount: 1, Method: "alfamart"}); !errors.Is(err, ErrMethod) {
 		t.Fatal(err)
@@ -101,6 +107,10 @@ func TestAidiPayNotice(t *testing.T) {
 		if ref, err = a.Notice(aidipayNotice(a, path, qr, time.Now()), []byte(qr)); err != nil || ref.ID != want {
 			t.Fatalf("%+v %v", ref, err)
 		}
+	}
+	own := `{"transaction_uuid":"u1","external_id":"INV-7","status":"PAID","payment_method":"QRIS","reference_no":"R7"}`
+	if ref, err = a.Notice(aidipayNotice(a, "/w/v1.0/qr/qr-mpm-notify", own, time.Now()), []byte(own)); err != nil || ref.OrderID != "INV-7" || ref.ID != "qr|R7" {
+		t.Fatalf("%+v %v", ref, err)
 	}
 	for name, r := range map[string]*http.Request{
 		"old":      aidipayNotice(a, "/w", qr, time.Now().Add(-10*time.Minute)),

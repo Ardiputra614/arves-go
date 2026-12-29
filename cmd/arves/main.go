@@ -63,7 +63,6 @@ Usage:
   arves install panel              ARVES Panel admin at /admin
   arves install telegram|whatsapp|wagateway  notification channels, used with notify.Via("telegram")
   arves install fcm                push notifications to Android phones (Firebase)
-  arves install payment            payments through Tripay, Midtrans or iPaymu
   arves install <module> [--yes]   a third-party package (asks first for unknown sources)
   arves remove <package>
   arves make:resource <Model>      a panel page for a model

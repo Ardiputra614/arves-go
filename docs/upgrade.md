@@ -126,6 +126,12 @@ Langkah untuk app lama: naikkan versi, jalankan `arves migrate`, lalu cek dua ba
 | Isian teks panjang disimpan dengan baris baru `\n`, bukan `\r\n`. | Hanya data yang disimpan setelah upgrade. | Tidak ada. |
 | Fitur baru opsional: `SlugInput`, `URLInput`, `Unique`, `Rule`, `Default`, `Section`, `Rows`, `DeleteOld`, `Check`, `CanDelete`, `OrderBy`, `ViewURL`, `Format`, `Computed`, `Changed`, `Account` (dengan batas password salah per pengguna), `Notices`, `LogoutPath`, `Home`, `AddLink`, `Menu`, `DateInput().Local()`, `MountOn`, `Settings.Load`/`Store`/`Check`, `auth.Tracked`. | Tidak ada sampai dipakai. | Lihat README. |
 
+## Paket `payment` dihapus
+
+| Perubahan | Dampak | Yang perlu dilakukan |
+|---|---|---|
+| Paket `payment` (Tripay, Midtrans, iPaymu) tidak lagi bagian dari ARVES GO, dan `arves install payment` sudah tidak ada. | App yang sudah memasangnya tetap bisa di-build selama versinya di `go.mod` tidak dinaikkan, tetapi paket itu tidak mendapat perbaikan lagi. | Salin kode paketnya (dari versi yang ada di `go.mod`) ke aplikasi, ganti alamat `import`-nya, lalu hapus baris paket itu dari `go.mod` dan `payment.Register` dari `app/providers/providers.go`. |
+
 ## Paket pembayaran dan WhatsApp (Desember 2026, putaran 10)
 
 | Perubahan | Dampak | Yang perlu dilakukan |

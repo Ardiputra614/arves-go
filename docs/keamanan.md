@@ -51,7 +51,7 @@ Daftar periksa sebelum aplikasi ARVES GO naik ke production. `arves check` memer
 - [ ] Panggilan ke URL dari pengguna memakai `safehttp` (menolak alamat internal; jawaban dibatasi 10 MB). Alamat internal yang memang perlu ditulis di `safehttp.Options.AllowHosts`.
 - [ ] Webhook ke alamat milik pelanggan memakai `notify.CustomerWebhook`, bukan `notify.Webhook`.
 - [ ] Provider OAuth buatan sendiri: `TokenURL` dan `UserURL` https, dan hostnya sama dengan `AuthURL` atau ada di `AllowHosts`.
-- [ ] Webhook pembayaran memakai `payment.Fulfil` (hanya status lunas, nominal cocok, sekali saja, atomik).
+- [ ] Webhook pembayaran menanyakan status asli ke gateway, dan hanya bertindak pada status lunas yang nominalnya cocok, sekali saja (atomik).
 - [ ] WebSocket hanya menerima origin situs sendiri atau `Origins` yang ditulis; channel privat dicek izinnya; channel tenant dinamai `tenant.<id>.*` dan `Hub.MaxPerClient` sesuai kebutuhan.
 
 ## Backup dan production

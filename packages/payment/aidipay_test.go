@@ -122,3 +122,11 @@ func TestAidiPayChannels(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 }
+
+func TestAidiPayCode(t *testing.T) {
+	for in, want := range map[string]string{"BANK_BRI": "bri", "BRIVA": "bri", "MANDIRIVA": "mandiri", "QRIS2": "qris", "DANA": "dana", "alfamart": "alfamart"} {
+		if got := AidiPayCode(in); got != want {
+			t.Fatal(in, got)
+		}
+	}
+}

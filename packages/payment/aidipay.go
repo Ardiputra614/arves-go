@@ -59,10 +59,18 @@ var aidipayBanks = map[string]string{
 
 var aidipayWallets = map[string]string{"dana": "DANA", "ovo": "OVO", "shopeepay": "SHOPEEPAY", "linkaja": "LINKAJA", "gopay": "GOPAY"}
 
-// aidipayMethod is this package's own word for a method: BANK_BRI, BRI and
-// bri are all bri.
-func aidipayMethod(m string) string {
-	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(m)), "bank_")
+// AidiPayCode is this package's own word for a method: BANK_BRI and Tripay's
+// BRIVA are bri, and QRIS2 is qris. A shop that changes gateway can keep its
+// list of methods.
+func AidiPayCode(method string) string {
+	m := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(method)), "bank_")
+	if bank := strings.TrimSuffix(m, "va"); aidipayBanks[bank] != "" {
+		return bank
+	}
+	if strings.HasPrefix(m, "qris") {
+		return "qris"
+	}
+	return m
 }
 
 type money struct {
@@ -112,7 +120,7 @@ func (a *AidiPay) Create(ctx context.Context, o Order) (Payment, error) {
 	if err := o.check(); err != nil {
 		return Payment{}, err
 	}
-	method := aidipayMethod(o.Method)
+	method := AidiPayCode(o.Method)
 	bank, wallet := aidipayBanks[method], aidipayWallets[method]
 	ttl := o.Expires
 	if ttl <= 0 {
@@ -382,7 +390,7 @@ func (a *AidiPay) Channels(ctx context.Context) ([]Channel, error) {
 	}
 	out := make([]Channel, 0, len(d.Data))
 	for _, r := range d.Data {
-		method := aidipayMethod(r.Code)
+		method := AidiPayCode(r.Code)
 		c := Channel{Code: method, Name: r.Name, Icon: r.Icon, Active: r.Health == 1 && r.Master == 1 && r.Project == 1}
 		switch {
 		case method == "qris":

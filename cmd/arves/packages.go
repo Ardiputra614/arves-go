@@ -25,7 +25,6 @@ var trusted = []string{"github.com/Ardiputra614/"}
 // installed by short name: arves install telegram.
 var official = map[string]string{
 	"fcm":       "github.com/Ardiputra614/arves-go/packages/fcm",
-	"payment":   "github.com/Ardiputra614/arves-go/packages/payment",
 	"telegram":  "github.com/Ardiputra614/arves-go/packages/telegram",
 	"wagateway": "github.com/Ardiputra614/arves-go/packages/wagateway",
 	"whatsapp":  "github.com/Ardiputra614/arves-go/packages/whatsapp",

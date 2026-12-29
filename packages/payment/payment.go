@@ -1,5 +1,5 @@
 // Package payment takes payments through Indonesian gateways: Tripay,
-// Midtrans and iPaymu, all behind the same Gateway.
+// Midtrans, iPaymu and AidiPay, all behind the same Gateway.
 //
 // Install it with arves install payment, choose PAYMENT_GATEWAY in .env, and:
 //
@@ -37,14 +37,14 @@ import (
 
 // Gateway is one payment service.
 type Gateway interface {
-	// Name is tripay, midtrans or ipaymu.
+	// Name is tripay, midtrans, ipaymu or aidipay.
 	Name() string
 	// Configured reports whether the keys are filled in.
 	Configured() bool
 	// Create asks the gateway for a way to pay the order.
 	Create(ctx context.Context, o Order) (Payment, error)
 	// Status asks the gateway how the payment stands. Midtrans looks it up by
-	// Ref.OrderID, Tripay and iPaymu by Ref.ID (Payment.ID).
+	// Ref.OrderID, Tripay, iPaymu and AidiPay by Ref.ID (Payment.ID).
 	Status(ctx context.Context, ref Ref) (Status, error)
 	// Notice checks the signature of a webhook request and reads which
 	// payment it is about. What it claims about the payment is not returned,
@@ -209,8 +209,10 @@ func Open(name string) (Gateway, error) {
 		return MidtransFromEnv(), nil
 	case "ipaymu":
 		return IPaymuFromEnv(), nil
+	case "aidipay":
+		return AidiPayFromEnv(), nil
 	}
-	return nil, fmt.Errorf("payment: unknown gateway %q, choose tripay, midtrans or ipaymu", name)
+	return nil, fmt.Errorf("payment: unknown gateway %q, choose tripay, midtrans, ipaymu or aidipay", name)
 }
 
 var (

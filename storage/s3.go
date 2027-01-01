@@ -5,6 +5,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -149,7 +151,9 @@ func (s S3) signature(method string, u *url.URL, query string, headers map[strin
 	return hex.EncodeToString(hmacSHA(key, toSign)), signed, scope
 }
 
-func (s S3) do(ctx context.Context, method, name string, body io.Reader, size int64, sum string, extra map[string]string) (*http.Response, error) {
+// do sends one signed request. query is in canonical form (sorted, spaces as
+// %20), usually "".
+func (s S3) do(ctx context.Context, method, name, query string, body io.Reader, size int64, sum string, extra map[string]string) (*http.Response, error) {
 	var u *url.URL
 	var err error
 	if name == "" {
@@ -165,7 +169,8 @@ func (s S3) do(ctx context.Context, method, name string, body io.Reader, size in
 	for k, v := range extra {
 		headers[k] = v
 	}
-	sig, signed, scope := s.signature(method, u, "", headers, sum, t)
+	u.RawQuery = query
+	sig, signed, scope := s.signature(method, u, query, headers, sum, t)
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
@@ -204,7 +209,7 @@ func (s S3) CreateBucket() error {
 	if body != nil {
 		rd = strings.NewReader(string(body))
 	}
-	res, err := s.do(context.Background(), http.MethodPut, "", rd, int64(len(body)), hex.EncodeToString(sum[:]), nil)
+	res, err := s.do(context.Background(), http.MethodPut, "", "", rd, int64(len(body)), hex.EncodeToString(sum[:]), nil)
 	if err != nil {
 		return err
 	}
@@ -241,7 +246,7 @@ func (s S3) Put(name string, r io.Reader) error {
 	if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
 		extra["content-type"] = ct
 	}
-	res, err := s.do(context.Background(), http.MethodPut, name, tmp, size, hex.EncodeToString(h.Sum(nil)), extra)
+	res, err := s.do(context.Background(), http.MethodPut, name, "", tmp, size, hex.EncodeToString(h.Sum(nil)), extra)
 	if err != nil {
 		return err
 	}
@@ -254,7 +259,7 @@ func (s S3) Put(name string, r io.Reader) error {
 
 // Open downloads a file. A missing file gives an error matching os.ErrNotExist.
 func (s S3) Open(name string) (io.ReadCloser, error) {
-	res, err := s.do(context.Background(), http.MethodGet, name, nil, 0, emptySHA, nil)
+	res, err := s.do(context.Background(), http.MethodGet, name, "", nil, 0, emptySHA, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +271,7 @@ func (s S3) Open(name string) (io.ReadCloser, error) {
 
 // Delete removes a file; a missing file is not an error.
 func (s S3) Delete(name string) error {
-	res, err := s.do(context.Background(), http.MethodDelete, name, nil, 0, emptySHA, nil)
+	res, err := s.do(context.Background(), http.MethodDelete, name, "", nil, 0, emptySHA, nil)
 	if err != nil {
 		return err
 	}
@@ -279,12 +284,68 @@ func (s S3) Delete(name string) error {
 
 // Exists reports whether the file is there.
 func (s S3) Exists(name string) bool {
-	res, err := s.do(context.Background(), http.MethodHead, name, nil, 0, emptySHA, nil)
+	res, err := s.do(context.Background(), http.MethodHead, name, "", nil, 0, emptySHA, nil)
 	if err != nil {
 		return false
 	}
 	res.Body.Close()
 	return res.StatusCode == http.StatusOK
+}
+
+// List calls each for every file whose name starts with prefix ("" for the
+// whole bucket), with its size in bytes, in the order the service gives them.
+// It reads the list in pages, so a big bucket does not have to fit in memory.
+// An error from each stops the listing and is returned.
+func (s S3) List(prefix string, each func(name string, size int64) error) error {
+	token := ""
+	for {
+		q := url.Values{}
+		q.Set("list-type", "2")
+		if prefix != "" {
+			q.Set("prefix", prefix)
+		}
+		if token != "" {
+			q.Set("continuation-token", token)
+		}
+		query := strings.ReplaceAll(q.Encode(), "+", "%20")
+		res, err := s.do(context.Background(), http.MethodGet, "", query, nil, 0, emptySHA, nil)
+		if err != nil {
+			return err
+		}
+		if res.StatusCode != http.StatusOK {
+			err := s3Error("list", prefix, res)
+			if errors.Is(err, os.ErrNotExist) { // a missing bucket is not an empty one
+				return fmt.Errorf("storage: list: bucket %q not found", s.Bucket)
+			}
+			return err
+		}
+		var page struct {
+			XMLName   xml.Name `xml:"ListBucketResult"`
+			Truncated bool     `xml:"IsTruncated"`
+			Next      string   `xml:"NextContinuationToken"`
+			Files     []struct {
+				Key  string `xml:"Key"`
+				Size int64  `xml:"Size"`
+			} `xml:"Contents"`
+		}
+		err = xml.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&page)
+		res.Body.Close()
+		if err != nil {
+			return fmt.Errorf("storage: list %s: %w", prefix, err)
+		}
+		for _, f := range page.Files {
+			if err := each(f.Key, f.Size); err != nil {
+				return err
+			}
+		}
+		if !page.Truncated {
+			return nil
+		}
+		if page.Next == "" || page.Next == token {
+			return fmt.Errorf("storage: list %s: the service cut the list short without saying where to go on", prefix)
+		}
+		token = page.Next
+	}
 }
 
 // URL gives the public address under BaseURL, or a link that works for one

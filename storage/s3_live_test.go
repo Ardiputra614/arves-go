@@ -60,6 +60,18 @@ func TestS3Live(t *testing.T) {
 			t.Fatalf("%s came back with %d bytes, want %d", name, len(got), len(want))
 		}
 	}
+	listed := map[string]int64{}
+	if err := d.List(prefix, func(name string, size int64) error { listed[name] = size; return nil }); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(listed) != len(files) {
+		t.Fatalf("list: %v", listed)
+	}
+	for name, want := range files {
+		if listed[name] != int64(len(want)) {
+			t.Fatalf("list: %s is %d bytes, want %d", name, listed[name], len(want))
+		}
+	}
 	// A signed link works without the key, and only until it expires.
 	link, err := d.Presign(prefix+"halo.txt", time.Minute)
 	if err != nil {
@@ -92,5 +104,5 @@ func TestS3Live(t *testing.T) {
 	if err := wrong.Put(prefix+"x.txt", strings.NewReader("x")); err == nil {
 		t.Fatal("a wrong secret must be refused")
 	}
-	t.Logf("S3 at %q bucket %q: put, open, signed link, delete all work", d.Endpoint, bucket)
+	t.Logf("S3 at %q bucket %q: put, open, list, signed link, delete all work", d.Endpoint, bucket)
 }

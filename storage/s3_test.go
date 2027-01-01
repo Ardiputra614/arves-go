@@ -1,11 +1,17 @@
 package storage
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +77,10 @@ func fakeS3(t *testing.T) *httptest.Server {
 			b, _ := io.ReadAll(r.Body)
 			objects[r.URL.Path] = b
 		case "GET", "HEAD":
+			if r.URL.Query().Get("list-type") == "2" {
+				listS3(w, r, objects)
+				return
+			}
 			b, ok := objects[r.URL.Path]
 			if !ok {
 				w.WriteHeader(404)
@@ -84,6 +94,67 @@ func fakeS3(t *testing.T) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// listS3 answers ListObjectsV2 for one bucket, two files per page.
+func listS3(w http.ResponseWriter, r *http.Request, objects map[string][]byte) {
+	bucket := r.URL.Path + "/"
+	var keys []string
+	for p := range objects {
+		if k, ok := strings.CutPrefix(p, bucket); ok && strings.HasPrefix(k, r.URL.Query().Get("prefix")) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	start, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Query().Get("continuation-token"), "page +/="))
+	end := min(start+2, len(keys))
+	var b bytes.Buffer
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">`)
+	for _, k := range keys[start:end] {
+		var name bytes.Buffer
+		_ = xml.EscapeText(&name, []byte(k))
+		fmt.Fprintf(&b, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", name.String(), len(objects[bucket+k]))
+	}
+	fmt.Fprintf(&b, "<IsTruncated>%t</IsTruncated>", end < len(keys))
+	if end < len(keys) {
+		// Real tokens hold characters that must be escaped in the query.
+		fmt.Fprintf(&b, "<NextContinuationToken>page +/=%d</NextContinuationToken>", end)
+	}
+	b.WriteString("</ListBucketResult>")
+	_, _ = w.Write(b.Bytes())
+}
+
+func TestS3List(t *testing.T) {
+	d := S3{Endpoint: fakeS3(t).URL, Bucket: "toko", PathStyle: true, Key: "K", Secret: "S"}
+	want := map[string]int64{"a & b/<1>.txt": 1, "blog-image/foto kopi.webp": 2, "blog-image/x.webp": 3, "c.txt": 4, "d.txt": 5}
+	for name, size := range want {
+		if err := d.Put(name, strings.NewReader(strings.Repeat("x", int(size)))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(prefix string) map[string]int64 {
+		got := map[string]int64{}
+		if err := d.List(prefix, func(name string, size int64) error { got[name] = size; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := list(""); !maps.Equal(got, want) {
+		t.Fatal(got)
+	}
+	if got := list("blog-image/"); len(got) != 2 || got["blog-image/foto kopi.webp"] != 2 {
+		t.Fatal(got)
+	}
+	stop := errors.New("cukup")
+	calls := 0
+	if err := d.List("", func(string, int64) error { calls++; return stop }); !errors.Is(err, stop) || calls != 1 {
+		t.Fatal(calls, err)
+	}
+	denied := d
+	denied.Key = "salah"
+	if err := denied.List("", func(string, int64) error { return nil }); err == nil {
+		t.Fatal("a refused request must be an error, not an empty list")
+	}
 }
 
 func TestS3RoundTrip(t *testing.T) {

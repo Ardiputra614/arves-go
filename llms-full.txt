@@ -679,6 +679,9 @@ disk := storage.S3{Region: "ap-southeast-1", Bucket: "toko-files",
 // R2:    Endpoint "https://<akun>.r2.cloudflarestorage.com", Region "auto"
 // MinIO: Endpoint "http://127.0.0.1:9000", PathStyle true
 link, _ := disk.Presign("struk/12.pdf", 10*time.Minute) // link sementara untuk bucket privat
+err := disk.List("struk/", func(name string, size int64) error { // "" = seluruh bucket
+    return nil // error di sini menghentikan daftar
+})
 ```
 
 Tanpa `BaseURL`, `disk.URL(name)` memberi link bertanda tangan yang berlaku 1 jam.
